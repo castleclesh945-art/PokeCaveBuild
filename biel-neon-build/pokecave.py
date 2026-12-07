@@ -1,6 +1,7 @@
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog
 import json, threading, time, os
+from navigation import TileMap
 
 try:
  import pygetwindow as gw
@@ -17,6 +18,7 @@ class App:
   self.target=None;self.route=[];self.recording=False;self.running=False;self.paused=False;self.held={};self.stop_event=threading.Event();self.pause_event=threading.Event();self.pause_event.set()
   self.delay=tk.IntVar(value=50);self.repeat=tk.BooleanVar(value=False);self.auto_save=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.window_var=tk.StringVar();self.status=tk.StringVar(value='Pronto — atualize e selecione a janela do game.')
   self.lure_enabled=tk.BooleanVar(value=False);self.lure_limit=tk.IntVar(value=5);self.lure_count=None;self.lure_hold=threading.Event();self.lure_hold.set()
+  self.tilemap=TileMap();self.tracker=None
   self._style();self._build();self.refresh_windows();root.protocol('WM_DELETE_WINDOW',self.close)
   if keyboard:self.listener=keyboard.Listener(on_press=self.on_key,on_release=self.on_release);self.listener.daemon=True;self.listener.start()
   else:self.listener=None
@@ -59,8 +61,11 @@ class App:
    if not self.target:
     messagebox.showinfo('Leitura SQM','Selecione a janela do game primeiro.')
     return
-   SQMTracker(self.root,self.target)
+   if self.tracker and self.tracker.win.winfo_exists():self.tracker.win.lift();return
+   self.tracker=SQMTracker(self.root,self.target,self.observe_tile)
   except Exception as e:messagebox.showerror('Leitura SQM',str(e))
+ def observe_tile(self,previous,current):
+  if self.recording:self.tilemap.observe(previous,current)
  def refresh_windows(self):
   if not gw:self.status.set('Dependências ausentes: instale pygetwindow, pyautogui e pynput.');return
   titles=sorted(set(t.strip() for t in gw.getAllTitles() if t and t.strip()));self.combo['values']=titles
