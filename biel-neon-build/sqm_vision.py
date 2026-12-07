@@ -133,7 +133,16 @@ class SQMTracker:
                 self.raw_frame=(self.frame_time,now)
                 if not self.valid:
                     # Only recover the retained anchor, never infer a path across missing frames.
-                    same=self.last is not None and self.last.shape==now.shape and np.array_equal(self.last,now)
+                    same=False
+                    if self.last is not None and self.last.shape==now.shape:
+                        if np.array_equal(self.last,now):
+                            same=True
+                        elif self.last.std()>=8 and now.std()>=8:
+                            similarity=float(cv2.matchTemplate(now,self.last,cv2.TM_CCOEFF_NORMED)[0,0])
+                            motion=estimate_scene_shift(self.last,now,self.px_tile)
+                            if motion is not None:
+                                delta,confidence=motion
+                                same=bool(np.isfinite(similarity) and similarity>=.97 and confidence>=.35 and max(abs(delta[0]),abs(delta[1]))<=self.px_tile*.08)
                     recovery_streak=recovery_streak+1 if same else 0
                     if recovery_streak<3:continue
                     self.valid=True;uncertain=0;recovery_streak=0
