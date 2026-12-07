@@ -13,10 +13,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m pip install --upgrade pip pyinstaller pynput
+      - run: python -m pip install --upgrade pip pyinstaller pynput pygetwindow pywin32
       - run: pyinstaller --onefile --windowed --name PokeCaveExternal pokecave.py
       - uses: actions/upload-artifact@v4
         with:
-          name: PokeCaveExternal-Windows
+          name: PokeCaveExternal-v4-Windows
           path: dist/PokeCaveExternal.exe
           retention-days: 7
