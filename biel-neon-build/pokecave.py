@@ -198,8 +198,12 @@ class App:
   finally:cv2.destroyAllWindows()
  def poll_lure(self):
   try:
-   if self.recording and (not self.tracker or not self.tracker.valid):
-    self.recording=False;self.held.clear();self.status.set('Gravação interrompida: referência visual perdida.')
+   if self.recording:
+    ready=bool(self.tracker and self.tracker.valid and self.tracker.recent_frame() is not None)
+    if not ready:
+     self.record_suspended=True;self.held.clear();self.status.set('Gravação em espera: referência visual incerta; pare de caminhar.')
+    elif getattr(self,'record_suspended',False):
+     self.record_suspended=False;self.status.set('Gravação retomada: referência visual confirmada.')
    if self.lure_enabled.get():
     if not self.tracker or self.lure_template is None or not self.window_ready():
      self.update_lure_count(None)
@@ -345,7 +349,7 @@ class App:
  def observe_tile(self,previous,current):
   if not (self.recording or self.running):return
   if not self.tracker or not self.tracker.valid:
-   if self.recording:self.recording=False;self.status.set('Gravação interrompida: referência visual perdida.')
+   if self.recording:self.record_suspended=True;self.status.set('Gravação em espera: referência visual perdida.')
    return
   if not self.tilemap.observe(previous,current):
    if self.recording:
@@ -393,10 +397,10 @@ class App:
   self.tilemap.edges.setdefault(p,set())
   self.record_steps=0;self.record_direction=None
   self.append_waypoint(p);self.remember_tile(p)
-  self.recording=True;self.held.clear();self.status.set('GRAVANDO: setas; F8 encerra. Stand registra destino exato.')
+  self.record_suspended=False;self.recording=True;self.held.clear();self.status.set('GRAVANDO: setas; F8 encerra. Stand registra destino exato.')
  def add_stand(self,hotkey=False):
   if self.running or not self.tracker or not self.tracker.valid or self.tracker.recent_frame() is None or self.loaded_needs_origin:
-   messagebox.showwarning('Stand','Pare a rota e inicie uma leitura SQM válida.');return
+   self.status.set('Stand não registrado: rota em execução ou SQM sem confirmação recente.');return
   p=tuple(self.tracker.pos)
   if p not in self.tilemap.edges:
    messagebox.showwarning('Stand','Caminhe para registrar conexões do mapa primeiro.');return
