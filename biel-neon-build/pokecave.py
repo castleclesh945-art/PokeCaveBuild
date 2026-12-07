@@ -385,15 +385,21 @@ class App:
    if not self.background:self.target.activate()
    while not self.stop_event.is_set():
     for a in list(self.route):
-     goal=tuple(a['position']);failures={};retry_until=None
+     goal=tuple(a['position']);failures={};retry_until=None;was_held=False
      while not self.stop_event.is_set():
-      if not self.tracker.valid:
-       if not self.recover_location(goal):raise RuntimeError('Localização perdida; reconhecimento inconclusivo.')
-       continue
       if not self.pause_event.is_set() or not self.lure_hold.is_set():
+       was_held=True;retry_until=None
        self.stop_event.wait(.1);continue
+      if not self.tracker.valid or (was_held and tuple(self.tracker.pos) not in self.tilemap.edges):
+       if not self.recover_location(goal):raise RuntimeError('Localização perdida; reconhecimento inconclusivo. Destino pendente: '+str(goal))
+       was_held=False;continue
+      if was_held:
+       failures.clear();retry_until=None;was_held=False
       p=tuple(self.tracker.pos)
-      if p==goal:break
+      if p==goal:
+       if self.tracker.recent_frame() is None:
+        self.stop_event.wait(.1);continue
+       break
       path=self.tilemap.path(p,goal)
       if not path or len(path)<2:
        if retry_until is None:retry_until=time.monotonic()+20
@@ -420,7 +426,15 @@ class App:
        self.tilemap.block(p,n)
      if self.stop_event.is_set():break
      self.root.after(0,lambda g=goal:self.status.set('Destino alcançado: '+str(g)))
-     if a['type']=='stand':self.stop_event.wait(max(0,float(a.get('wait',0))))
+     if a['type']=='stand':
+      remaining=max(0,float(a.get('wait',0)))
+      while remaining>0 and not self.stop_event.is_set():
+       tick=min(.1,remaining)
+       if not self.pause_event.is_set() or not self.lure_hold.is_set():self.stop_event.wait(.1);continue
+       if not self.tracker.valid or tuple(self.tracker.pos)!=goal:
+        raise RuntimeError('Stand deslocado durante espera; destino pendente: '+str(goal))
+       if self.stop_event.wait(tick):break
+       remaining-=tick
     if not self.repeat.get():break
   except Exception as e:
    self.root.after(0,lambda m=str(e):self.status.set('Rota interrompida: '+m))
