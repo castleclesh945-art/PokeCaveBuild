@@ -63,15 +63,18 @@ class SQMTracker:
         return im[y:y+h,x:x+w]
     def select_roi(self):
         try:
+            if self.thread and self.thread.is_alive():raise RuntimeError('Pare a leitura antes de alterar a área.')
+            self.target.activate();time.sleep(.3)
             im=self.screen(); cv2.namedWindow("Selecione viewport do jogo — ENTER confirma",cv2.WINDOW_NORMAL)
             r=cv2.selectROI("Selecione viewport do jogo — ENTER confirma",im,False,False);cv2.destroyAllWindows()
             x,y,w,h=map(int,r)
             if w<80 or h<80:return
-            self.roi=[x,y,w,h];self.last=self.crop();self.save_profile()
+            self.roi=[x,y,w,h];self.px_tile=None;self.last=None;self.valid=False;self.save_profile()
             self.status.set(f"Área visual selecionada {w}×{h}. Agora calibre 1 SQM.")
         except Exception as e:messagebox.showerror("ROI",str(e),parent=self.win)
     def calibrate(self):
         try:
+            if self.thread and self.thread.is_alive():raise RuntimeError('Pare a leitura antes de calibrar.')
             if not self.roi:raise RuntimeError("Selecione a área visual primeiro.")
             messagebox.showinfo("Calibrar","Deixe o personagem parado e confirme. Depois mova manualmente EXATAMENTE um SQM em linha reta durante os próximos quatro segundos e aguarde a captura.",parent=self.win)
             self.target.activate();time.sleep(.3);a=self.crop();time.sleep(4.0);b=self.crop()
@@ -92,10 +95,11 @@ class SQMTracker:
     def start(self):
         if not self.roi or not self.px_tile:messagebox.showwarning("SQM","Faça seleção da área e calibração de 1 SQM.",parent=self.win);return
         if self.thread and self.thread.is_alive():return
+        if not self.background and not self.target.isActive:self.target.activate();time.sleep(.25)
         self.latest_frame=None;self.raw_frame=None;self.valid=False;self.last=self.crop();self.stop.clear();self.valid=True;self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
         self.status.set("Leitura ativa. Coordenadas relativas — aguardando deslocamento visual.")
     def loop(self):
-        while not self.stop.wait(.45):
+        while not self.stop.wait(.20):
             try:
                 now=self.crop()
                 self.frame_time=time.monotonic()
@@ -127,6 +131,7 @@ class SQMTracker:
                     self.last=now
                     old=tuple(self.pos)
                     self.pos[0]+=sx;self.pos[1]+=sy
+                    self.latest_frame=(self.frame_time,now)
                     if self.valid and self.on_position:
                         new=tuple(self.pos)
                         self.root.after(0,lambda a=old,b=new:self.on_position(a,b))
