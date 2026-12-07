@@ -112,6 +112,7 @@ class SQMTracker:
     def loop(self):
         focus_paused=False
         uncertain=0
+        recovery_streak=0
         while not self.stop.wait(.20):
             try:
                 if not self.background and not self.target.isActive:
@@ -130,7 +131,13 @@ class SQMTracker:
                         self.root.after(0,lambda:self.status.set('Foco recuperado; cena confirmada.'))
                 self.frame_time=time.monotonic()
                 self.raw_frame=(self.frame_time,now)
-                if not self.valid:continue
+                if not self.valid:
+                    # Only recover the retained anchor, never infer a path across missing frames.
+                    same=self.last is not None and self.last.shape==now.shape and np.array_equal(self.last,now)
+                    recovery_streak=recovery_streak+1 if same else 0
+                    if recovery_streak<3:continue
+                    self.valid=True;uncertain=0;recovery_streak=0
+                    self.root.after(0,lambda p=tuple(self.pos):self.status.set(f'SQM {p}: referência anterior recuperada.'))
                 if np.array_equal(self.last,now):
                     self.latest_frame=(self.frame_time,now)
                     continue
@@ -157,7 +164,9 @@ class SQMTracker:
                     self.root.after(0,lambda p=tuple(self.pos),x=dx,y=dy:self.status.set(f'SQM {p}: salto visual {x:.2f},{y:.2f}; localização inválida.'))
                     continue
                 if abs(dx-sx)>.28 or abs(dy-sy)>.28:
-                    self.latest_frame=None;continue
+                    self.latest_frame=None
+                    self.root.after(0,lambda p=tuple(self.pos),x=dx,y=dy:self.status.set(f'SQM {p}: deslocamento parcial {x:.2f},{y:.2f}; aguardando estabilização.'))
+                    continue
                 if abs(sx)+abs(sy)>0:
                     self.last=now
                     old=tuple(self.pos)
