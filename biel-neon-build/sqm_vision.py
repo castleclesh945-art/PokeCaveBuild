@@ -107,13 +107,18 @@ class SQMTracker:
                 if not self.target.isActive:raise RuntimeError('Ative a janela do jogo antes de iniciar.')
             except Exception as e:
                 self.win.deiconify();self.status.set(str(e));return
-        self.latest_frame=None;self.raw_frame=None;self.valid=False;self.last=self.crop();self.stop.clear();self.valid=True;self.requires_relocation=True;self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
+        self.latest_frame=None;self.raw_frame=None;self.valid=False
+        try:self.last=self.crop()
+        except Exception as e:
+            self.status.set('Falha na captura inicial: '+str(e));self.win.deiconify();return
+        self.stop.clear();self.valid=True;self.requires_relocation=True;self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
         self.status.set("Leitura ativa. Coordenadas relativas — aguardando deslocamento visual.")
     def loop(self):
         focus_paused=False
         uncertain=0
         recovery_streak=0
-        while not self.stop.wait(.20):
+        previous_capture=None
+        while not self.stop.wait(.08):
             try:
                 if not self.background and not self.target.isActive:
                     self.raw_frame=None;self.latest_frame=None
@@ -131,6 +136,8 @@ class SQMTracker:
                         self.root.after(0,lambda:self.status.set('Foco recuperado; cena confirmada.'))
                 self.frame_time=time.monotonic()
                 self.raw_frame=(self.frame_time,now)
+                if previous_capture is not None and not np.array_equal(previous_capture,now):self.frame_change+=1
+                previous_capture=now
                 if not self.valid:
                     # Only recover the retained anchor, never infer a path across missing frames.
                     same=False
@@ -150,7 +157,6 @@ class SQMTracker:
                 if np.array_equal(self.last,now):
                     self.latest_frame=(self.frame_time,now)
                     continue
-                self.frame_change+=1
                 estimate=estimate_scene_shift(self.last,now,self.px_tile)
                 if estimate is None:
                     uncertain+=1;self.latest_frame=None
