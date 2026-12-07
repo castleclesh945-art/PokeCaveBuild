@@ -201,9 +201,9 @@ class App:
    if self.recording:
     ready=bool(self.tracker and self.tracker.valid and self.tracker.recent_frame() is not None)
     if not ready:
-     self.record_suspended=True;self.held.clear();self.status.set('Gravação em espera: referência visual incerta; pare de caminhar.')
+     self.record_suspended=True;self.held.clear();self.status.set('Gravação em espera: '+(self.tracker.status.get() if self.tracker else 'sem leitor SQM'))
     elif getattr(self,'record_suspended',False):
-     self.record_suspended=False;self.status.set('Gravação retomada: referência visual confirmada.')
+     self.record_suspended=False;self.status.set('Gravação retomada: SQM '+str(tuple(self.tracker.pos)))
    if self.lure_enabled.get():
     if not self.tracker or self.lure_template is None or not self.window_ready():
      self.update_lure_count(None)
@@ -400,7 +400,7 @@ class App:
   self.record_suspended=False;self.recording=True;self.held.clear();self.status.set('GRAVANDO: setas; F8 encerra. Stand registra destino exato.')
  def add_stand(self,hotkey=False):
   if self.running or not self.tracker or not self.tracker.valid or self.tracker.recent_frame() is None or self.loaded_needs_origin:
-   self.status.set('Stand não registrado: rota em execução ou SQM sem confirmação recente.');return
+   self.status.set('Stand não registrado: '+('rota em execução' if self.running else self.tracker.status.get() if self.tracker else 'sem leitor SQM'));return
   p=tuple(self.tracker.pos)
   if p not in self.tilemap.edges:
    messagebox.showwarning('Stand','Caminhe para registrar conexões do mapa primeiro.');return
