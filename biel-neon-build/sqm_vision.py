@@ -23,8 +23,8 @@ def estimate_scene_shift(previous,current,tile):
 
 class SQMTracker:
     """Relative visual odometry: screen-scene translation calibrated against one SQM."""
-    def __init__(self, root, target, on_position=None):
-        self.requires_relocation=False; self.background=False; self.on_position=on_position; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
+    def __init__(self, root, target, on_position=None, can_reconfigure=None):
+        self.can_reconfigure=can_reconfigure or (lambda: True); self.requires_relocation=False; self.background=False; self.on_position=on_position; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
         self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x390")
         self.stop=threading.Event(); self.thread=None; self.roi=None; self.px_tile=None
         self.pos=[0,0]; self.last=None; self.lasttime=0; self.frame_change=0; self.frame_time=0; self.latest_frame=None; self.raw_frame=None
@@ -62,6 +62,7 @@ class SQMTracker:
         if x+w>im.shape[1] or y+h>im.shape[0]:raise RuntimeError("ROI saiu dos limites da janela; selecione novamente.")
         return im[y:y+h,x:x+w]
     def select_roi(self):
+        if not self.can_reconfigure():return
         try:
             if self.thread and self.thread.is_alive():raise RuntimeError('Pare a leitura antes de alterar a área.')
             self.target.activate();time.sleep(.3)
@@ -73,6 +74,7 @@ class SQMTracker:
             self.status.set(f"Área visual selecionada {w}×{h}. Agora calibre 1 SQM.")
         except Exception as e:messagebox.showerror("ROI",str(e),parent=self.win)
     def calibrate(self):
+        if not self.can_reconfigure():return
         try:
             if self.thread and self.thread.is_alive():raise RuntimeError('Pare a leitura antes de calibrar.')
             if not self.roi:raise RuntimeError("Selecione a área visual primeiro.")
@@ -142,7 +144,9 @@ class SQMTracker:
             except Exception as e:
                 self.raw_frame=None;self.latest_frame=None;self.valid=False
                 self.root.after(0,lambda e=str(e):self.status.set("Leitura pausada por erro: "+e))
-    def reset(self):self.requires_relocation=False;self.valid=False;self.stop.set();self.pos=[0,0];self.save_profile();self.status.set("Origem relativa redefinida para (0,0).")
+    def reset(self):
+        if not self.can_reconfigure():return
+        self.requires_relocation=False;self.valid=False;self.stop.set();self.pos=[0,0];self.save_profile();self.status.set("Origem relativa redefinida para (0,0).")
     def stop_tracking(self):self.valid=False;self.stop.set();self.status.set("Leitura visual parada.")
     def load_profile(self):
         try:
@@ -151,4 +155,7 @@ class SQMTracker:
     def save_profile(self):
         try:json.dump({"roi":self.roi,"pixels_per_sqm":self.px_tile,"relative_position":self.pos,"updated":time.time()},open(self.path,"w",encoding="utf8"),indent=2)
         except:pass
-    def close(self):self.valid=False;self.stop.set();self.win.destroy()
+    def close(self):
+        if not self.can_reconfigure():
+            self.win.withdraw();return
+        self.valid=False;self.stop.set();self.win.destroy()
