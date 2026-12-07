@@ -224,6 +224,7 @@ class App:
   except (ValueError,tk.TclError):self.lure_hold.clear();return
   if self.lure_count is None or self.lure_count>=limit:self.lure_streak=0;self.lure_hold.clear()
   elif self.lure_streak>=2:self.lure_hold.set()
+  else:self.lure_hold.clear()
  def update_lure_count(self,count):
   self.lure_count=count
   try:self.lure_streak=self.lure_streak+1 if count is not None and count<self.lure_limit.get() else 0
@@ -431,7 +432,7 @@ class App:
       failures={};retry_until=None;was_held=False;explored=set();explore_moves=0;static_failures=set();stale_since=None
       while not self.stop_event.is_set():
        if not self.pause_event.is_set() or not self.lure_hold.is_set():
-        was_held=True;retry_until=None
+        was_held=True;retry_until=None;stale_since=None
         self.stop_event.wait(.1);continue
        if not self.tracker.valid or (was_held and tuple(self.tracker.pos) not in self.tilemap.edges):
         if not self.recover_location(goal):raise RuntimeError('Localização perdida; reconhecimento inconclusivo. Destino pendente: '+str(goal))
@@ -441,7 +442,10 @@ class App:
        p=tuple(self.tracker.pos)
        if p==goal:
         if self.tracker.recent_frame() is None:
+         if stale_since is None:stale_since=time.monotonic()
+         if time.monotonic()-stale_since>5:raise RuntimeError('Sem confirmação visual do destino '+str(goal))
          self.stop_event.wait(.1);continue
+        if not self.pause_event.is_set() or not self.lure_hold.is_set():continue
         break
        path=self.tilemap.path(p,goal)
        probing=False
@@ -495,7 +499,7 @@ class App:
        if self.stop_event.wait(tick):break
        if self.tracker.valid and tuple(self.tracker.pos)==goal and self.pause_event.is_set() and self.lure_hold.is_set():remaining=max(0,remaining-tick)
       if self.stop_event.is_set():break
-      if remaining<=0 and self.tracker.valid and tuple(self.tracker.pos)==goal:break
+      if remaining<=0 and self.tracker.valid and tuple(self.tracker.pos)==goal and self.tracker.recent_frame() is not None and self.pause_event.is_set() and self.lure_hold.is_set():break
       self.root.after(0,lambda g=goal:self.status.set('Retornando ao Stand '+str(g)))
     if not self.run_repeat:break
     if self.stop_event.wait(.05):break
