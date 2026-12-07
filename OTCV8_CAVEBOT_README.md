@@ -1,19 +1,25 @@
-# OTCv8 CaveBot waypoint runner — prototype
+# PokeCave — CaveBot-native adapter (prototype)
 
-This is a Lua script prototype, not a compiled OTCv8 module/APK/EXE. It uses the client's native pathfinder (getPath) and CaveBot walking API where available, rather than screen-coordinate A*.
+This is a Lua action adapter, **not** an APK/EXE or a complete automated hunting bot. It registers a custom CaveBot action named `pokegoto` and delegates to vBot 4.8's built-in `goto` callback.
 
-## Install / test
+## Installation
 
-1. Back up your OTCv8 client and route/config.
-2. Open the Lua script editor in your OTCv8/vBot build.
-3. Paste the file otcv8_pokecave_route.lua.
-4. Add actual map coordinates to ROUTE (x/y/z) before running.
-5. Start the script, then call PokeCaveRoute.start(); use PokeCaveRoute.status() and PokeCaveRoute.stop() to control it.
-6. Test first in a safe, empty area. Keep the client's emergency stop available.
+1. Back up your OTCv8 client and CaveBot profile.
+2. Confirm your client exposes the vBot 4.8-style `CaveBot.registerAction` and `CaveBot.Actions.goto.callback` APIs.
+3. Load `otcv8_pokecave_route.lua` in the Lua/script environment **after** CaveBot's `actions.lua` has initialized. The script intentionally refuses to register if the native action is absent or the name is already occupied.
+4. In CaveBot's waypoint/action editor, add an action named `pokegoto` with value `x,y,z` (example format: `1234,567,7`). Add one action per waypoint, in sequence.
+5. Test with a single nearby waypoint in a safe area. Verify movement and stop CaveBot immediately if behavior differs from your expected route.
 
-## Limitations / compatibility
+## What this integration does
 
-- This prototype targets the vBot 4.8-style API. OTCv8 forks differ; validate the script API in your exact client.
-- It loops waypoints and stops after repeated path failures/no progress. It does not infer map obstacles from screenshots, auto-detect stairs/teleports, or guarantee recovery from server-side movement restrictions.
-- CaveBot.walkTo in upstream vBot is a stateful action; if your fork expects the built-in CaveBot action scheduler rather than external script calls, integrate it as a CaveBot action instead of invoking it from a macro.
-- No coordinates were invented; route is intentionally empty until you supply waypoints.
+- Registers an action with the CaveBot action scheduler.
+- Reuses the native `goto` callback, including its native pathfinding and movement handling.
+- Avoids a parallel macro calling `CaveBot.walkTo` repeatedly, which can compete with the stateful walking controller.
+- Leaves route coordinates to the user; no map positions are fabricated.
+
+## Compatibility / limitations
+
+- Verified by source inspection against upstream OTCv8 `otcv8-dev`, vBot 4.8-style `actions.lua` and `walking.lua`; **not runtime-tested in your specific client/fork**.
+- Forks may rename or alter the registration API and callback.
+- This is a waypoint adapter only. It does not create hunting logic, floor transitions, teleport handling, monster targeting, loot, or automatic route discovery.
+- Existing built-in `goto` remains unchanged.
