@@ -94,7 +94,23 @@ class App:
     self.status.set('Origem confirmada; rota disponível.')
   except Exception as e:messagebox.showwarning('Origem',str(e))
  def observe_tile(self,previous,current):
-  if self.recording or self.running:self.tilemap.observe(previous,current)
+  if not (self.recording or self.running):return
+  if not self.tilemap.observe(previous,current):return
+  if not self.recording:return
+  direction=tuple(b-a for a,b in zip(previous,current))
+  last=getattr(self,'record_direction',None)
+  if last is not None and last!=direction and self.auto_save.get():
+   self.append_waypoint(previous)
+   self.record_steps=0
+  self.record_direction=direction
+  self.record_steps=getattr(self,'record_steps',0)+1
+  if self.record_steps>=max(1,self.interval.get()):
+   self.append_waypoint(current)
+   self.record_steps=0
+ def append_waypoint(self,p):
+  if self.route and tuple(self.route[-1].get('position',()))==tuple(p):return
+  self.route.append({'type':'waypoint','position':list(p),'wait':0})
+  self.render()
  def refresh_windows(self):
   if not gw:self.status.set('Dependências ausentes: instale pygetwindow, pyautogui e pynput.');return
   titles=sorted(set(t.strip() for t in gw.getAllTitles() if t and t.strip()));self.combo['values']=titles
@@ -108,6 +124,8 @@ class App:
   if not keyboard:return
   if self.recording:self.recording=False;self.held.clear();self.status.set(f'Gravação finalizada — {len(self.route)} ações.');return
   if not self.target:messagebox.showinfo('Selecione o game','Selecione a janela do game antes de gravar.');return
+  if not self.tracker or not self.tracker.valid or self.loaded_needs_origin:messagebox.showwarning('SQM','Inicie leitura SQM válida antes de gravar.');return
+  self.record_steps=0;self.record_direction=None
   self.recording=True;self.held.clear();self.status.set('GRAVANDO: setas; F8 encerra. Stand registra destino exato.')
  def add_stand(self):
   if self.running or not self.tracker or not self.tracker.valid:
@@ -138,7 +156,7 @@ class App:
  def render(self):
   self.tree.delete(*self.tree.get_children())
   for i,a in enumerate(self.route,1):
-   typ=a['type'];detail=(a.get('direction','')+' • '+str(a.get('duration',''))+'s') if typ=='move' else str(a.get('position','Sem coordenada'));self.tree.insert('','end',values=(i,'Movimento' if typ=='move' else 'Stand',detail,round(a.get('wait',0),2)))
+   typ=a['type'];detail=(a.get('direction','')+' • '+str(a.get('duration',''))+'s') if typ=='move' else str(a.get('position','Sem coordenada'));self.tree.insert('','end',values=(i,'Waypoint' if typ=='waypoint' else 'Stand',detail,round(a.get('wait',0),2)))
   self.count.set(f'Total de Waypoints: {len(self.route)}')
  def start(self):
   if not pyautogui or not self.target:messagebox.showwarning('Game','Selecione o game e confira dependências.');return
@@ -173,7 +191,8 @@ class App:
       if tuple(self.tracker.pos)==p and not self.stop_event.is_set() and self.lure_hold.is_set() and self.pause_event.is_set():
        self.tilemap.block(p,n)
      if self.stop_event.is_set():break
-     self.root.after(0,lambda g=goal:self.status.set('Stand alcançado: '+str(g)))
+     self.root.after(0,lambda g=goal:self.status.set('Destino alcançado: '+str(g)))
+     if a['type']=='stand':self.stop_event.wait(max(0,float(a.get('wait',0))))
     if not self.repeat.get():break
   except Exception as e:
    self.root.after(0,lambda m=str(e):self.status.set('Rota interrompida: '+m))
@@ -213,8 +232,8 @@ class App:
    checked=[]
    for a in d['actions']:
     pos=tuple(a['position'])
-    if a['type']!='stand' or pos not in graph.edges:raise ValueError('Stand inválido')
-    checked.append({'type':'stand','position':list(pos),'wait':0})
+    if a['type'] not in ('stand','waypoint') or pos not in graph.edges:raise ValueError('Stand inválido')
+    checked.append({'type':a['type'],'position':list(pos),'wait':max(0,float(a.get('wait',0)))})
    self.route=checked;self.tilemap=graph;self.origin_reference=d.get('origin_reference')
    if self.tracker:self.tracker.stop_tracking()
    self.loaded_needs_origin=True
