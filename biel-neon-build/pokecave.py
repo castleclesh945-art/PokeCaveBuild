@@ -22,7 +22,7 @@ class App:
   self.load_lure_profile()
   self.lure_limit.trace_add('write',lambda *_:self.refresh_lure())
   self.root.after(500,self.poll_lure)
-  self.tilemap=TileMap();self.tracker=None;self.loaded_needs_origin=False;self.origin_reference=None
+  self.tilemap=TileMap();self.tracker=None;self.loaded_needs_origin=False;self.origin_reference=None;self.visual_refs={}
   self._style();self._build();self.refresh_windows();root.protocol('WM_DELETE_WINDOW',self.close)
   if keyboard:self.listener=keyboard.Listener(on_press=self.on_key,on_release=self.on_release);self.listener.daemon=True;self.listener.start()
   else:self.listener=None
@@ -130,37 +130,55 @@ class App:
    self.tracker=SQMTracker(self.root,self.target,self.observe_tile)
   except Exception as e:messagebox.showerror('Leitura SQM',str(e))
  def restore_origin(self):
-  if self.running or not self.tracker or not self.origin_reference:
-   messagebox.showwarning('Origem','Carregue uma rota com referência e configure a leitura SQM.');return
+  if self.running or self.recording or not self.tracker or not (self.visual_refs or self.origin_reference):
+   messagebox.showwarning('Origem','Pare a rota e configure a leitura SQM com referências salvas.');return
   try:
-   import cv2,numpy as np,base64
-   ref=cv2.imdecode(np.frombuffer(base64.b64decode(self.origin_reference['image']),dtype=np.uint8),cv2.IMREAD_GRAYSCALE)
    self.tracker.stop_tracking()
    if self.tracker.thread and self.tracker.thread.is_alive():
     self.status.set('Aguarde a leitura parar e tente novamente.');return
    self.target.activate()
-   self.root.after(600,lambda:self.compare_origin(ref))
+   self.root.after(600,self.compare_origin)
   except Exception as e:messagebox.showerror('Origem',str(e))
- def compare_origin(self,ref):
+ def compare_origin(self):
   try:
-   import cv2,numpy as np
+   import cv2,numpy as np,base64
    now=self.tracker.crop()
-   if ref is None or ref.shape!=now.shape:raise ValueError('Área visual diferente da referência.')
-   if float(np.std(ref))<8 or float(np.std(now))<8:raise ValueError('Cenário sem textura suficiente.')
-   score=float(cv2.matchTemplate(now,ref,cv2.TM_CCOEFF_NORMED)[0,0])
-   if not np.isfinite(score) or score<.90:raise ValueError(f'Referência não reconhecida ({score:.2f}). Vá ao primeiro Stand.')
-   if not messagebox.askyesno('Confirmar origem',f'Semelhança {score:.2f}. Confirme que está exatamente no primeiro Stand.'):return
-   self.tracker.pos=list(self.origin_reference['position'])
-   self.target.activate()
-   self.tracker.start()
+   if np.std(now)<8:raise ValueError('Cenário sem textura suficiente.')
+   refs=dict(self.visual_refs)
+   if self.origin_reference:
+    refs.setdefault(tuple(self.origin_reference['position']),self.origin_reference['image'])
+   scores=[]
+   for p,encoded in refs.items():
+    ref=cv2.imdecode(np.frombuffer(base64.b64decode(encoded),dtype=np.uint8),cv2.IMREAD_GRAYSCALE)
+    if ref is None or ref.shape!=now.shape or np.std(ref)<8:continue
+    score=float(cv2.matchTemplate(now,ref,cv2.TM_CCOEFF_NORMED)[0,0])
+    if np.isfinite(score):scores.append((score,p))
+   scores.sort(reverse=True)
+   if not scores or scores[0][0]<.90:raise ValueError('Nenhum SQM reconhecido com confiança.')
+   score,p=scores[0]
+   if len(scores)>1 and score-scores[1][0]<.04:raise ValueError('Cenários semelhantes: localização ambígua.')
+   if not messagebox.askyesno('Confirmar localização',f'SQM {p}, semelhança {score:.2f}. Confirme a posição.'):return
+   self.tracker.pos=list(p)
+   self.target.activate();self.tracker.start()
    if self.tracker.valid:
     self.loaded_needs_origin=False
-    self.status.set('Origem confirmada; rota disponível.')
+    self.status.set('Localização confirmada: '+str(p))
   except Exception as e:messagebox.showwarning('Origem',str(e))
+ def remember_tile(self,p):
+  if p in self.visual_refs or len(self.visual_refs)>=500:return
+  try:
+   import cv2,base64,numpy as np
+   if not self.tracker.valid or tuple(self.tracker.pos)!=p or not self.target.isActive:return
+   scene=self.tracker.crop()
+   if tuple(self.tracker.pos)!=p or np.std(scene)<8:return
+   ok,buf=cv2.imencode('.png',scene)
+   if ok:self.visual_refs[p]=base64.b64encode(buf.tobytes()).decode('ascii')
+  except Exception:pass
  def observe_tile(self,previous,current):
   if not (self.recording or self.running):return
   if not self.tilemap.observe(previous,current):return
   if not self.recording:return
+  self.remember_tile(tuple(current))
   direction=tuple(b-a for a,b in zip(previous,current))
   last=getattr(self,'record_direction',None)
   if last is not None and last!=direction and self.auto_save.get():
@@ -270,7 +288,7 @@ class App:
  def stop(self):self.stop_event.set();self.pause_event.set();self.status.set('Parada solicitada.')
  def clear(self):
   if self.running:messagebox.showwarning('Rota','Pare antes de limpar.');return
-  self.route=[];self.tilemap=TileMap();self.loaded_needs_origin=False;self.origin_reference=None;self.render();self.status.set('Rota limpa.')
+  self.route=[];self.tilemap=TileMap();self.loaded_needs_origin=False;self.origin_reference=None;self.visual_refs={};self.render();self.status.set('Rota limpa.')
  def remove(self):
   s=self.tree.selection()
   if s:self.route.pop(self.tree.index(s[0]));self.render()
@@ -279,7 +297,7 @@ class App:
   p=filedialog.asksaveasfilename(defaultextension='.bielroute',filetypes=[('Rota Biel Hazzard','*.bielroute')])
   if not p:return
   try:
-   with open(p+'.tmp','w',encoding='utf8') as f:json.dump({'format':'BielHazzardRoute','version':5,'actions':self.route,'map':self.tilemap.export(),'origin_reference':self.origin_reference},f,indent=2)
+   with open(p+'.tmp','w',encoding='utf8') as f:json.dump({'format':'BielHazzardRoute','version':5,'actions':self.route,'map':self.tilemap.export(),'origin_reference':self.origin_reference,'visual_refs':[[list(p),img] for p,img in self.visual_refs.items()]},f,indent=2)
    os.replace(p+'.tmp',p)
    self.status.set('Rota e mapa salvos: '+os.path.basename(p))
   except Exception as e:messagebox.showerror('Salvar',str(e))
@@ -298,7 +316,7 @@ class App:
     pos=tuple(a['position'])
     if a['type'] not in ('stand','waypoint') or pos not in graph.edges:raise ValueError('Stand inválido')
     checked.append({'type':a['type'],'position':list(pos),'wait':max(0,float(a.get('wait',0)))})
-   self.route=checked;self.tilemap=graph;self.origin_reference=d.get('origin_reference')
+   self.route=checked;self.tilemap=graph;self.origin_reference=d.get('origin_reference');self.visual_refs={tuple(p):img for p,img in d.get('visual_refs',[]) if tuple(p) in graph.edges}
    if self.tracker:self.tracker.stop_tracking()
    self.loaded_needs_origin=True
    self.render();self.status.set('Mapa carregado. Confirme a origem física antes de iniciar.')
