@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox, filedialog, simpledialog
 import json, threading, time, os
 
 try:
@@ -30,8 +30,8 @@ class App:
   cols=tk.Frame(outer,bg=BG);cols.pack(fill='both',expand=True);left=self.panel(cols,'⚙ CONFIGURAÇÕES');left.pack(side='left',fill='y',padx=(0,8));left.configure(width=280);left.pack_propagate(False);tk.Label(left,text='Delay entre ações',bg=PANEL,fg=TXT).pack(anchor='w',padx=12,pady=(12,2));row=tk.Frame(left,bg=PANEL);row.pack(fill='x',padx=10)
   self.btn(row,'−',lambda:self.delay.set(max(0,self.delay.get()-10))).pack(side='left');tk.Label(row,textvariable=self.delay,bg='#06101f',fg=CYAN,width=7,font=('Consolas',14,'bold')).pack(side='left',padx=8);self.btn(row,'+',lambda:self.delay.set(min(1000,self.delay.get()+10))).pack(side='left');tk.Label(row,text='milissegundos',bg=PANEL,fg=MUTED).pack(side='left',padx=5)
   for var,label in [(self.auto_save,'Salvar rota ao exportar'),(self.repeat,'Repetir rota continuamente'),(self.correct,'Reativar janela do game por ação')]:tk.Checkbutton(left,text=label,variable=var,bg=PANEL,fg=TXT,selectcolor='#092b4c',activebackground=PANEL,activeforeground=TXT,wraplength=245,justify='left').pack(anchor='w',padx=10,pady=6)
-  tk.Label(left,text='GRAVAÇÃO',bg=PANEL,fg=CYAN,font=('Segoe UI',10,'bold')).pack(anchor='w',padx=12,pady=(14,4));tk.Label(left,text='F8 inicia/finaliza • setas capturam passos\nStand adiciona pausa no local atual\nF9 iniciar • F10 parar • F11 pausa',bg=PANEL,fg=MUTED,justify='left').pack(anchor='w',padx=12)
-  center=self.panel(cols,'▶ CONTROLE');center.pack(side='left',fill='both',expand=True,padx=(0,8));self.btn(center,'▶  INICIAR ROTA',self.start,GREEN).pack(fill='x',padx=15,pady=(20,8));self.btn(center,'■  PARAR',self.stop,RED).pack(fill='x',padx=15,pady=5);row2=tk.Frame(center,bg=PANEL);row2.pack(fill='x',padx=10,pady=12);self.btn(row2,'● Gravar rota',self.toggle_record).pack(side='left',fill='x',expand=True,padx=3);self.btn(row2,'⚑ Stand',self.add_stand,'#ffd45b').pack(side='left',fill='x',expand=True,padx=3);self.btn(row2,'⌫ Limpar',self.clear,RED).pack(side='left',fill='x',expand=True,padx=3);tk.Label(center,text='Stand = marcador de parada/espera\nna posição alcançada durante o percurso.',bg=PANEL,fg=MUTED,justify='center').pack(pady=6)
+  tk.Label(left,text='GRAVAÇÃO',bg=PANEL,fg=CYAN,font=('Segoe UI',10,'bold')).pack(anchor='w',padx=12,pady=(14,4));tk.Label(left,text='F8 inicia/finaliza • setas capturam passos\nStand insere uma espera configurável na rota\nF9 iniciar • F10 parar • F11 pausa',bg=PANEL,fg=MUTED,justify='left').pack(anchor='w',padx=12)
+  center=self.panel(cols,'▶ CONTROLE');center.pack(side='left',fill='both',expand=True,padx=(0,8));self.btn(center,'▶  INICIAR ROTA',self.start,GREEN).pack(fill='x',padx=15,pady=(20,8));self.btn(center,'■  PARAR',self.stop,RED).pack(fill='x',padx=15,pady=5);row2=tk.Frame(center,bg=PANEL);row2.pack(fill='x',padx=10,pady=12);self.btn(row2,'● Gravar rota',self.toggle_record).pack(side='left',fill='x',expand=True,padx=3);self.btn(row2,'⚑ Stand',self.add_stand,'#ffd45b').pack(side='left',fill='x',expand=True,padx=3);self.btn(row2,'⌫ Limpar',self.clear,RED).pack(side='left',fill='x',expand=True,padx=3);tk.Label(center,text='Stand = pausa temporizada no fluxo da rota.\nSelecione uma linha para inserir após ela.',bg=PANEL,fg=MUTED,justify='center').pack(pady=6)
   right=self.panel(cols,'▤ ROTA');right.pack(side='left',fill='both',expand=True);self.count=tk.StringVar(value='Waypoints/ações: 0');tk.Label(right,textvariable=self.count,bg=PANEL,fg=CYAN,font=('Segoe UI',11,'bold')).pack(anchor='w',padx=10,pady=8);self.tree=ttk.Treeview(right,columns=('n','kind','detail','delay'),show='headings',height=14)
   for c,t,w in [('n','#',38),('kind','Tipo',90),('detail','Passo / duração',140),('delay','Delay',70)]:self.tree.heading(c,text=t);self.tree.column(c,width=w,anchor='center')
   self.tree.pack(fill='both',expand=True,padx=8,pady=4);row3=tk.Frame(right,bg=PANEL);row3.pack(fill='x',padx=6,pady=8)
@@ -52,8 +52,21 @@ class App:
   if not self.target:messagebox.showinfo('Selecione o game','Selecione a janela do game antes de gravar.');return
   self.recording=True;self.held.clear();self.status.set('GRAVANDO: setas; F8 encerra. Stand insere pausa.')
  def add_stand(self):
-  if self.running:messagebox.showinfo('Stand','Pare a rota antes de inserir Stand.');return
-  self.route.append({'type':'stand','wait':max(.1,self.delay.get()/1000)});self.render();self.status.set('Stand inserido: pausa no ponto atual (sem leitura X/Y/Z).')
+  if self.running:
+   messagebox.showinfo('Stand','Pare a rota antes de editar os waypoints.')
+   return
+  seconds=simpledialog.askinteger('Adicionar Stand','Quantos segundos o personagem deve aguardar neste ponto?',parent=self.root,minvalue=1,maxvalue=600,initialvalue=5)
+  if seconds is None:return
+  action={'type':'stand','wait':float(seconds)}
+  sel=self.tree.selection()
+  index=self.tree.index(sel[0])+1 if sel else len(self.route)
+  self.route.insert(index,action)
+  self.render()
+  children=self.tree.get_children()
+  if children:
+   self.tree.selection_set(children[min(index,len(children)-1)])
+   self.tree.see(children[min(index,len(children)-1)])
+  self.status.set(f'Stand inserido na posição {index+1}: espera de {seconds}s durante a execução.')
  def on_key(self,key):
   try:
    if key==keyboard.Key.f8:self.root.after(0,self.toggle_record);return
@@ -73,7 +86,7 @@ class App:
  def render(self):
   self.tree.delete(*self.tree.get_children())
   for i,a in enumerate(self.route,1):
-   typ=a['type'];detail=(a.get('direction','')+' • '+str(a.get('duration',''))+'s') if typ=='move' else 'parada/espera';self.tree.insert('','end',values=(i,'Movimento' if typ=='move' else 'Stand',detail,round(a.get('wait',0),2)))
+   typ=a['type'];detail=(a.get('direction','')+' • '+str(a.get('duration',''))+'s') if typ=='move' else f'aguardar {a.get(\"wait\",5):g}s';self.tree.insert('','end',values=(i,'Movimento' if typ=='move' else 'Stand',detail,round(a.get('wait',0),2)))
   self.count.set(f'Waypoints/ações: {len(self.route)}')
  def start(self):
   if not pyautogui or not self.target:messagebox.showwarning('Game','Selecione o game e confira dependências.');return
@@ -93,7 +106,10 @@ class App:
        pyautogui.keyDown(a['direction'])
        try:self.stop_event.wait(max(.06,min(3,float(a['duration']))))
        finally:pyautogui.keyUp(a['direction'])
-      else:self.stop_event.wait(max(.1,float(a.get('wait',.1))))
+      else:
+       seconds=max(1.0,float(a.get('wait',5)))
+       self.root.after(0,lambda s=seconds:self.status.set(f'STAND: aguardando {s:g} segundos neste waypoint…'))
+       self.stop_event.wait(seconds)
       self.stop_event.wait(max(0,self.delay.get()/1000))
      except Exception as e:self.root.after(0,lambda m=str(e):self.status.set('Falha: '+m));self.stop_event.set();break
     if not self.repeat.get():break
