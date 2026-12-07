@@ -18,6 +18,8 @@ class App:
   self.target=None;self.route=[];self.recording=False;self.running=False;self.paused=False;self.held={};self.stop_event=threading.Event();self.pause_event=threading.Event();self.pause_event.set()
   self.delay=tk.IntVar(value=50);self.repeat=tk.BooleanVar(value=True);self.auto_save=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.window_var=tk.StringVar();self.status=tk.StringVar(value='Pronto — atualize e selecione a janela do game.')
   self.lure_enabled=tk.BooleanVar(value=False);self.lure_limit=tk.IntVar(value=5);self.lure_count=None;self.lure_hold=threading.Event();self.lure_hold.set()
+  self.lure_template=None;self.lure_display=tk.StringVar(value='Sem referência visual');self.lure_pending=False
+  self.root.after(500,self.poll_lure)
   self.tilemap=TileMap();self.tracker=None;self.loaded_needs_origin=False;self.origin_reference=None
   self._style();self._build();self.refresh_windows();root.protocol('WM_DELETE_WINDOW',self.close)
   if keyboard:self.listener=keyboard.Listener(on_press=self.on_key,on_release=self.on_release);self.listener.daemon=True;self.listener.start()
@@ -48,13 +50,45 @@ class App:
   tk.Checkbutton(w,text='Ativar Lure automático',variable=self.lure_enabled,bg=BG,fg=TXT,selectcolor=PANEL,command=self.refresh_lure).pack(padx=16,pady=10)
   tk.Label(w,text='Quantidade de monstros para pausar',bg=BG,fg=TXT).pack(padx=16)
   tk.Spinbox(w,from_=1,to=100,textvariable=self.lure_limit,command=self.refresh_lure).pack(padx=16,pady=8)
-  tk.Label(w,text='Detector visual ainda não conectado. Lure ativo aguarda leitura válida.',bg=BG,fg=CYAN,wraplength=300).pack(padx=16,pady=10)
+  self.btn(w,'Selecionar barra de vida / referência',self.calibrate_lure).pack(padx=16,pady=8)
+  tk.Label(w,textvariable=self.lure_display,bg=BG,fg=CYAN,wraplength=300).pack(padx=16,pady=10)
+ def calibrate_lure(self):
+  if self.running or not self.tracker:
+   messagebox.showwarning('Lure','Pare a rota e configure a área visual SQM primeiro.');return
+  self.lure_template=None;self.update_lure_count(None)
+  try:
+   import cv2
+   self.target.activate()
+   self.root.after(600,self.capture_lure_template)
+  except Exception as e:messagebox.showerror('Lure',str(e))
+ def capture_lure_template(self):
+  import cv2
+  try:
+   scene=self.tracker.crop()
+   x,y,w,h=map(int,cv2.selectROI('Selecione uma referencia visual comum',scene,False,False))
+   if min(w,h)>=5:self.lure_template=scene[y:y+h,x:x+w].copy()
+  except Exception as e:messagebox.showerror('Lure',str(e))
+  finally:cv2.destroyAllWindows()
+ def poll_lure(self):
+  try:
+   if self.lure_enabled.get():
+    if not self.tracker or self.lure_template is None or not self.target or not self.target.isActive:
+     self.update_lure_count(None)
+    else:
+     from lure_vision import count_matches
+     self.update_lure_count(count_matches(self.tracker.crop(),self.lure_template))
+  except Exception:self.update_lure_count(None)
+  finally:self.root.after(500,self.poll_lure)
+
  def refresh_lure(self):
   if not self.lure_enabled.get():self.lure_hold.set();return
-  if self.lure_count is None or self.lure_count>=max(1,self.lure_limit.get()):self.lure_hold.clear()
+  try:limit=max(1,self.lure_limit.get())
+  except (ValueError,tk.TclError):self.lure_hold.clear();return
+  if self.lure_count is None or self.lure_count>=limit:self.lure_hold.clear()
   else:self.lure_hold.set()
  def update_lure_count(self,count):
   self.lure_count=count
+  self.lure_display.set('Leitura indisponível — caminhada bloqueada' if count is None else f'Correspondências detectadas: {count}')
   self.refresh_lure()
  def open_sqm(self):
   try:
