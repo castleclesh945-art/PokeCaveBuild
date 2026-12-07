@@ -385,56 +385,59 @@ class App:
    if not self.background:self.target.activate()
    while not self.stop_event.is_set():
     for a in list(self.route):
-     goal=tuple(a['position']);failures={};retry_until=None;was_held=False
+     goal=tuple(a['position']);remaining=max(0,float(a.get('wait',0))) if a['type']=='stand' else 0
      while not self.stop_event.is_set():
-      if not self.pause_event.is_set() or not self.lure_hold.is_set():
-       was_held=True;retry_until=None
-       self.stop_event.wait(.1);continue
-      if not self.tracker.valid or (was_held and tuple(self.tracker.pos) not in self.tilemap.edges):
-       if not self.recover_location(goal):raise RuntimeError('Localização perdida; reconhecimento inconclusivo. Destino pendente: '+str(goal))
-       was_held=False;continue
-      if was_held:
-       failures.clear();retry_until=None;was_held=False
-      p=tuple(self.tracker.pos)
-      if p==goal:
-       if self.tracker.recent_frame() is None:
+      failures={};retry_until=None;was_held=False
+      while not self.stop_event.is_set():
+       if not self.pause_event.is_set() or not self.lure_hold.is_set():
+        was_held=True;retry_until=None
         self.stop_event.wait(.1);continue
-       break
-      path=self.tilemap.path(p,goal)
-      if not path or len(path)<2:
-       if retry_until is None:retry_until=time.monotonic()+20
-       if time.monotonic()>=retry_until:raise RuntimeError('Sem caminho conhecido até '+str(goal))
-       self.stop_event.wait(.5);continue
-      retry_until=None
-      n=path[1];delta=(n[0]-p[0],n[1]-p[1])
-      direction={(1,0):'right',(-1,0):'left',(0,1):'down',(0,-1):'up'}[delta]
-      if not self.window_ready():raise RuntimeError('Janela do jogo perdeu foco.')
-      frame_before=self.tracker.frame_change
-      if self.background:
-       from window_io import press_window
-       press_window(self.target,direction)
-      else:pyautogui.press(direction)
-      deadline=time.monotonic()+1.5
-      while tuple(self.tracker.pos)==p and time.monotonic()<deadline and not self.stop_event.is_set() and self.tracker.valid:
-       self.stop_event.wait(.05)
-      if not self.tracker.valid:continue
-      if tuple(self.tracker.pos)==p and not self.stop_event.is_set() and self.lure_hold.is_set() and self.pause_event.is_set():
-       if self.background and self.tracker.frame_change==frame_before:
-        raise RuntimeError('Captura sem alteração após comando; verifique compatibilidade do segundo plano.')
-       edge=(p,n);failures[edge]=failures.get(edge,0)+1
-       if failures[edge]>=3:raise RuntimeError('Movimento não confirmado após três tentativas.')
-       self.tilemap.block(p,n)
-     if self.stop_event.is_set():break
-     self.root.after(0,lambda g=goal:self.status.set('Destino alcançado: '+str(g)))
-     if a['type']=='stand':
-      remaining=max(0,float(a.get('wait',0)))
+       if not self.tracker.valid or (was_held and tuple(self.tracker.pos) not in self.tilemap.edges):
+        if not self.recover_location(goal):raise RuntimeError('Localização perdida; reconhecimento inconclusivo. Destino pendente: '+str(goal))
+        was_held=False;continue
+       if was_held:
+        failures.clear();retry_until=None;was_held=False
+       p=tuple(self.tracker.pos)
+       if p==goal:
+        if self.tracker.recent_frame() is None:
+         self.stop_event.wait(.1);continue
+        break
+       path=self.tilemap.path(p,goal)
+       if not path or len(path)<2:
+        if retry_until is None:retry_until=time.monotonic()+20
+        if time.monotonic()>=retry_until:raise RuntimeError('Sem caminho conhecido até '+str(goal))
+        self.stop_event.wait(.5);continue
+       retry_until=None
+       n=path[1];delta=(n[0]-p[0],n[1]-p[1])
+       direction={(1,0):'right',(-1,0):'left',(0,1):'down',(0,-1):'up'}[delta]
+       if not self.window_ready():raise RuntimeError('Janela do jogo perdeu foco.')
+       frame_before=self.tracker.frame_change
+       if self.background:
+        from window_io import press_window
+        press_window(self.target,direction)
+       else:pyautogui.press(direction)
+       deadline=time.monotonic()+1.5
+       while tuple(self.tracker.pos)==p and time.monotonic()<deadline and not self.stop_event.is_set() and self.tracker.valid:
+        self.stop_event.wait(.05)
+       if not self.tracker.valid:continue
+       if tuple(self.tracker.pos)==p and not self.stop_event.is_set() and self.lure_hold.is_set() and self.pause_event.is_set():
+        if self.background and self.tracker.frame_change==frame_before:
+         raise RuntimeError('Captura sem alteração após comando; verifique compatibilidade do segundo plano.')
+        edge=(p,n);failures[edge]=failures.get(edge,0)+1
+        if failures[edge]>=3:raise RuntimeError('Movimento não confirmado após três tentativas.')
+        self.tilemap.block(p,n)
+      if self.stop_event.is_set():break
+      self.root.after(0,lambda g=goal:self.status.set('Destino alcançado: '+str(g)))
       while remaining>0 and not self.stop_event.is_set():
-       tick=min(.1,remaining)
        if not self.pause_event.is_set() or not self.lure_hold.is_set():self.stop_event.wait(.1);continue
-       if not self.tracker.valid or tuple(self.tracker.pos)!=goal:
-        raise RuntimeError('Stand deslocado durante espera; destino pendente: '+str(goal))
+       if not self.tracker.valid or tuple(self.tracker.pos)!=goal:break
+       if self.tracker.recent_frame() is None:self.stop_event.wait(.1);continue
+       tick=min(.1,remaining)
        if self.stop_event.wait(tick):break
-       remaining-=tick
+       if self.tracker.valid and tuple(self.tracker.pos)==goal and self.pause_event.is_set() and self.lure_hold.is_set():remaining=max(0,remaining-tick)
+      if self.stop_event.is_set():break
+      if remaining<=0 and self.tracker.valid and tuple(self.tracker.pos)==goal:break
+      self.root.after(0,lambda g=goal:self.status.set('Retornando ao Stand '+str(g)))
     if not self.repeat.get():break
   except Exception as e:
    self.root.after(0,lambda m=str(e):self.status.set('Rota interrompida: '+m))
