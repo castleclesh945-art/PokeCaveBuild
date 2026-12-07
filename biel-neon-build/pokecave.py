@@ -240,6 +240,8 @@ class App:
    if self.tracker and self.tracker.win.winfo_exists():self.tracker.win.lift();return
    self.tracker=SQMTracker(self.root,self.target,self.observe_tile)
    self.tracker.background=self.background
+   self.loaded_needs_origin=bool(self.route)
+   self.tracker.requires_relocation=bool(self.route)
   except Exception as e:messagebox.showerror('Leitura SQM',str(e))
  def restore_origin(self):
   if self.running or self.recording or not self.tracker or not (self.visual_refs or self.origin_reference):
@@ -295,8 +297,11 @@ class App:
   try:
    score,p=self.match_location()
    if not messagebox.askyesno('Confirmar localização',f'SQM {p}, semelhança {score:.2f}. Confirme a posição.'):return
+   self.target.activate();time.sleep(.25)
+   score2,p2=self.match_location()
+   if p2!=p or score2<.90:raise ValueError('Posição mudou durante a confirmação.')
    self.tracker.pos=list(p)
-   self.target.activate();self.tracker.start()
+   self.tracker.start(confirmed=True)
    if self.tracker.valid:
     self.loaded_needs_origin=False
     self.status.set('Localização confirmada: '+str(p))
@@ -314,7 +319,7 @@ class App:
    score2,p2=self.match_location()
    if p2!=p or score2<.96:return False
    tracker.pos=list(p)
-   tracker.start()
+   tracker.start(confirmed=True)
    return tracker.valid
   except Exception:return False
  def remember_tile(self,p):
@@ -342,8 +347,8 @@ class App:
    if self.recording:
     self.recording=False;self.status.set('Gravação interrompida: deslocamento SQM não confirmado.')
    return
-  if not self.recording:return
   self.remember_tile(tuple(current))
+  if not self.recording:return
   direction=tuple(b-a for a,b in zip(previous,current))
   last=getattr(self,'record_direction',None)
   if last is not None and last!=direction and self.auto_save.get():
