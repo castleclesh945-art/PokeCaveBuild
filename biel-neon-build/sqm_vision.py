@@ -111,13 +111,14 @@ class SQMTracker:
         self.status.set("Leitura ativa. Coordenadas relativas — aguardando deslocamento visual.")
     def loop(self):
         focus_paused=False
+        uncertain=0
         while not self.stop.wait(.20):
             try:
                 if not self.background and not self.target.isActive:
                     self.raw_frame=None;self.latest_frame=None
                     if not focus_paused:
                         focus_paused=True
-                        self.root.after(0,lambda:self.status.set('Aguardando foco do jogo; não mova o personagem.'))
+                        self.root.after(0,lambda p=tuple(self.pos):self.status.set(f'SQM {p}: aguardando foco do jogo; não mova o personagem.'))
                     continue
                 now=self.crop()
                 if focus_paused:
@@ -136,9 +137,12 @@ class SQMTracker:
                 self.frame_change+=1
                 estimate=estimate_scene_shift(self.last,now,self.px_tile)
                 if estimate is None:
-                    self.valid=False;self.latest_frame=None
-                    self.root.after(0,lambda:self.status.set('Regiões visuais discordam; localização suspensa.'))
+                    uncertain+=1;self.latest_frame=None
+                    if uncertain>=8:self.valid=False
+                    p=tuple(self.pos)
+                    self.root.after(0,lambda p=p,n=uncertain:self.status.set(f'SQM {p}: regiões discordam ({n}/8); aguardando confirmação.'))
                     continue
+                uncertain=0
                 shift,response=estimate
                 if not self.valid:continue
                 if not np.isfinite(response) or response<.10:
@@ -149,7 +153,9 @@ class SQMTracker:
                 dx=-shift[0]/self.px_tile;dy=-shift[1]/self.px_tile
                 sx=int(round(dx));sy=int(round(dy))
                 if max(abs(sx),abs(sy))>1:
-                    self.valid=False;self.latest_frame=None;continue
+                    self.valid=False;self.latest_frame=None
+                    self.root.after(0,lambda p=tuple(self.pos),x=dx,y=dy:self.status.set(f'SQM {p}: salto visual {x:.2f},{y:.2f}; localização inválida.'))
+                    continue
                 if abs(dx-sx)>.28 or abs(dy-sy)>.28:
                     self.latest_frame=None;continue
                 if abs(sx)+abs(sy)>0:
