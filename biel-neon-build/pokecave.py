@@ -15,7 +15,7 @@ BG='#050b18'; PANEL='#081426'; EDGE='#087cff'; CYAN='#19baff'; TXT='#d8eaff'; MU
 class App:
  def __init__(self,root):
   self.root=root;root.title(APP);root.geometry('1040x720');root.minsize(900,650);root.configure(bg=BG)
-  self.target=None;self.route=[];self.recording=False;self.running=False;self.paused=False;self.held={};self.stop_event=threading.Event();self.pause_event=threading.Event();self.pause_event.set()
+  self.background=False;self.target=None;self.route=[];self.recording=False;self.running=False;self.paused=False;self.held={};self.stop_event=threading.Event();self.pause_event=threading.Event();self.pause_event.set()
   self.delay=tk.IntVar(value=50);self.repeat=tk.BooleanVar(value=True);self.auto_save=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.window_var=tk.StringVar();self.status=tk.StringVar(value='Pronto — atualize e selecione a janela do game.')
   self.lure_enabled=tk.BooleanVar(value=False);self.lure_limit=tk.IntVar(value=5);self.lure_count=None;self.lure_hold=threading.Event();self.lure_hold.set()
   self.lure_template=None;self.lure_display=tk.StringVar(value='Sem referência visual');self.lure_pending=False;self.lure_geometry=None;self.lure_streak=0
@@ -41,12 +41,29 @@ class App:
   for var,label in [(self.auto_save,'Salvar curvas automaticamente'),(self.manual_stand,'Adicionar ponto manual (Stand)'),(self.correct,'Corrigir desvios da rota'),(self.repeat,'Repetir rota continuamente')]:tk.Checkbutton(left,text=label,variable=var,bg='#030b17',fg='#d8edff',selectcolor='#062b4b',activebackground='#030b17',activeforeground='white',wraplength=230,justify='left').pack(anchor='w',padx=9,pady=5)
   tk.Label(left,text='Delay entre movimentos:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(9,2));dr=tk.Frame(left,bg='#030b17');dr.pack(fill='x',padx=8);self.delay=tk.IntVar(value=50);self.btn(dr,'−',lambda:self.delay.set(max(0,self.delay.get()-10))).pack(side='left');tk.Label(dr,textvariable=self.delay,bg='#030914',fg='#19baff',width=5,font=('Consolas',13,'bold')).pack(side='left',padx=7);self.btn(dr,'+',lambda:self.delay.set(min(1000,self.delay.get()+10))).pack(side='left');tk.Label(dr,text='ms',bg='#030b17',fg='#d8edff').pack(side='left',padx=6);tk.Label(left,text='F8 gravar • F9 iniciar • F10 parar • F11 pausa',bg='#030b17',fg='#7399bd',wraplength=245).pack(anchor='w',padx=10,pady=12)
   self.btn(center,'Reconhecer origem',self.restore_origin).pack(fill='x',padx=12,pady=4)
+  self.btn(center,'Modo de execução',self.toggle_background).pack(fill='x',padx=12,pady=4)
   self.btn(center,'Condições — Lure',self.open_conditions).pack(fill='x',padx=12,pady=4)
   self.btn(center,'▶  Iniciar',self.start,'#18e65c').pack(fill='x',padx=12,pady=(18,7))
   self.btn(center,'⌖ Leitura visual de SQM',self.open_sqm,'#ffd45b').pack(fill='x',padx=12,pady=5);self.btn(center,'■  Parar',self.stop,'#8a9ab5').pack(fill='x',padx=12,pady=5);cr=tk.Frame(center,bg='#030b17');cr.pack(fill='x',padx=8,pady=12);self.btn(cr,'⌖ Gravar rota',self.toggle_record).pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⚑ Stand',self.add_stand,'#ffd45b').pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⌫ Limpar',self.clear,'#ff4565').pack(side='left',fill='x',expand=True,padx=3);tk.Label(center,text='F8 alterna gravação; setas capturam passos. Stand registra SQM.',bg='#030b17',fg='#8aa9c9',justify='center',wraplength=260).pack(pady=8)
   self.count=tk.StringVar(value='Total de Waypoints: 0');tk.Label(right,textvariable=self.count,bg='#030b17',fg='#19baff',font=('Segoe UI',11,'bold')).pack(anchor='w',padx=10,pady=8);self.tree=ttk.Treeview(right,columns=('n','kind','detail','delay'),show='headings',height=9)
   for col,title,width in [('n','#',30),('kind','Tipo',70),('detail','Passo / duração',120),('delay','Delay',55)]:self.tree.heading(col,text=title);self.tree.column(col,width=width,anchor='center')
   self.tree.pack(fill='both',expand=True,padx=7,pady=3);rr=tk.Frame(right,bg='#030b17');rr.pack(fill='x',padx=5,pady=7);self.btn(rr,'📂 Carregar',self.load).pack(side='left',expand=True,fill='x',padx=2);self.btn(rr,'💾 Salvar',self.save).pack(side='left',expand=True,fill='x',padx=2);self.btn(rr,'Remover',self.remove).pack(side='left',expand=True,fill='x',padx=2);self.status=tk.StringVar(value='✓ Pronto para usar!');tk.Label(right,textvariable=self.status,bg='#04170d',fg='#18e65c',font=('Segoe UI',11,'bold'),pady=10).pack(fill='x',padx=6,pady=(4,6));tk.Label(outer,text='BIEL HAZZARD  •  POKECAVE BOT',bg='#020711',fg='#8aa9c9',font=('Segoe UI',10,'bold')).pack(fill='x',pady=(8,0))
+ def toggle_background(self):
+  if self.running or self.recording or not self.tracker:
+   messagebox.showwarning('Modo de execução','Pare a rota e configure a leitura SQM primeiro.');return
+  if self.tracker.thread and self.tracker.thread.is_alive():
+   messagebox.showwarning('Modo de execução','Pare a leitura SQM antes de alternar o modo.');return
+  if self.background:
+   self.background=False;self.tracker.background=False;self.status.set('Modo normal; reinicie a leitura SQM.');return
+  try:
+   from window_io import capture_window
+   capture_window(self.target)
+   self.background=True;self.tracker.background=True
+   self.tracker.valid=False
+   self.status.set('Segundo plano experimental; reinicie a leitura SQM e teste a rota.')
+  except Exception as e:messagebox.showwarning('Segundo plano',str(e))
+ def window_ready(self):
+  return bool(self.target and not self.target.isMinimized and (self.background or self.target.isActive))
  def open_conditions(self):
   w=tk.Toplevel(self.root);w.title('Condições — Lure');w.configure(bg=BG)
   tk.Checkbutton(w,text='Ativar Lure automático',variable=self.lure_enabled,bg=BG,fg=TXT,selectcolor=PANEL,command=self.refresh_lure).pack(padx=16,pady=10)
@@ -99,7 +116,7 @@ class App:
  def poll_lure(self):
   try:
    if self.lure_enabled.get():
-    if not self.tracker or self.lure_template is None or not self.target or not self.target.isActive:
+    if not self.tracker or self.lure_template is None or not self.window_ready():
      self.update_lure_count(None)
     else:
      from lure_vision import count_matches
@@ -128,6 +145,7 @@ class App:
     return
    if self.tracker and self.tracker.win.winfo_exists():self.tracker.win.lift();return
    self.tracker=SQMTracker(self.root,self.target,self.observe_tile)
+   self.tracker.background=self.background
   except Exception as e:messagebox.showerror('Leitura SQM',str(e))
  def restore_origin(self):
   if self.running or self.recording or not self.tracker or not (self.visual_refs or self.origin_reference):
@@ -173,7 +191,7 @@ class App:
   tracker.valid=False;tracker.stop.set()
   if tracker.thread:tracker.thread.join(timeout=2)
   if tracker.thread and tracker.thread.is_alive():return False
-  if self.stop_event.is_set() or not self.target.isActive:return False
+  if self.stop_event.is_set() or not self.window_ready():return False
   try:
    score,p=self.match_location()
    if score<.96 or not self.tilemap.path(p,goal):return False
@@ -188,7 +206,7 @@ class App:
   if p in self.visual_refs or len(self.visual_refs)>=500:return
   try:
    import cv2,base64,numpy as np
-   if not self.tracker.valid or tuple(self.tracker.pos)!=p or not self.target.isActive:return
+   if not self.tracker.valid or tuple(self.tracker.pos)!=p or not self.window_ready():return
    scene=self.tracker.crop()
    if tuple(self.tracker.pos)!=p or np.std(scene)<8:return
    ok,buf=cv2.imencode('.png',scene)
@@ -219,6 +237,7 @@ class App:
   if titles and self.window_var.get() not in titles:self.window_var.set(titles[0])
   self.status.set(f'{len(titles)} janelas encontradas. Selecione o cliente/game.')
  def select_window(self):
+  if self.running or self.recording or self.tracker:messagebox.showwarning('Game','Encerre a leitura SQM antes de trocar de janela.');return
   title=self.window_var.get();found=gw.getWindowsWithTitle(title) if gw and title else []
   if not found:messagebox.showwarning('Game','Escolha uma janela válida e atualize a lista.');return
   self.target=found[0];self.status.set('Game selecionado: '+title)
@@ -270,7 +289,7 @@ class App:
   self.running=True;self.paused=False;self.stop_event.clear();self.pause_event.set();self.status.set('Executando rota… F10 interrompe.');threading.Thread(target=self.play,daemon=True).start()
  def play(self):
   try:
-   self.target.activate()
+   if not self.background:self.target.activate()
    while not self.stop_event.is_set():
     for a in list(self.route):
      goal=tuple(a['position'])
@@ -286,8 +305,11 @@ class App:
       if not path or len(path)<2:raise RuntimeError('Sem caminho conhecido até '+str(goal))
       n=path[1];delta=(n[0]-p[0],n[1]-p[1])
       direction={(1,0):'right',(-1,0):'left',(0,1):'down',(0,-1):'up'}[delta]
-      if not self.target.isActive:raise RuntimeError('Janela do jogo perdeu foco.')
-      pyautogui.press(direction)
+      if not self.window_ready():raise RuntimeError('Janela do jogo perdeu foco.')
+      if self.background:
+       from window_io import press_window
+       press_window(self.target,direction)
+      else:pyautogui.press(direction)
       deadline=time.monotonic()+1.5
       while tuple(self.tracker.pos)==p and time.monotonic()<deadline and not self.stop_event.is_set() and self.tracker.valid:
        self.stop_event.wait(.05)
