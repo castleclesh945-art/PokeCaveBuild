@@ -1,0 +1,29 @@
+name: Build Biel Hazzard Neon EXE
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "biel-neon-build/**"
+      - ".github/workflows/biel-hazzard-neon.yml"
+permissions:
+  contents: read
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip pyinstaller pygetwindow pyautogui pynput
+      - name: Build EXE
+        working-directory: biel-neon-build
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name "Biel Hazzard" pokecave.py
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Biel-Hazzard-Neon-Windows
+          path: biel-neon-build/dist/Biel Hazzard.exe
+          if-no-files-found: error
