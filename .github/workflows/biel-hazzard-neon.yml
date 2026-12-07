@@ -22,7 +22,7 @@ jobs:
         run: python -m py_compile biel-neon-build/pokecave.py biel-neon-build/sqm_vision.py biel-neon-build/window_io.py biel-neon-build/navigation.py biel-neon-build/lure_vision.py
       - name: Test navigation
         working-directory: biel-neon-build
-        run: python -m unittest -v test_navigation
+        run: python -m unittest -v test_navigation test_vision
       - name: Validate original artwork
         run: python -c "from PIL import Image; im=Image.open('biel-neon-build/biel_interface.webp'); assert im.size == (1536,1024); im.verify()"
       - name: Build EXE
