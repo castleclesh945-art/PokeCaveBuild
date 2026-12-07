@@ -5,7 +5,7 @@ import cv2, numpy as np, pyautogui
 class SQMTracker:
     """Relative visual odometry: screen-scene translation calibrated against one SQM."""
     def __init__(self, root, target, on_position=None):
-        self.on_position=on_position; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
+        self.background=False; self.on_position=on_position; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
         self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x390")
         self.stop=threading.Event(); self.thread=None; self.roi=None; self.px_tile=None
         self.pos=[0,0]; self.last=None; self.lasttime=0
@@ -29,6 +29,10 @@ class SQMTracker:
         w=self.target
         return (int(w.left),int(w.top),int(w.width),int(w.height))
     def screen(self):
+        if self.background:
+            from window_io import capture_window
+            return cv2.cvtColor(capture_window(self.target),cv2.COLOR_BGRA2GRAY)
+        if not self.target.isActive:raise RuntimeError('Janela sem foco no modo normal')
         x,y,w,h=self.rect()
         if w<100 or h<100:raise RuntimeError("Janela do game inválida/minimizada.")
         im=np.array(pyautogui.screenshot(region=(x,y,w,h)))
