@@ -118,7 +118,7 @@ class App:
   self.interval=tk.IntVar(value=5);tk.Label(left,text='Intervalo de Waypoints:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(12,3));ir=tk.Frame(left,bg='#030b17');ir.pack(fill='x',padx=8);self.btn(ir,'−',lambda:self.interval.set(max(1,self.interval.get()-1))).pack(side='left');tk.Label(ir,textvariable=self.interval,bg='#030914',fg='#19baff',width=5,font=('Consolas',14,'bold')).pack(side='left',padx=7);self.btn(ir,'+',lambda:self.interval.set(min(100,self.interval.get()+1))).pack(side='left');tk.Label(ir,text='SQMs',bg='#030b17',fg='#d8edff').pack(side='left',padx=6)
   self.auto_save=tk.BooleanVar(value=True);self.manual_stand=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.repeat=tk.BooleanVar(value=False)
   for var,label in [(self.auto_save,'Salvar curvas automaticamente'),(self.manual_stand,'Adicionar ponto manual (Stand)'),(self.correct,'Corrigir desvios da rota'),(self.repeat,'Repetir rota continuamente')]:tk.Checkbutton(left,text=label,variable=var,bg='#030b17',fg='#d8edff',selectcolor='#062b4b',activebackground='#030b17',activeforeground='white',wraplength=230,justify='left').pack(anchor='w',padx=9,pady=5)
-  tk.Label(left,text='Delay entre movimentos:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(9,2));dr=tk.Frame(left,bg='#030b17');dr.pack(fill='x',padx=8);self.delay=tk.IntVar(value=50);self.btn(dr,'−',lambda:self.delay.set(max(0,self.delay.get()-10))).pack(side='left');tk.Label(dr,textvariable=self.delay,bg='#030914',fg='#19baff',width=5,font=('Consolas',13,'bold')).pack(side='left',padx=7);self.btn(dr,'+',lambda:self.delay.set(min(1000,self.delay.get()+10))).pack(side='left');tk.Label(dr,text='ms',bg='#030b17',fg='#d8edff').pack(side='left',padx=6);tk.Label(left,text='F8 gravar • F9 iniciar • F10 parar • F11 pausa',bg='#030b17',fg='#7399bd',wraplength=245).pack(anchor='w',padx=10,pady=12)
+  tk.Label(left,text='Delay entre movimentos:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(9,2));dr=tk.Frame(left,bg='#030b17');dr.pack(fill='x',padx=8);self.delay=tk.IntVar(value=50);self.btn(dr,'−',lambda:self.delay.set(max(0,self.delay.get()-10))).pack(side='left');tk.Label(dr,textvariable=self.delay,bg='#030914',fg='#19baff',width=5,font=('Consolas',13,'bold')).pack(side='left',padx=7);self.btn(dr,'+',lambda:self.delay.set(min(1000,self.delay.get()+10))).pack(side='left');tk.Label(dr,text='ms',bg='#030b17',fg='#d8edff').pack(side='left',padx=6);tk.Label(left,text='F7 Stand • F8 gravar • F9 iniciar • F10 parar • F11 pausa',bg='#030b17',fg='#7399bd',wraplength=245).pack(anchor='w',padx=10,pady=12)
   self.btn(center,'Reconhecer origem',self.restore_origin).pack(fill='x',padx=12,pady=4)
   self.mode_button=self.btn(center,'Modo: Normal',self.toggle_background);self.mode_button.pack(fill='x',padx=12,pady=4)
   self.btn(center,'Condições — Lure',self.open_conditions).pack(fill='x',padx=12,pady=4)
@@ -391,8 +391,8 @@ class App:
   self.record_steps=0;self.record_direction=None
   self.append_waypoint(p);self.remember_tile(p)
   self.recording=True;self.held.clear();self.status.set('GRAVANDO: setas; F8 encerra. Stand registra destino exato.')
- def add_stand(self):
-  if self.running or not self.tracker or not self.tracker.valid or self.loaded_needs_origin:
+ def add_stand(self,hotkey=False):
+  if self.running or not self.tracker or not self.tracker.valid or self.tracker.recent_frame() is None or self.loaded_needs_origin:
    messagebox.showwarning('Stand','Pare a rota e inicie uma leitura SQM válida.');return
   p=tuple(self.tracker.pos)
   if p not in self.tilemap.edges:
@@ -405,13 +405,17 @@ class App:
     ok,img=cv2.imencode('.png',scene)
     if ok:self.origin_reference={'position':list(p),'image':base64.b64encode(img.tobytes()).decode('ascii')}
    except Exception as e:messagebox.showwarning('Referência',str(e));return
-  wait=simpledialog.askfloat('Stand','Tempo de espera neste SQM (segundos):',initialvalue=0,minvalue=0,maxvalue=3600,parent=self.root)
+  wait=0 if hotkey else simpledialog.askfloat('Stand','Tempo de espera neste SQM (segundos):',initialvalue=0,minvalue=0,maxvalue=3600,parent=self.root)
   if wait is None:return
   self.route.append({'type':'stand','position':list(p),'wait':wait})
   self.render();self.status.set(f'Stand registrado no SQM {p}.')
  def on_key(self,key):
   try:
-   if key==keyboard.Key.f8:self.root.after(0,self.toggle_record);return
+   if key in (keyboard.Key.f7,keyboard.Key.f8):
+    if not hasattr(self,'hotkeys_down'):self.hotkeys_down=set()
+    if key in self.hotkeys_down:return
+    self.hotkeys_down.add(key)
+    self.root.after(0,self.toggle_record if key==keyboard.Key.f8 else lambda:self.add_stand(True));return
    if key==keyboard.Key.f9:self.root.after(0,self.start);return
    if key==keyboard.Key.f10:self.root.after(0,self.stop);return
    if key==keyboard.Key.f11:self.root.after(0,self.pause_toggle);return
@@ -420,7 +424,7 @@ class App:
    if d and d not in self.held:self.held[d]=time.monotonic()
   except Exception:pass
  def on_release(self,key):
-  pass
+  if hasattr(self,'hotkeys_down'):self.hotkeys_down.discard(key)
  def render(self):
   self.tree.delete(*self.tree.get_children())
   for i,a in enumerate(self.route,1):
