@@ -111,13 +111,16 @@ class AdvancedPanel:
         self.status.set("Monitoramento visual ativo (polling ~3 Hz).")
     def stop_watch(self):self.stopwatch.set();self.status.set("Monitoramento parado.")
     def watch_loop(self):
-        last=0
+        latched=False
         while not self.stopwatch.wait(.33):
             try:
                 score,loc,size=self.match()
-                if score>=self.threshold.get() and time.monotonic()-last>3:
-                    last=time.monotonic();self.apply_action(loc,size)
+                if score>=self.threshold.get() and not latched:
+                    latched=True
+                    self.apply_action(loc,size)
                     self.app.ui(lambda:self.status.set(f"Modelo detectado ({score:.3f}) em {loc}; ação: {self.auto_action.get()}"))
+                elif score<self.threshold.get()*.92:
+                    latched=False
             except Exception as e:self.app.ui(lambda:self.status.set("Monitoramento: "+str(e)))
     def draw_grid(self):
         self.canvas.delete("all")
