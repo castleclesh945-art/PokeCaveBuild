@@ -24,13 +24,21 @@ jobs:
         working-directory: biel-neon-build
         run: python -m unittest -v test_navigation test_vision
       - name: Validate original artwork
+        if: ${{ hashFiles('biel-neon-build/biel_interface.webp') != '' }}
         run: python -c "from PIL import Image; im=Image.open('biel-neon-build/biel_interface.webp'); assert im.size == (1536,1024); im.verify()"
       - name: Build EXE
         working-directory: biel-neon-build
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name "Biel Hazzard" --add-data "biel_interface.webp;." pokecave.py
+        shell: pwsh
+        run: |
+          if (Test-Path biel_interface.webp) {
+            pyinstaller --noconfirm --clean --onefile --windowed --name "Biel Hazzard" --add-data "biel_interface.webp;." pokecave.py
+          } else {
+            pyinstaller --noconfirm --clean --onefile --windowed --name "Biel Hazzard Preview" pokecave.py
+          }
+          exit $LASTEXITCODE
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Biel-Hazzard-Neon-Windows
-          path: biel-neon-build/dist/Biel Hazzard.exe
+          name: ${{ hashFiles('biel-neon-build/biel_interface.webp') != '' && 'Biel-Hazzard-Neon-Windows' || 'Biel-Hazzard-Preview-Windows' }}
+          path: biel-neon-build/dist/Biel Hazzard*.exe
           if-no-files-found: error
