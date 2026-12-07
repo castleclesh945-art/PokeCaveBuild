@@ -118,6 +118,7 @@ class SQMTracker:
         uncertain=0
         recovery_streak=0
         previous_capture=None
+        self.recovery_candidate=None
         while not self.stop.wait(.08):
             try:
                 if not self.background and not self.target.isActive:
@@ -150,12 +151,19 @@ class SQMTracker:
                             if motion is not None:
                                 delta,confidence=motion
                                 same=bool(np.isfinite(similarity) and similarity>=.97 and confidence>=.35 and max(abs(delta[0]),abs(delta[1]))<=self.px_tile*.08)
+                    candidate=self.recovery_candidate
+                    if not same and candidate is not None and candidate[0]==tuple(self.pos) and candidate[1].shape==now.shape:
+                        ref=candidate[1]
+                        if min(ref.std(),now.std())>=8:
+                            similarity=float(cv2.matchTemplate(now,ref,cv2.TM_CCOEFF_NORMED)[0,0])
+                            same=bool(np.isfinite(similarity) and similarity>=.98)
                     recovery_streak=recovery_streak+1 if same else 0
                     if recovery_streak<3:continue
+                    self.last=now;self.recovery_candidate=None
                     self.valid=True;uncertain=0;recovery_streak=0
                     self.root.after(0,lambda p=tuple(self.pos):self.status.set(f'SQM {p}: referência anterior recuperada.'))
                 if np.array_equal(self.last,now):
-                    self.latest_frame=(self.frame_time,now)
+                    uncertain=0;self.latest_frame=(self.frame_time,now)
                     continue
                 estimate=estimate_scene_shift(self.last,now,self.px_tile)
                 if estimate is None:
