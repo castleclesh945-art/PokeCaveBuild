@@ -54,7 +54,7 @@ class CaveApp:
   self.hot=keyboard.Listener(on_press=self.hotkey);self.hot.start();root.protocol("WM_DELETE_WINDOW",self.close)
  def _build(self):
   ttk.Label(self.root,text="BIEL HAZZARD",font=("Bahnschrift",25,"bold"),foreground="#00c8ff").pack(pady=(10,2))
-  ttk.Label(self.root,text="POKECAVE EXTERNAL  •  AUTOMAÇÃO TÁTICA  •  ROTAS INTELIGENTES",font=("Bahnschrift",9,"bold"),foreground="#8bdfff").pack()
+  # Linha secundária removida: título central limpo, somente BIEL HAZZARD.
   wf=ttk.LabelFrame(self.root,text="Janela-alvo (mantém a opção de escolher em qual janela executar)")
   wf.pack(fill="x",padx=14,pady=8)
   self.winbox=ttk.Combobox(wf,textvariable=self.target,state="readonly");self.winbox.pack(side="left",fill="x",expand=True,padx=6,pady=6)
