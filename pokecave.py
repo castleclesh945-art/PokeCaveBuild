@@ -78,7 +78,23 @@ class CaveApp:
   ttk.Button(nav,text="Ir ao destino",command=self.navigate).grid(row=0,column=6,padx=5)
   ttk.Button(nav,text="Parar navegação",command=self.stop_navigation).grid(row=0,column=7,padx=5)
   ttk.Label(nav,text="Movimenta um tile por vez, confirma pela bridge; sem pathfinding/obstáculos.").grid(row=1,column=0,columnspan=8,padx=4,pady=3)
+  # Gravador de waypoints reais via arquivo JSON da bridge OTCv8
+  wp=ttk.LabelFrame(self.root,text="Waypoints reais (bridge OTCv8)")
+  wp.pack(fill="x",padx=14,pady=5)
+  self.waypoints=[];self.wp_recording=False;self.wp_stop=threading.Event();self.wp_playing=False
+  self.wpstatus=tk.StringVar(value="Waypoints: 0 — configure a bridge acima e inicie a gravação.")
+  wbar=ttk.Frame(wp);wbar.pack(fill="x",padx=4,pady=3)
+  ttk.Button(wbar,text="● Gravar waypoints",command=self.start_wp_record).pack(side="left",padx=3)
+  ttk.Button(wbar,text="■ Parar",command=self.stop_wp_record).pack(side="left",padx=3)
+  ttk.Button(wbar,text="▶ Executar percurso",command=self.play_waypoints).pack(side="left",padx=3)
+  ttk.Button(wbar,text="Salvar",command=self.save_waypoints).pack(side="left",padx=3)
+  ttk.Button(wbar,text="Abrir",command=self.load_waypoints).pack(side="left",padx=3)
+  ttk.Button(wbar,text="Limpar",command=self.clear_waypoints).pack(side="left",padx=3)
+  ttk.Label(wp,textvariable=self.wpstatus).pack(anchor="w",padx=6)
+  self.wplist=tk.Listbox(wp,height=5,font=("Consolas",9));self.wplist.pack(fill="x",padx=6,pady=4)
+  ttk.Label(nav,text="Movimenta um tile por vez, confirma pela bridge; sem pathfinding/obstáculos.").grid(row=1,column=0,columnspan=8,padx=4,pady=3)
   self.nav_running=False;self.nav_stop=threading.Event()
+  self.wp_thread=None
   ttk.Button(self.root,text="Ferramentas avançadas: reconhecimento visual / A*",command=self.advanced).pack(pady=3)
   self.root.after(1000,self.poll_position)
  def pick_posfile(self):
@@ -147,6 +163,103 @@ class CaveApp:
    else:raise RuntimeError("Limite de 1500 passos atingido; interrompido.")
   except Exception as ex:self.ui(lambda:messagebox.showwarning("Navegação interrompida",str(ex)))
   finally:self.nav_running=False
+ def wp_refresh(self):
+  self.wplist.delete(0,"end")
+  for i,p in enumerate(self.waypoints):
+   self.wplist.insert("end",f"{i+1:04d}  X={p['x']} Y={p['y']} Z={p['z']}")
+  self.wpstatus.set(f"Waypoints: {len(self.waypoints)}"+(" • GRAVANDO posição real" if self.wp_recording else "")+(" • EXECUTANDO" if self.wp_playing else ""))
+ def start_wp_record(self):
+  if self.wp_recording or self.wp_playing or self.nav_running:return
+  p=self.read_position()
+  if not p:
+   messagebox.showwarning("Bridge","Não consegui ler a posição. Configure o JSON da bridge OTCv8.");return
+  ts=float(p.get("timestamp",0))
+  if not ts or time.time()-ts>3:
+   messagebox.showwarning("Bridge","O arquivo de coordenadas está desatualizado. Confira se o módulo OTCv8 está atualizando timestamp.");return
+  self.waypoints=[];self.wp_recording=True;self.wp_stop.clear();self.wp_refresh()
+  self.status.set("Gravando waypoints reais. Caminhe no jogo; cada mudança X/Y/Z será capturada.")
+  self.wp_thread=threading.Thread(target=self.wp_record_worker,daemon=True);self.wp_thread.start()
+ def wp_record_worker(self):
+  last=None
+  while self.wp_recording and not self.wp_stop.is_set():
+   p=self.read_position()
+   if p:
+    try:
+     ts=float(p.get("timestamp",0))
+     if not ts or time.time()-ts>3:raise ValueError("timestamp desatualizado")
+     q={"x":int(p["x"]),"y":int(p["y"]),"z":int(p["z"])}
+     if q!=last:
+      self.waypoints.append(q);last=q
+      self.ui(self.wp_refresh)
+    except Exception:pass
+   self.wp_stop.wait(.15)
+ def stop_wp_record(self):
+  if not self.wp_recording:return
+  self.wp_recording=False;self.wp_stop.set();self.wp_refresh()
+  self.status.set(f"Gravação de waypoints parada: {len(self.waypoints)} posições capturadas.")
+ def clear_waypoints(self):
+  if self.wp_recording or self.wp_playing:return
+  self.waypoints=[];self.wp_refresh();self.status.set("Lista de waypoints limpa.")
+ def save_waypoints(self):
+  if self.wp_recording:self.stop_wp_record()
+  p=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("Percurso de waypoints","*.json")])
+  if p:
+   with open(p,"w",encoding="utf-8") as f:json.dump({"app":APP,"type":"waypoints","version":VERSION,"waypoints":self.waypoints},f,ensure_ascii=False,indent=2)
+   self.status.set("Percurso de waypoints salvo.")
+ def load_waypoints(self):
+  p=filedialog.askopenfilename(filetypes=[("Percurso JSON","*.json")])
+  if not p:return
+  try:
+   with open(p,encoding="utf-8") as f:d=json.load(f)
+   pts=d.get("waypoints",[])
+   if not isinstance(pts,list) or any(not all(k in q for k in ("x","y","z")) for q in pts):raise ValueError("Formato de waypoints inválido")
+   self.waypoints=[{"x":int(q["x"]),"y":int(q["y"]),"z":int(q["z"])} for q in pts]
+   self.wp_refresh();self.status.set(f"Percurso carregado: {len(self.waypoints)} posições.")
+  except Exception as ex:messagebox.showerror("Abrir percurso",str(ex))
+ def play_waypoints(self):
+  if self.wp_recording:self.stop_wp_record()
+  if self.wp_playing or self.nav_running or self.playing:return
+  if len(self.waypoints)<2:
+   messagebox.showinfo("Waypoints","Grave ou carregue um percurso com pelo menos 2 posições.");return
+  p=self.read_position()
+  if not p:return
+  if int(p.get("z",-999))!=int(self.waypoints[0]["z"]):
+   messagebox.showwarning("Piso","Você está em outro andar. Vá para o piso inicial do percurso.");return
+  if not self.focus_target():return
+  self.wp_stop.clear();self.wp_playing=True;self.wp_refresh()
+  threading.Thread(target=self.wp_play_worker,daemon=True).start()
+ def wp_play_worker(self):
+  try:
+   for i,target in enumerate(self.waypoints[1:],start=2):
+    if self.wp_stop.is_set():break
+    # Move toward each recorded tile, confirming every step from live bridge data.
+    stalled=0
+    while not self.wp_stop.is_set():
+     p=self.read_position()
+     if not p:raise RuntimeError("Bridge JSON indisponível.")
+     ts=float(p.get("timestamp",0))
+     if not ts or time.time()-ts>3:raise RuntimeError("Coordenadas desatualizadas (>3 s).")
+     x,y,z=int(p["x"]),int(p["y"]),int(p["z"])
+     tx,ty,tz=int(target["x"]),int(target["y"]),int(target["z"])
+     if z!=tz:raise RuntimeError("O percurso muda de andar; parei por segurança. Escadas/teleportes não são automatizados.")
+     if (x,y)==(tx,ty):break
+     dx,dy=tx-x,ty-y
+     key=("right" if dx>0 else "left") if abs(dx)>=abs(dy) and dx else ("down" if dy>0 else "up")
+     before=(x,y);k=self.resolve(key)
+     self.kctl.press(k);time.sleep(.06);self.kctl.release(k)
+     deadline=time.monotonic()+1.25;changed=False
+     while time.monotonic()<deadline and not self.wp_stop.is_set():
+      time.sleep(.1);q=self.read_position()
+      if q and (int(q.get("x",x)),int(q.get("y",y)))!=before:changed=True;break
+     if changed:stalled=0
+     else:
+      stalled+=1
+      if stalled>=3:raise RuntimeError(f"Sem deslocamento ao seguir waypoint {i}. Possível obstáculo, lag ou tecla diferente; parei.")
+    self.ui(lambda i=i:self.status.set(f"Percurso: waypoint {i}/{len(self.waypoints)} alcançado."))
+   msg="Percurso interrompido." if self.wp_stop.is_set() else "Percurso de waypoints concluído."
+   self.ui(lambda:self.status.set(msg))
+  except Exception as ex:self.ui(lambda:messagebox.showwarning("Percurso interrompido",str(ex)))
+  finally:self.wp_playing=False;self.ui(self.wp_refresh)
  def advanced(self):
   try:
    from advanced import AdvancedPanel
@@ -305,7 +418,7 @@ class CaveApp:
   if len(s)==1:return s
   return getattr(Key,s,None)
  def stop_play(self):
-  self.stop_event.set();self.nav_stop.set();self.status.set("Parada solicitada…")
+  self.stop_event.set();self.nav_stop.set();self.wp_stop.set();self.status.set("Parada solicitada…")
  def save(self):
   p=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("Rotas PokeCave","*.json")])
   if p:
@@ -324,7 +437,7 @@ class CaveApp:
   if self.recording or self.playing:return
   self.events=[];self.refresh();self.status.set("Rota limpa.")
  def close(self):
-  self.stop_event.set()
+  self.stop_event.set();self.wp_stop.set();self.wp_recording=False
   if self.recording:self.stop_record()
   try:self.hot.stop()
   except:pass
