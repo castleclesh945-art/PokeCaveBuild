@@ -8,7 +8,7 @@ class SQMTracker:
         self.background=False; self.on_position=on_position; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
         self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x390")
         self.stop=threading.Event(); self.thread=None; self.roi=None; self.px_tile=None
-        self.pos=[0,0]; self.last=None; self.lasttime=0
+        self.pos=[0,0]; self.last=None; self.lasttime=0; self.frame_change=0; self.frame_time=0
         folder=os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"),"BielHazzard")
         os.makedirs(folder,exist_ok=True)
         self.path=os.path.join(folder,"sqm_profile.json")
@@ -72,6 +72,8 @@ class SQMTracker:
             try:
                 now=self.crop()
                 shift,response=cv2.phaseCorrelate(np.float32(self.last),np.float32(now))
+                self.frame_time=time.monotonic()
+                if not np.array_equal(self.last,now):self.frame_change+=1
                 self.last=now
                 if not self.valid:continue
                 if not np.isfinite(response) or response<.10:
