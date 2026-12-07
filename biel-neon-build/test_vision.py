@@ -1,0 +1,49 @@
+import unittest
+from unittest.mock import patch
+import numpy as np
+import cv2
+from sqm_vision import estimate_scene_shift
+from lure_vision import count_matches
+
+class VisionTests(unittest.TestCase):
+    def setUp(self):
+        self.rng=np.random.default_rng(42)
+        self.scene=self.rng.integers(0,256,(256,256),dtype=np.uint8)
+
+    def test_horizontal_shift(self):
+        moved=np.roll(self.scene,16,axis=1)
+        shift,_=estimate_scene_shift(self.scene,moved,16)
+        np.testing.assert_allclose(shift,(16,0),atol=2)
+
+    def test_diagonal_shift(self):
+        moved=np.roll(self.scene,(16,-16),axis=(0,1))
+        shift,_=estimate_scene_shift(self.scene,moved,16)
+        np.testing.assert_allclose(shift,(-16,16),atol=2)
+
+    def test_local_interference(self):
+        moved=self.scene.copy()
+        moved[:128,:128]=self.rng.integers(0,256,(128,128),dtype=np.uint8)
+        shift,_=estimate_scene_shift(self.scene,moved,16)
+        np.testing.assert_allclose(shift,(0,0),atol=2)
+
+    def test_ambiguous_motion(self):
+        with patch('sqm_vision.cv2.phaseCorrelate',side_effect=[((16,0),.9),((16,0),.9),((0,16),.9),((0,16),.9)]):
+            self.assertIsNone(estimate_scene_shift(self.scene,self.scene,16))
+
+    def test_blank_scene(self):
+        blank=np.zeros_like(self.scene)
+        self.assertIsNone(estimate_scene_shift(blank,blank,16))
+
+    def test_lure_distinct_matches(self):
+        template=self.rng.integers(0,256,(8,18),dtype=np.uint8)
+        scene=self.scene.copy()
+        for y,x in [(10,10),(50,60),(100,120),(180,200),(220,20)]:
+            scene[y:y+8,x:x+18]=template
+        self.assertEqual(count_matches(scene,template),5)
+
+    def test_lure_missing_or_flat_template(self):
+        self.assertIsNone(count_matches(None,self.scene))
+        self.assertIsNone(count_matches(self.scene,np.zeros((8,18),dtype=np.uint8)))
+
+if __name__=='__main__':
+    unittest.main()
