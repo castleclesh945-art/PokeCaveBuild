@@ -304,7 +304,8 @@ class CaveApp:
   if s in SPECIAL:return SPECIAL[s]
   if len(s)==1:return s
   return getattr(Key,s,None)
- def stop_play(self):\n  self.stop_event.set();self.nav_stop.set();self.status.set("Parada solicitada…")
+ def stop_play(self):
+  self.stop_event.set();self.nav_stop.set();self.status.set("Parada solicitada…")
  def save(self):
   p=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("Rotas PokeCave","*.json")])
   if p:
