@@ -292,14 +292,16 @@ class App:
   except Exception:pass
  def observe_tile(self,previous,current):
   if not (self.recording or self.running):return
-  if not self.tilemap.observe(previous,current):return
+  if not self.tilemap.observe(previous,current):
+   if self.recording:
+    self.recording=False;self.status.set('Gravação interrompida: deslocamento SQM não confirmado.')
+   return
   if not self.recording:return
   self.remember_tile(tuple(current))
   direction=tuple(b-a for a,b in zip(previous,current))
   last=getattr(self,'record_direction',None)
   if last is not None and last!=direction and self.auto_save.get():
    self.append_waypoint(previous)
-   self.record_steps=0
   self.record_direction=direction
   self.record_steps=getattr(self,'record_steps',0)+1
   if self.record_steps>=max(1,self.interval.get()):
@@ -321,7 +323,11 @@ class App:
   self.target=found[0];self.status.set('Game selecionado: '+title)
  def toggle_record(self):
   if not keyboard:return
-  if self.recording:self.recording=False;self.held.clear();self.status.set(f'Gravação finalizada — {len(self.route)} ações.');return
+  if self.running:return
+  if self.recording:
+   self.recording=False;self.held.clear()
+   if self.tracker and self.tracker.valid and tuple(self.tracker.pos) in self.tilemap.edges:self.append_waypoint(tuple(self.tracker.pos))
+   self.status.set(f'Gravação finalizada — {len(self.route)} ações.');return
   if not self.target:messagebox.showinfo('Selecione o game','Selecione a janela do game antes de gravar.');return
   if not self.tracker or not self.tracker.valid or self.loaded_needs_origin:messagebox.showwarning('SQM','Inicie leitura SQM válida antes de gravar.');return
   self.record_steps=0;self.record_direction=None
@@ -338,7 +344,9 @@ class App:
     ok,img=cv2.imencode('.png',self.tracker.crop())
     if ok:self.origin_reference={'position':list(p),'image':base64.b64encode(img.tobytes()).decode('ascii')}
    except Exception as e:messagebox.showwarning('Referência',str(e));return
-  self.route.append({'type':'stand','position':list(p),'wait':0})
+  wait=simpledialog.askfloat('Stand','Tempo de espera neste SQM (segundos):',initialvalue=0,minvalue=0,maxvalue=3600,parent=self.root)
+  if wait is None:return
+  self.route.append({'type':'stand','position':list(p),'wait':wait})
   self.render();self.status.set(f'Stand registrado no SQM {p}.')
  def on_key(self,key):
   try:
