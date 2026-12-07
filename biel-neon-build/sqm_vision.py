@@ -24,7 +24,7 @@ def estimate_scene_shift(previous,current,tile):
 class SQMTracker:
     """Relative visual odometry: screen-scene translation calibrated against one SQM."""
     def __init__(self, root, target, on_position=None):
-        self.background=False; self.on_position=on_position; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
+        self.requires_relocation=False; self.background=False; self.on_position=on_position; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
         self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x390")
         self.stop=threading.Event(); self.thread=None; self.roi=None; self.px_tile=None
         self.pos=[0,0]; self.last=None; self.lasttime=0; self.frame_change=0; self.frame_time=0; self.latest_frame=None; self.raw_frame=None
@@ -92,11 +92,13 @@ class SQMTracker:
         sample=self.latest_frame
         if not self.valid or sample is None or time.monotonic()-sample[0]>max_age:return None
         return sample[1]
-    def start(self):
+    def start(self, confirmed=False):
         if not self.roi or not self.px_tile:messagebox.showwarning("SQM","Faça seleção da área e calibração de 1 SQM.",parent=self.win);return
         if self.thread and self.thread.is_alive():return
+        if self.requires_relocation and not confirmed:
+            self.status.set('Localização anterior perdida. Use Localizar ou zere a origem para uma rota nova.');return
         if not self.background and not self.target.isActive:self.target.activate();time.sleep(.25)
-        self.latest_frame=None;self.raw_frame=None;self.valid=False;self.last=self.crop();self.stop.clear();self.valid=True;self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
+        self.latest_frame=None;self.raw_frame=None;self.valid=False;self.last=self.crop();self.stop.clear();self.valid=True;self.requires_relocation=True;self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
         self.status.set("Leitura ativa. Coordenadas relativas — aguardando deslocamento visual.")
     def loop(self):
         while not self.stop.wait(.20):
@@ -140,7 +142,7 @@ class SQMTracker:
             except Exception as e:
                 self.raw_frame=None;self.latest_frame=None;self.valid=False
                 self.root.after(0,lambda e=str(e):self.status.set("Leitura pausada por erro: "+e))
-    def reset(self):self.valid=False;self.stop.set();self.pos=[0,0];self.save_profile();self.status.set("Origem relativa redefinida para (0,0).")
+    def reset(self):self.requires_relocation=False;self.valid=False;self.stop.set();self.pos=[0,0];self.save_profile();self.status.set("Origem relativa redefinida para (0,0).")
     def stop_tracking(self):self.valid=False;self.stop.set();self.status.set("Leitura visual parada.")
     def load_profile(self):
         try:
