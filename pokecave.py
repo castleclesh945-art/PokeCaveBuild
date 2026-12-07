@@ -10,7 +10,7 @@ try:
 except Exception:
     win32gui = None
 
-APP="PokeCave External"
+APP="Biel Hazzard"
 VERSION="5.1"
 SPECIAL={"space":Key.space,"enter":Key.enter,"tab":Key.tab,"esc":Key.esc,"shift":Key.shift,
 "ctrl":Key.ctrl,"alt":Key.alt,"left":Key.left,"right":Key.right,"up":Key.up,"down":Key.down,
@@ -19,7 +19,31 @@ RESERVED={Key.f8,Key.f9,Key.f10,Key.f12}
 
 class CaveApp:
  def __init__(self,root):
-  self.root=root;root.title(f"{APP} v{VERSION}");root.geometry("960x720");root.minsize(840,620)
+  self.root=root;root.title(f"{APP} • PokeCave External v{VERSION}");root.geometry("960x720");root.minsize(840,620)
+  root.configure(bg="#06111f")
+  style=ttk.Style(root)
+  try: style.theme_use("clam")
+  except Exception: pass
+  style.configure(".",background="#071727",foreground="#d8efff",font=("Bahnschrift",10))
+  style.configure("TFrame",background="#071727")
+  style.configure("TLabelframe",background="#071727",foreground="#00c8ff",bordercolor="#087ba8")
+  style.configure("TLabelframe.Label",background="#071727",foreground="#00c8ff",font=("Bahnschrift",10,"bold"))
+  style.configure("TLabel",background="#071727",foreground="#d8efff")
+  style.configure("TButton",background="#102d47",foreground="#e8f8ff",bordercolor="#00a9e8",font=("Bahnschrift",10,"bold"),padding=5)
+  style.map("TButton",background=[("active","#14527a")],foreground=[("active","#ffffff")])
+  style.configure("TEntry",fieldbackground="#06111f",foreground="#e8f8ff")
+  style.configure("TSpinbox",fieldbackground="#06111f",foreground="#e8f8ff")
+  style.configure("TCombobox",fieldbackground="#06111f",foreground="#e8f8ff")
+  self.bg_image=None
+  try:
+   bg_path=os.path.join(os.path.dirname(os.path.abspath(__file__)), "biel_hazzard_bg.png")
+   if os.path.isfile(bg_path):
+    self.bg_image=tk.PhotoImage(file=bg_path)
+    if self.bg_image.width()>1000 or self.bg_image.height()>750:self.bg_image=self.bg_image.subsample(2,2)
+    self.bg_label=tk.Label(root,image=self.bg_image,borderwidth=0,highlightthickness=0)
+    self.bg_label.place(relx=.5,rely=.5,anchor="center")
+    self.bg_label.lower()
+  except Exception: self.bg_image=None
   self.events=[];self.recording=False;self.playing=False;self.last=0;self.stop_event=threading.Event()
   self.kctl=KeyController();self.mctl=MouseController();self.lock=threading.RLock()
   self.repeat=tk.IntVar(value=0);self.speed=tk.DoubleVar(value=1.0);self.safe=tk.BooleanVar(value=True)
@@ -29,8 +53,8 @@ class CaveApp:
   self._build();self.refresh_windows()
   self.hot=keyboard.Listener(on_press=self.hotkey);self.hot.start();root.protocol("WM_DELETE_WINDOW",self.close)
  def _build(self):
-  ttk.Label(self.root,text=APP,font=("Segoe UI",20,"bold")).pack(pady=(10,2))
-  ttk.Label(self.root,text="Automação externa • rotas editáveis • foco e coordenadas relativos à janela").pack()
+  ttk.Label(self.root,text="BIEL HAZZARD",font=("Bahnschrift",25,"bold"),foreground="#00c8ff").pack(pady=(10,2))
+  ttk.Label(self.root,text="POKECAVE EXTERNAL  •  AUTOMAÇÃO TÁTICA  •  ROTAS INTELIGENTES",font=("Bahnschrift",9,"bold"),foreground="#8bdfff").pack()
   wf=ttk.LabelFrame(self.root,text="Janela-alvo (mantém a opção de escolher em qual janela executar)")
   wf.pack(fill="x",padx=14,pady=8)
   self.winbox=ttk.Combobox(wf,textvariable=self.target,state="readonly");self.winbox.pack(side="left",fill="x",expand=True,padx=6,pady=6)
