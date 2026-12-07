@@ -202,6 +202,17 @@ class App:
     ready=bool(self.tracker and self.tracker.valid and self.tracker.recent_frame() is not None)
     if not ready:
      self.record_suspended=True;self.held.clear();self.status.set('Gravação em espera: '+(self.tracker.status.get() if self.tracker else 'sem leitor SQM'))
+     if self.tracker and not self.tracker.valid and self.window_ready():
+      scene=self.tracker.recent_scene()
+      if scene is not None and time.monotonic()-getattr(self,'record_match_time',0)>=1:
+       self.record_match_time=time.monotonic()
+       try:
+        score,p=self.match_location(scene)
+        # During recording only restore the last confirmed tile; a different
+        # tile would leave an unobserved gap in the mandatory route.
+        if score>=.96 and p==tuple(self.tracker.pos):
+         self.tracker.recovery_candidate=(p,scene.copy())
+       except Exception:pass
     elif getattr(self,'record_suspended',False):
      self.record_suspended=False;self.status.set('Gravação retomada: SQM '+str(tuple(self.tracker.pos)))
    if self.lure_enabled.get():
@@ -278,9 +289,9 @@ class App:
   return ref
  def reset_reference_cache(self):
   if hasattr(self,'ref_cache'):self.ref_cache.clear();self.ref_cache_bytes=0
- def match_location(self):
+ def match_location(self,scene=None):
   import cv2,numpy as np,base64
-  now=self.tracker.crop()
+  now=self.tracker.crop() if scene is None else scene
   if np.std(now)<8:raise ValueError('Cenário sem textura suficiente.')
   refs=dict(self.visual_refs)
   if self.origin_reference:
