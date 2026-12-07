@@ -541,8 +541,10 @@ class App:
  def stop(self):self.stop_event.set();self.pause_event.set();self.status.set('Parada solicitada.')
  def clear(self):
   if self.running or self.recording:messagebox.showwarning('Rota','Pare antes de limpar.');return
+  if self.tracker:self.tracker.stop_tracking()
+  self.route=[]
   if self.tracker:self.tracker.reset()
-  self.route=[];self.tilemap=TileMap();self.loaded_needs_origin=False;self.origin_reference=None;self.visual_refs={};self.reset_reference_cache();self.render();self.status.set('Rota limpa.')
+  self.tilemap=TileMap();self.loaded_needs_origin=False;self.origin_reference=None;self.visual_refs={};self.reset_reference_cache();self.render();self.status.set('Rota limpa.')
  def remove(self):
   if self.running or self.recording:return
   s=self.tree.selection()
