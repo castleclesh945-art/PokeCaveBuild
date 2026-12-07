@@ -245,11 +245,15 @@ class App:
   if self.origin_reference:
    refs.setdefault(tuple(self.origin_reference['position']),self.origin_reference['image'])
   scores=[]
-  for p,encoded in refs.items():
-   ref=cv2.imdecode(np.frombuffer(base64.b64decode(encoded),dtype=np.uint8),cv2.IMREAD_GRAYSCALE)
-   if ref is None or ref.shape!=now.shape or np.std(ref)<8:continue
-   score=float(cv2.matchTemplate(now,ref,cv2.TM_CCOEFF_NORMED)[0,0])
-   if np.isfinite(score):scores.append((score,p))
+  for p,variants in refs.items():
+   if isinstance(variants,str):variants=[variants]
+   best=-1.0
+   for encoded in variants[:3]:
+    ref=cv2.imdecode(np.frombuffer(base64.b64decode(encoded),dtype=np.uint8),cv2.IMREAD_GRAYSCALE)
+    if ref is None or ref.shape!=now.shape or np.std(ref)<8:continue
+    score=float(cv2.matchTemplate(now,ref,cv2.TM_CCOEFF_NORMED)[0,0])
+    if np.isfinite(score):best=max(best,score)
+   if best>=0:scores.append((best,p))
   scores.sort(reverse=True)
   if not scores or scores[0][0]<.90:raise ValueError('Nenhum SQM reconhecido com confiança.')
   score,p=scores[0]
@@ -283,14 +287,20 @@ class App:
    return tracker.valid
   except Exception:return False
  def remember_tile(self,p):
-  if p in self.visual_refs or len(self.visual_refs)>=500:return
+  if p not in self.visual_refs and len(self.visual_refs)>=500:return
   try:
    import cv2,base64,numpy as np
    if not self.tracker.valid or tuple(self.tracker.pos)!=p or not self.window_ready():return
    scene=self.tracker.recent_frame()
    if scene is None or tuple(self.tracker.pos)!=p or np.std(scene)<8:return
+   variants=self.visual_refs.get(p,[])
+   if isinstance(variants,str):variants=[variants]
+   if len(variants)>=3:return
+   for encoded in variants:
+    ref=cv2.imdecode(np.frombuffer(base64.b64decode(encoded),dtype=np.uint8),cv2.IMREAD_GRAYSCALE)
+    if ref is not None and ref.shape==scene.shape and cv2.matchTemplate(scene,ref,cv2.TM_CCOEFF_NORMED)[0,0]>=.97:return
    ok,buf=cv2.imencode('.png',scene)
-   if ok:self.visual_refs[p]=base64.b64encode(buf.tobytes()).decode('ascii')
+   if ok:self.visual_refs[p]=variants+[base64.b64encode(buf.tobytes()).decode('ascii')]
   except Exception:pass
  def observe_tile(self,previous,current):
   if not (self.recording or self.running):return
@@ -488,7 +498,7 @@ class App:
     pos=tuple(a['position'])
     if a['type'] not in ('stand','waypoint') or pos not in graph.edges:raise ValueError('Stand inválido')
     checked.append({'type':a['type'],'position':list(pos),'wait':max(0,float(a.get('wait',0)))})
-   self.route=checked;self.tilemap=graph;self.origin_reference=d.get('origin_reference');self.visual_refs={tuple(p):img for p,img in d.get('visual_refs',[]) if tuple(p) in graph.edges}
+   self.route=checked;self.tilemap=graph;self.origin_reference=d.get('origin_reference');self.visual_refs={tuple(p):([img] if isinstance(img,str) else img[:3]) for p,img in d.get('visual_refs',[])[:500] if tuple(p) in graph.edges and isinstance(img,(str,list))}
    if self.tracker:self.tracker.stop_tracking()
    self.loaded_needs_origin=True
    self.render();self.status.set('Mapa carregado. Confirme a origem física antes de iniciar.')
