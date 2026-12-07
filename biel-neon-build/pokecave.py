@@ -139,24 +139,28 @@ class App:
    self.target.activate()
    self.root.after(600,self.compare_origin)
   except Exception as e:messagebox.showerror('Origem',str(e))
+ def match_location(self):
+  import cv2,numpy as np,base64
+  now=self.tracker.crop()
+  if np.std(now)<8:raise ValueError('Cenário sem textura suficiente.')
+  refs=dict(self.visual_refs)
+  if self.origin_reference:
+   refs.setdefault(tuple(self.origin_reference['position']),self.origin_reference['image'])
+  scores=[]
+  for p,encoded in refs.items():
+   ref=cv2.imdecode(np.frombuffer(base64.b64decode(encoded),dtype=np.uint8),cv2.IMREAD_GRAYSCALE)
+   if ref is None or ref.shape!=now.shape or np.std(ref)<8:continue
+   score=float(cv2.matchTemplate(now,ref,cv2.TM_CCOEFF_NORMED)[0,0])
+   if np.isfinite(score):scores.append((score,p))
+  scores.sort(reverse=True)
+  if not scores or scores[0][0]<.90:raise ValueError('Nenhum SQM reconhecido com confiança.')
+  score,p=scores[0]
+  if len(scores)>1 and score-scores[1][0]<.04:raise ValueError('Cenários semelhantes: localização ambígua.')
+
+  return score,p
  def compare_origin(self):
   try:
-   import cv2,numpy as np,base64
-   now=self.tracker.crop()
-   if np.std(now)<8:raise ValueError('Cenário sem textura suficiente.')
-   refs=dict(self.visual_refs)
-   if self.origin_reference:
-    refs.setdefault(tuple(self.origin_reference['position']),self.origin_reference['image'])
-   scores=[]
-   for p,encoded in refs.items():
-    ref=cv2.imdecode(np.frombuffer(base64.b64decode(encoded),dtype=np.uint8),cv2.IMREAD_GRAYSCALE)
-    if ref is None or ref.shape!=now.shape or np.std(ref)<8:continue
-    score=float(cv2.matchTemplate(now,ref,cv2.TM_CCOEFF_NORMED)[0,0])
-    if np.isfinite(score):scores.append((score,p))
-   scores.sort(reverse=True)
-   if not scores or scores[0][0]<.90:raise ValueError('Nenhum SQM reconhecido com confiança.')
-   score,p=scores[0]
-   if len(scores)>1 and score-scores[1][0]<.04:raise ValueError('Cenários semelhantes: localização ambígua.')
+   score,p=self.match_location()
    if not messagebox.askyesno('Confirmar localização',f'SQM {p}, semelhança {score:.2f}. Confirme a posição.'):return
    self.tracker.pos=list(p)
    self.target.activate();self.tracker.start()
@@ -164,6 +168,22 @@ class App:
     self.loaded_needs_origin=False
     self.status.set('Localização confirmada: '+str(p))
   except Exception as e:messagebox.showwarning('Origem',str(e))
+ def recover_location(self,goal):
+  tracker=self.tracker
+  tracker.valid=False;tracker.stop.set()
+  if tracker.thread:tracker.thread.join(timeout=2)
+  if tracker.thread and tracker.thread.is_alive():return False
+  if self.stop_event.is_set() or not self.target.isActive:return False
+  try:
+   score,p=self.match_location()
+   if score<.96 or not self.tilemap.path(p,goal):return False
+   if self.stop_event.wait(.3):return False
+   score2,p2=self.match_location()
+   if p2!=p or score2<.96:return False
+   tracker.pos=list(p)
+   tracker.start()
+   return tracker.valid
+  except Exception:return False
  def remember_tile(self,p):
   if p in self.visual_refs or len(self.visual_refs)>=500:return
   try:
@@ -255,7 +275,9 @@ class App:
     for a in list(self.route):
      goal=tuple(a['position'])
      while not self.stop_event.is_set():
-      if not self.tracker.valid:raise RuntimeError('Localização perdida; recalibre antes de continuar.')
+      if not self.tracker.valid:
+       if not self.recover_location(goal):raise RuntimeError('Localização perdida; reconhecimento inconclusivo.')
+       continue
       if not self.pause_event.is_set() or not self.lure_hold.is_set():
        self.stop_event.wait(.1);continue
       p=tuple(self.tracker.pos)
@@ -269,7 +291,7 @@ class App:
       deadline=time.monotonic()+1.5
       while tuple(self.tracker.pos)==p and time.monotonic()<deadline and not self.stop_event.is_set() and self.tracker.valid:
        self.stop_event.wait(.05)
-      if not self.tracker.valid:raise RuntimeError('Leitura SQM inconclusiva.')
+      if not self.tracker.valid:continue
       if tuple(self.tracker.pos)==p and not self.stop_event.is_set() and self.lure_hold.is_set() and self.pause_event.is_set():
        self.tilemap.block(p,n)
      if self.stop_event.is_set():break
