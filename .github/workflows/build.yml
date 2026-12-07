@@ -1,4 +1,4 @@
-name: Build PokeCaveExternal EXE
+name: Build Biel Hazzard EXE
 on:
   workflow_dispatch:
   push:
@@ -14,9 +14,9 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install --upgrade pip pyinstaller pynput pygetwindow pywin32 mss opencv-python numpy
-      - run: pyinstaller --onefile --windowed --name PokeCaveExternal pokecave.py
+      - run: pyinstaller --clean --onefile --windowed --name "Biel Hazzard" --add-data "biel_hazzard_bg.png;." pokecave.py
       - uses: actions/upload-artifact@v4
         with:
-          name: PokeCaveExternal-v5-Windows
-          path: dist/PokeCaveExternal.exe
+          name: Biel-Hazzard-Windows
+          path: "dist/Biel Hazzard.exe"
           retention-days: 7
