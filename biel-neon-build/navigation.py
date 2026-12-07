@@ -1,9 +1,10 @@
 from collections import deque
+import time
 
 class TileMap:
     def __init__(self):
         self.edges = {}
-        self.blocked = set()
+        self.blocked = {}
         self.stands = []
 
     def observe(self, previous, current):
@@ -14,7 +15,7 @@ class TileMap:
             return False
         self.edges.setdefault(a,set()).add(b)
         self.edges.setdefault(b,set()).add(a)
-        self.blocked.discard((a,b))
+        self.blocked.pop((a,b),None)
         return True
 
     def add_stand(self, position):
@@ -24,11 +25,12 @@ class TileMap:
         self.stands.append(p)
         return p
 
-    def block(self, origin, destination):
-        self.blocked.add((tuple(origin),tuple(destination)))
+    def block(self, origin, destination, seconds=15):
+        self.blocked[(tuple(origin),tuple(destination))]=time.monotonic()+seconds
 
     def path(self, origin, destination):
         a,b = tuple(origin),tuple(destination)
+        now=time.monotonic()
         queue = deque([a])
         parent = {a:None}
         while queue:
@@ -40,7 +42,7 @@ class TileMap:
                     p = parent[p]
                 return result[::-1]
             for n in sorted(self.edges.get(p,())):
-                if n not in parent and (p,n) not in self.blocked:
+                if n not in parent and self.blocked.get((p,n),0)<=now:
                     parent[n] = p
                     queue.append(n)
         return None
