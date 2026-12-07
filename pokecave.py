@@ -1,6 +1,6 @@
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
-import json, time, threading
+import json, time, threading, os
 from pynput import keyboard, mouse
 from pynput.keyboard import Controller as KeyController, Key
 from pynput.mouse import Controller as MouseController, Button
@@ -11,7 +11,7 @@ except Exception:
     win32gui = None
 
 APP="PokeCave External"
-VERSION="5.0"
+VERSION="5.1"
 SPECIAL={"space":Key.space,"enter":Key.enter,"tab":Key.tab,"esc":Key.esc,"shift":Key.shift,
 "ctrl":Key.ctrl,"alt":Key.alt,"left":Key.left,"right":Key.right,"up":Key.up,"down":Key.down,
 "backspace":Key.backspace,"delete":Key.delete,"home":Key.home,"end":Key.end}
@@ -23,6 +23,7 @@ class CaveApp:
   self.events=[];self.recording=False;self.playing=False;self.last=0;self.stop_event=threading.Event()
   self.kctl=KeyController();self.mctl=MouseController();self.lock=threading.RLock()
   self.repeat=tk.IntVar(value=0);self.speed=tk.DoubleVar(value=1.0);self.safe=tk.BooleanVar(value=True)
+  self.posfile=tk.StringVar(value=os.path.join(os.getcwd(),'pokecave_position.json'));self.posstatus=tk.StringVar(value='Coordenadas: arquivo não configurado')
   self.target=tk.StringVar(value="(Nenhuma janela selecionada — modo global)")
   self.windows=[];self.status=tk.StringVar(value="Pronto. Selecione a janela do OTCv8 e atualize a lista.")
   self._build();self.refresh_windows()
@@ -60,7 +61,33 @@ class CaveApp:
   ttk.Label(self.root,textvariable=self.status,wraplength=900).pack(pady=5)
   self.list=tk.Listbox(self.root,height=17,selectmode="extended",font=("Consolas",9));self.list.pack(fill="both",expand=True,padx=14,pady=5)
   ttk.Label(self.root,text="Atalhos globais: F8 gravar • F9 parar gravação • F10 executar • F12 interromper").pack(pady=6)
+  pf=ttk.LabelFrame(self.root,text="Integração de coordenadas OTCv8 (bridge experimental)")
+  pf.pack(fill="x",padx=14,pady=5)
+  ttk.Entry(pf,textvariable=self.posfile).pack(side="left",fill="x",expand=True,padx=5,pady=5)
+  ttk.Button(pf,text="Selecionar JSON",command=self.pick_posfile).pack(side="left",padx=4)
+  ttk.Button(pf,text="Ler agora",command=self.read_position).pack(side="left",padx=4)
+  ttk.Label(pf,textvariable=self.posstatus).pack(side="left",padx=8)
   ttk.Button(self.root,text="Ferramentas avançadas: reconhecimento visual / A*",command=self.advanced).pack(pady=3)
+  self.root.after(1000,self.poll_position)
+ def pick_posfile(self):
+  p=filedialog.askopenfilename(title="Selecione pokecave_position.json",filetypes=[("JSON","*.json"),("Todos","*.*")])
+  if p:self.posfile.set(p);self.read_position()
+ def read_position(self):
+  try:
+   p=self.posfile.get().strip()
+   with open(p,"r",encoding="utf-8") as f:d=json.load(f)
+   x,y,z=int(d["x"]),int(d["y"]),int(d["z"])
+   ts=float(d.get("timestamp",0))
+   age=max(0,time.time()-ts) if ts else None
+   freshness=(" • atualizado há %.1fs"%age) if age is not None else ""
+   self.posstatus.set(f"OTCv8 posição: X={x} Y={y} Z={z}{freshness}")
+   return d
+  except Exception as e:
+   self.posstatus.set("Bridge indisponível: "+str(e)[:100])
+   return None
+ def poll_position(self):
+  if os.path.isfile(self.posfile.get().strip()):self.read_position()
+  self.root.after(1500,self.poll_position)
  def advanced(self):
   try:
    from advanced import AdvancedPanel
