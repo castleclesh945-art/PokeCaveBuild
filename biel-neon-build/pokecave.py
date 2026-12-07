@@ -31,6 +31,72 @@ class App:
  def panel(self,parent,title):return tk.LabelFrame(parent,text='  '+title+'  ',bg='#030b17',fg='#16baff',bd=1,relief='solid',font=('Segoe UI',12,'bold'),highlightbackground='#00aaff')
  def btn(self,parent,text,cmd,color='#19baff'):return tk.Button(parent,text=text,command=cmd,bg='#07172b',fg=color,activebackground='#073a63',activeforeground='white',relief='solid',bd=1,font=('Segoe UI',10,'bold'),padx=8,pady=8,cursor='hand2')
  def _build(self):
+  if self.build_art_interface():return
+  self.build_fallback()
+ def build_art_interface(self):
+  from PIL import Image,ImageTk
+  base=getattr(sys,'_MEIPASS',os.path.dirname(os.path.abspath(__file__)))
+  path=os.path.join(base,'biel_interface.webp')
+  if not os.path.isfile(path):return False
+  scale=min(.80,(self.root.winfo_screenwidth()-60)/1536,(self.root.winfo_screenheight()-150)/1024)
+  W,H=int(1536*scale),int(1024*scale)
+  self.root.geometry(f'{W}x{H+78}');self.root.minsize(W,H+78)
+  self.root.resizable(False,False)
+  self.art=ImageTk.PhotoImage(Image.open(path).resize((W,H),Image.Resampling.LANCZOS))
+  canvas=tk.Canvas(self.root,width=W,height=H,highlightthickness=0,bg=BG);canvas.pack()
+  canvas.create_image(0,0,image=self.art,anchor='nw')
+  def hit(rect,cmd):
+   x,y,x2,y2=rect
+   item=canvas.create_rectangle(x*scale,y*scale,x2*scale,y2*scale,outline='',fill='')
+   canvas.tag_bind(item,'<Button-1>',lambda e:cmd())
+   # Transparent rectangles only receive events on their outlines; use coordinate dispatch below.
+   regions.append((rect,cmd))
+  regions=[]
+  def click(e):
+   x,y=e.x/scale,e.y/scale
+   for (a,b,d,g),cmd in regions:
+    if a<=x<=d and b<=y<=g:cmd();break
+  canvas.bind('<Button-1>',click)
+  self.interval=tk.IntVar(value=5);self.manual_stand=tk.BooleanVar(value=True)
+  self.repeat.set(True)
+  self.count=tk.StringVar(value='Total de Waypoints: 0')
+  def dynamic(x,y,w,h,var,fg=TXT):
+   label=tk.Label(canvas,textvariable=var,bg='#030914',fg=fg,font=('Segoe UI',max(9,int(20*scale)),'bold'))
+   canvas.create_window(x*scale,y*scale,window=label,anchor='nw',width=w*scale,height=h*scale)
+  dynamic(360,692,50,36,self.interval)
+  dynamic(360,867,50,36,self.delay)
+  dynamic(1069,695,390,35,self.count,CYAN)
+  dynamic(1170,850,305,58,self.status,GREEN)
+  for y,var in [(756,self.auto_save),(797,self.manual_stand),(838,self.correct)]:
+   mark=tk.StringVar(value='✓' if var.get() else ' ')
+   var.trace_add('write',lambda *_,v=var,m=mark:m.set('✓' if v.get() else ' '))
+   dynamic(60,y-13,24,26,mark,CYAN)
+   hit((90,y-18,510,y+18),lambda v=var:v.set(not v.get()))
+  for rect,cmd in [
+   ((320,690,358,731),lambda:self.interval.set(max(1,self.interval.get()-1))),
+   ((412,690,450,731),lambda:self.interval.set(min(100,self.interval.get()+1))),
+   ((320,866,358,905),lambda:self.delay.set(max(0,self.delay.get()-10))),
+   ((412,866,450,905),lambda:self.delay.set(min(1000,self.delay.get()+10))),
+   ((572,696,774,787),self.start),((797,696,1006,787),self.stop),
+   ((563,817,729,882),self.toggle_record),((743,817,879,882),self.add_stand),
+   ((893,817,1018,882),self.clear),((1071,745,1278,809),self.load),
+   ((1292,745,1480,809),self.save),((1367,32,1423,82),self.root.iconify),
+   ((1436,32,1490,82),self.close)]:hit(rect,cmd)
+  extra=tk.Frame(self.root,bg=BG);extra.pack(fill='x')
+  self.combo=ttk.Combobox(extra,textvariable=self.window_var,state='readonly',width=22);self.combo.pack(side='left',padx=3)
+  for label,cmd in [('Atualizar',self.refresh_windows),('Game',self.select_window),('SQM',self.open_sqm),('Lure',self.open_conditions),('Segundo plano',self.toggle_background),('Localizar',self.restore_origin)]:
+   self.btn(extra,label,cmd).pack(side='left',expand=True,fill='x',padx=2)
+  routewin=tk.Toplevel(self.root);routewin.title('Detalhes da rota');routewin.withdraw();routewin.protocol('WM_DELETE_WINDOW',routewin.withdraw)
+  self.tree=ttk.Treeview(routewin,columns=('n','kind','detail','delay'),show='headings')
+  for col in ('n','kind','detail','delay'):self.tree.heading(col,text=col)
+  self.tree.pack(fill='both',expand=True)
+  self.btn(routewin,'Remover',self.remove).pack()
+  bar=tk.Frame(self.root,bg=BG);bar.pack(fill='x')
+  self.btn(bar,'Detalhes da rota',routewin.deiconify).pack(side='left')
+  tk.Checkbutton(bar,text='Repetir rota',variable=self.repeat,bg=BG,fg=TXT,selectcolor=PANEL).pack(side='left')
+  self.btn(bar,'Pausa / Retomar',self.pause_toggle).pack(side='left')
+  return True
+ def build_fallback(self):
   outer=tk.Frame(self.root,bg='#020711');outer.pack(fill='both',expand=True,padx=12,pady=10);head=tk.Frame(outer,bg='#020711',height=190);head.pack(fill='x');head.pack_propagate(False)
   self.brand_image=None
   try:
