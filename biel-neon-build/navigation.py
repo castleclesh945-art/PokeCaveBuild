@@ -74,4 +74,4 @@ class TileMap:
         return tuple(position) == self.stands[index]
 
     def export(self):
-        return {"edges":[[list(a),list(b)] for a,ns in self.edges.items() for b in ns],"stands":[list(p) for p in self.stands]}
+        return {"nodes":[list(p) for p in self.edges],"edges":[[list(a),list(b)] for a,ns in self.edges.items() for b in ns],"stands":[list(p) for p in self.stands]}
