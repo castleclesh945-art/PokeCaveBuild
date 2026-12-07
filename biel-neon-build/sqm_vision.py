@@ -27,7 +27,7 @@ class SQMTracker:
         self.background=False; self.on_position=on_position; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
         self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x390")
         self.stop=threading.Event(); self.thread=None; self.roi=None; self.px_tile=None
-        self.pos=[0,0]; self.last=None; self.lasttime=0; self.frame_change=0; self.frame_time=0; self.latest_frame=None
+        self.pos=[0,0]; self.last=None; self.lasttime=0; self.frame_change=0; self.frame_time=0; self.latest_frame=None; self.raw_frame=None
         folder=os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"),"BielHazzard")
         os.makedirs(folder,exist_ok=True)
         self.path=os.path.join(folder,"sqm_profile.json")
@@ -81,6 +81,10 @@ class SQMTracker:
             self.px_tile=dist;self.last=b;self.save_profile()
             self.status.set(f"Calibrado: {dist:.1f}px/SQM (correlação {response:.2f}). Leitura relativa pronta.")
         except Exception as e:messagebox.showerror("Calibração SQM",str(e),parent=self.win)
+    def recent_scene(self,max_age=.9):
+        sample=self.raw_frame
+        if sample is None or self.stop.is_set() or time.monotonic()-sample[0]>max_age:return None
+        return sample[1]
     def recent_frame(self,max_age=.9):
         sample=self.latest_frame
         if not self.valid or sample is None or time.monotonic()-sample[0]>max_age:return None
@@ -88,13 +92,15 @@ class SQMTracker:
     def start(self):
         if not self.roi or not self.px_tile:messagebox.showwarning("SQM","Faça seleção da área e calibração de 1 SQM.",parent=self.win);return
         if self.thread and self.thread.is_alive():return
-        self.latest_frame=None;self.valid=False;self.last=self.crop();self.stop.clear();self.valid=True;self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
+        self.latest_frame=None;self.raw_frame=None;self.valid=False;self.last=self.crop();self.stop.clear();self.valid=True;self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
         self.status.set("Leitura ativa. Coordenadas relativas — aguardando deslocamento visual.")
     def loop(self):
         while not self.stop.wait(.45):
             try:
                 now=self.crop()
                 self.frame_time=time.monotonic()
+                self.raw_frame=(self.frame_time,now)
+                if not self.valid:continue
                 if np.array_equal(self.last,now):
                     self.latest_frame=(self.frame_time,now)
                     continue
@@ -108,7 +114,7 @@ class SQMTracker:
                 if not self.valid:continue
                 if not np.isfinite(response) or response<.10:
                     self.valid=False
-                    self.root.after(0,lambda:self.status.set(f"Baixa confiança visual ({response:.2f}); posição congelada, não inventando SQM."))
+                    self.root.after(0,lambda response=response:self.status.set(f"Baixa confiança visual ({response:.2f}); posição congelada, não inventando SQM."))
                     continue
                 # Invert scene motion: camera follows avatar, scene translates oppositely.
                 dx=-shift[0]/self.px_tile;dy=-shift[1]/self.px_tile
@@ -127,7 +133,7 @@ class SQMTracker:
                 self.latest_frame=(self.frame_time,now)
                 p=tuple(self.pos);self.root.after(0,lambda p=p,r=response,s=shift:self.status.set(f"SQM relativo estimado: {p} • confiança {r:.2f} • fluxo {s[0]:.1f},{s[1]:.1f}px"))
             except Exception as e:
-                self.valid=False
+                self.raw_frame=None;self.latest_frame=None;self.valid=False
                 self.root.after(0,lambda e=str(e):self.status.set("Leitura pausada por erro: "+e))
     def reset(self):self.valid=False;self.stop.set();self.pos=[0,0];self.save_profile();self.status.set("Origem relativa redefinida para (0,0).")
     def stop_tracking(self):self.valid=False;self.stop.set();self.status.set("Leitura visual parada.")
