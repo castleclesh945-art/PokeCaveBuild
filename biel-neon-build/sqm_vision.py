@@ -9,7 +9,9 @@ class SQMTracker:
         self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x390")
         self.stop=threading.Event(); self.thread=None; self.roi=None; self.px_tile=None
         self.pos=[0,0]; self.last=None; self.lasttime=0
-        self.path=os.path.join(os.path.dirname(os.path.abspath(__file__)),"sqm_profile.json")
+        folder=os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"),"BielHazzard")
+        os.makedirs(folder,exist_ok=True)
+        self.path=os.path.join(folder,"sqm_profile.json")
         self.load_profile()
         ttk.Label(self.win,text="LOCALIZAÇÃO RELATIVA POR VISÃO (experimental)",font=("Segoe UI",11,"bold")).pack(pady=10)
         ttk.Label(self.win,text="Selecione somente a área do mapa/jogo, sem barras estáticas.").pack()
@@ -48,8 +50,8 @@ class SQMTracker:
     def calibrate(self):
         try:
             if not self.roi:raise RuntimeError("Selecione a área visual primeiro.")
-            messagebox.showinfo("Calibrar","Deixe o personagem parado e confirme. Depois mova manualmente EXATAMENTE um SQM em linha reta e aguarde a próxima captura.",parent=self.win)
-            a=self.crop();time.sleep(1.0);b=self.crop()
+            messagebox.showinfo("Calibrar","Deixe o personagem parado e confirme. Depois mova manualmente EXATAMENTE um SQM em linha reta durante os próximos quatro segundos e aguarde a captura.",parent=self.win)
+            self.target.activate();time.sleep(.3);a=self.crop();time.sleep(4.0);b=self.crop()
             shift,response=cv2.phaseCorrelate(np.float32(a),np.float32(b))
             dist=float(np.hypot(*shift))
             if response<.12 or dist<2:raise RuntimeError(f"Movimento visual inconclusivo (resposta {response:.2f}, deslocamento {dist:.1f}px). Tente área com textura.")
