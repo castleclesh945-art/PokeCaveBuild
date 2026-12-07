@@ -18,7 +18,9 @@ class App:
   self.target=None;self.route=[];self.recording=False;self.running=False;self.paused=False;self.held={};self.stop_event=threading.Event();self.pause_event=threading.Event();self.pause_event.set()
   self.delay=tk.IntVar(value=50);self.repeat=tk.BooleanVar(value=True);self.auto_save=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.window_var=tk.StringVar();self.status=tk.StringVar(value='Pronto — atualize e selecione a janela do game.')
   self.lure_enabled=tk.BooleanVar(value=False);self.lure_limit=tk.IntVar(value=5);self.lure_count=None;self.lure_hold=threading.Event();self.lure_hold.set()
-  self.lure_template=None;self.lure_display=tk.StringVar(value='Sem referência visual');self.lure_pending=False
+  self.lure_template=None;self.lure_display=tk.StringVar(value='Sem referência visual');self.lure_pending=False;self.lure_geometry=None;self.lure_streak=0
+  self.load_lure_profile()
+  self.lure_limit.trace_add('write',lambda *_:self.refresh_lure())
   self.root.after(500,self.poll_lure)
   self.tilemap=TileMap();self.tracker=None;self.loaded_needs_origin=False;self.origin_reference=None
   self._style();self._build();self.refresh_windows();root.protocol('WM_DELETE_WINDOW',self.close)
@@ -52,6 +54,27 @@ class App:
   tk.Spinbox(w,from_=1,to=100,textvariable=self.lure_limit,command=self.refresh_lure).pack(padx=16,pady=8)
   self.btn(w,'Selecionar barra de vida / referência',self.calibrate_lure).pack(padx=16,pady=8)
   tk.Label(w,textvariable=self.lure_display,bg=BG,fg=CYAN,wraplength=300).pack(padx=16,pady=10)
+ def lure_profile_path(self):
+  folder=os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'),'BielHazzard')
+  os.makedirs(folder,exist_ok=True)
+  return os.path.join(folder,'lure_profile.json')
+ def load_lure_profile(self):
+  try:
+   import cv2,numpy as np,base64
+   with open(self.lure_profile_path(),encoding='utf8') as f:d=json.load(f)
+   self.lure_template=cv2.imdecode(np.frombuffer(base64.b64decode(d['template']),dtype=np.uint8),cv2.IMREAD_GRAYSCALE)
+   self.lure_geometry=d['geometry']
+   self.lure_limit.set(max(1,min(100,int(d['limit']))))
+   self.lure_display.set('Referência salva carregada; aguardando leitura')
+  except Exception:self.lure_template=None
+ def save_lure_profile(self):
+  if self.lure_template is None:return
+  import cv2,base64
+  ok,buf=cv2.imencode('.png',self.lure_template)
+  if not ok:raise ValueError('Falha ao codificar referência')
+  p=self.lure_profile_path()
+  with open(p+'.tmp','w',encoding='utf8') as f:json.dump({'template':base64.b64encode(buf.tobytes()).decode('ascii'),'geometry':self.lure_geometry,'limit':self.lure_limit.get()},f)
+  os.replace(p+'.tmp',p)
  def calibrate_lure(self):
   if self.running or not self.tracker:
    messagebox.showwarning('Lure','Pare a rota e configure a área visual SQM primeiro.');return
@@ -66,7 +89,11 @@ class App:
   try:
    scene=self.tracker.crop()
    x,y,w,h=map(int,cv2.selectROI('Selecione uma referencia visual comum',scene,False,False))
-   if min(w,h)>=5:self.lure_template=scene[y:y+h,x:x+w].copy()
+   if min(w,h)>=5:
+    import numpy as np
+    template=scene[y:y+h,x:x+w].copy()
+    if np.std(template)<5:raise ValueError('Referência sem contraste suficiente')
+    self.lure_template=template;self.lure_geometry=list(scene.shape);self.save_lure_profile()
   except Exception as e:messagebox.showerror('Lure',str(e))
   finally:cv2.destroyAllWindows()
  def poll_lure(self):
@@ -76,18 +103,21 @@ class App:
      self.update_lure_count(None)
     else:
      from lure_vision import count_matches
-     self.update_lure_count(count_matches(self.tracker.crop(),self.lure_template))
+     scene=self.tracker.crop()
+     self.update_lure_count(count_matches(scene,self.lure_template) if list(scene.shape)==self.lure_geometry else None)
   except Exception:self.update_lure_count(None)
   finally:self.root.after(500,self.poll_lure)
 
  def refresh_lure(self):
-  if not self.lure_enabled.get():self.lure_hold.set();return
+  if not self.lure_enabled.get():self.lure_streak=0;self.lure_hold.set();return
   try:limit=max(1,self.lure_limit.get())
   except (ValueError,tk.TclError):self.lure_hold.clear();return
-  if self.lure_count is None or self.lure_count>=limit:self.lure_hold.clear()
-  else:self.lure_hold.set()
+  if self.lure_count is None or self.lure_count>=limit:self.lure_streak=0;self.lure_hold.clear()
+  elif self.lure_streak>=2:self.lure_hold.set()
  def update_lure_count(self,count):
   self.lure_count=count
+  try:self.lure_streak=self.lure_streak+1 if count is not None and count<self.lure_limit.get() else 0
+  except (ValueError,tk.TclError):self.lure_streak=0
   self.lure_display.set('Leitura indisponível — caminhada bloqueada' if count is None else f'Correspondências detectadas: {count}')
   self.refresh_lure()
  def open_sqm(self):
@@ -274,6 +304,8 @@ class App:
    self.render();self.status.set('Mapa carregado. Confirme a origem física antes de iniciar.')
   except Exception as e:messagebox.showerror('Carregar rota',str(e))
  def close(self):
+  try:self.save_lure_profile()
+  except Exception:pass
   self.stop();self.recording=False
   if self.listener:
    try:self.listener.stop()
