@@ -292,7 +292,7 @@ class App:
    if not self.background:self.target.activate()
    while not self.stop_event.is_set():
     for a in list(self.route):
-     goal=tuple(a['position'])
+     goal=tuple(a['position']);failures={};retry_until=None
      while not self.stop_event.is_set():
       if not self.tracker.valid:
        if not self.recover_location(goal):raise RuntimeError('Localização perdida; reconhecimento inconclusivo.')
@@ -302,10 +302,15 @@ class App:
       p=tuple(self.tracker.pos)
       if p==goal:break
       path=self.tilemap.path(p,goal)
-      if not path or len(path)<2:raise RuntimeError('Sem caminho conhecido até '+str(goal))
+      if not path or len(path)<2:
+       if retry_until is None:retry_until=time.monotonic()+20
+       if time.monotonic()>=retry_until:raise RuntimeError('Sem caminho conhecido até '+str(goal))
+       self.stop_event.wait(.5);continue
+      retry_until=None
       n=path[1];delta=(n[0]-p[0],n[1]-p[1])
       direction={(1,0):'right',(-1,0):'left',(0,1):'down',(0,-1):'up'}[delta]
       if not self.window_ready():raise RuntimeError('Janela do jogo perdeu foco.')
+      frame_before=self.tracker.frame_change
       if self.background:
        from window_io import press_window
        press_window(self.target,direction)
@@ -315,6 +320,10 @@ class App:
        self.stop_event.wait(.05)
       if not self.tracker.valid:continue
       if tuple(self.tracker.pos)==p and not self.stop_event.is_set() and self.lure_hold.is_set() and self.pause_event.is_set():
+       if self.background and self.tracker.frame_change==frame_before:
+        raise RuntimeError('Captura sem alteração após comando; verifique compatibilidade do segundo plano.')
+       edge=(p,n);failures[edge]=failures.get(edge,0)+1
+       if failures[edge]>=3:raise RuntimeError('Movimento não confirmado após três tentativas.')
        self.tilemap.block(p,n)
      if self.stop_event.is_set():break
      self.root.after(0,lambda g=goal:self.status.set('Destino alcançado: '+str(g)))
