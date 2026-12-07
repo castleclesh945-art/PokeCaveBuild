@@ -382,7 +382,10 @@ class App:
   if self.closing or self.running or (self.worker and self.worker.is_alive()):return
   if self.recording:
    self.recording=False;self.held.clear()
-   if self.tracker and self.tracker.valid and tuple(self.tracker.pos) in self.tilemap.edges:self.append_waypoint(tuple(self.tracker.pos))
+   if self.tracker and self.tracker.valid and self.tracker.recent_frame() is not None and tuple(self.tracker.pos) in self.tilemap.edges:
+    self.append_waypoint(tuple(self.tracker.pos))
+   else:
+    self.status.set('Gravação encerrada sem confirmar o SQM final; últimos pontos válidos preservados.');return
    self.status.set(f'Gravação finalizada — {len(self.route)} ações.');return
   if not self.target:messagebox.showinfo('Selecione o game','Selecione a janela do game antes de gravar.');return
   if not self.tracker or not self.tracker.valid or self.tracker.recent_frame() is None or self.loaded_needs_origin:messagebox.showwarning('SQM','Inicie leitura SQM válida antes de gravar.');return
@@ -538,7 +541,7 @@ class App:
  def stop(self):self.stop_event.set();self.pause_event.set();self.status.set('Parada solicitada.')
  def clear(self):
   if self.running or self.recording:messagebox.showwarning('Rota','Pare antes de limpar.');return
-  if self.tracker:self.tracker.stop_tracking()
+  if self.tracker:self.tracker.reset()
   self.route=[];self.tilemap=TileMap();self.loaded_needs_origin=False;self.origin_reference=None;self.visual_refs={};self.reset_reference_cache();self.render();self.status.set('Rota limpa.')
  def remove(self):
   if self.running or self.recording:return
