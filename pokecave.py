@@ -230,35 +230,63 @@ class CaveApp:
   threading.Thread(target=self.wp_play_worker,daemon=True).start()
  def wp_play_worker(self):
   try:
-   for i,target in enumerate(self.waypoints[1:],start=2):
-    if self.wp_stop.is_set():break
-    # Move toward each recorded tile, confirming every step from live bridge data.
-    stalled=0
-    while not self.wp_stop.is_set():
-     p=self.read_position()
-     if not p:raise RuntimeError("Bridge JSON indisponível.")
-     ts=float(p.get("timestamp",0))
-     if not ts or time.time()-ts>3:raise RuntimeError("Coordenadas desatualizadas (>3 s).")
-     x,y,z=int(p["x"]),int(p["y"]),int(p["z"])
-     tx,ty,tz=int(target["x"]),int(target["y"]),int(target["z"])
-     if z!=tz:raise RuntimeError("O percurso muda de andar; parei por segurança. Escadas/teleportes não são automatizados.")
-     if (x,y)==(tx,ty):break
-     dx,dy=tx-x,ty-y
-     key=("right" if dx>0 else "left") if abs(dx)>=abs(dy) and dx else ("down" if dy>0 else "up")
-     before=(x,y);k=self.resolve(key)
-     self.kctl.press(k);time.sleep(.06);self.kctl.release(k)
-     deadline=time.monotonic()+1.25;changed=False
-     while time.monotonic()<deadline and not self.wp_stop.is_set():
-      time.sleep(.1);q=self.read_position()
-      if q and (int(q.get("x",x)),int(q.get("y",y)))!=before:changed=True;break
-     if changed:stalled=0
-     else:
-      stalled+=1
-      if stalled>=3:raise RuntimeError(f"Sem deslocamento ao seguir waypoint {i}. Possível obstáculo, lag ou tecla diferente; parei.")
-    self.ui(lambda i=i:self.status.set(f"Percurso: waypoint {i}/{len(self.waypoints)} alcançado."))
+   # Route-following with continuous re-alignment against the recorded polyline.
+   route=[(int(p["x"]),int(p["y"]),int(p["z"])) for p in self.waypoints]
+   if len(route)<2:raise RuntimeError("Percurso insuficiente.")
+   z0=route[0][2]
+   cursor=1;steps=0;stalled=0;last_pos=None
+   while cursor<len(route) and not self.wp_stop.is_set() and steps<10000:
+    p=self.read_position()
+    if not p:raise RuntimeError("Bridge JSON indisponível.")
+    ts=float(p.get("timestamp",0))
+    if not ts or time.time()-ts>3:raise RuntimeError("Coordenadas desatualizadas (>3 s).")
+    x,y,z=int(p["x"]),int(p["y"]),int(p["z"])
+    if z!=z0:raise RuntimeError("Mudou de andar; percurso interrompido por segurança.")
+    # Find closest point in a bounded forward window. This skips stale/already-passed
+    # checkpoints and snaps the cursor back onto the route after a small deviation.
+    lo=max(0,cursor-3);hi=min(len(route),cursor+35)
+    candidates=list(range(lo,hi))
+    nearest=min(candidates,key=lambda j:abs(route[j][0]-x)+abs(route[j][1]-y))
+    dist=abs(route[nearest][0]-x)+abs(route[nearest][1]-y)
+    if dist==0:
+     cursor=max(cursor,nearest+1)
+     stalled=0
+     continue
+    # If slightly off-route, target the nearest route point; otherwise keep the
+    # immediate next recorded checkpoint to preserve bends and loops.
+    if dist<=3 or nearest>cursor:
+     target_idx=nearest
+    else:
+     target_idx=cursor
+    tx,ty,tz=route[target_idx]
+    if tz!=z0:raise RuntimeError("Waypoints em outro piso; parei por segurança.")
+    dx,dy=tx-x,ty-y
+    # Use one tile per command; recompute from live coordinates after every move.
+    key=("right" if dx>0 else "left") if abs(dx)>=abs(dy) and dx else ("down" if dy>0 else "up")
+    before=(x,y);k=self.resolve(key)
+    self.kctl.press(k);time.sleep(.055);self.kctl.release(k)
+    deadline=time.monotonic()+1.5;changed=False;after=None
+    while time.monotonic()<deadline and not self.wp_stop.is_set():
+     time.sleep(.09);q=self.read_position()
+     if q:
+      qts=float(q.get("timestamp",0))
+      if qts and time.time()-qts<=3:
+       after=(int(q["x"]),int(q["y"]),int(q["z"]))
+       if after[:2]!=before:changed=True;break
+    steps+=1
+    if changed:
+     stalled=0
+     # A multi-tile jump/overshoot is handled by recalculating nearest route point
+     # next loop; never increment cursor based only on the keypress.
+     if after and after[2]!=z0:raise RuntimeError("Mudou de andar durante o movimento.")
+    else:
+     stalled+=1
+     if stalled>=4:raise RuntimeError("Sem deslocamento após 4 tentativas. Verifique bloqueio, lag ou tecla de movimento.")
+    if steps%25==0:self.ui(lambda s=steps:self.status.set(f"Percurso auto-corrigindo/alinhando… {s} passos confirmados."))
+   if steps>=10000:raise RuntimeError("Limite de segurança de 10.000 passos atingido.")
    msg="Percurso interrompido." if self.wp_stop.is_set() else "Percurso de waypoints concluído."
    self.ui(lambda:self.status.set(msg))
-  except Exception as ex:self.ui(lambda:messagebox.showwarning("Percurso interrompido",str(ex)))
+  except Exception as ex:self.ui(lambda ex=ex:messagebox.showwarning("Percurso interrompido",str(ex)))
   finally:self.wp_playing=False;self.ui(self.wp_refresh)
  def advanced(self):
   try:
