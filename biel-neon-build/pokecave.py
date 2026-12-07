@@ -1,6 +1,6 @@
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog
-import json, threading, time, os
+import json, threading, time, os, sys
 from navigation import TileMap
 
 try:
@@ -32,8 +32,20 @@ class App:
  def btn(self,parent,text,cmd,color='#19baff'):return tk.Button(parent,text=text,command=cmd,bg='#07172b',fg=color,activebackground='#073a63',activeforeground='white',relief='solid',bd=1,font=('Segoe UI',10,'bold'),padx=8,pady=8,cursor='hand2')
  def _build(self):
   outer=tk.Frame(self.root,bg='#020711');outer.pack(fill='both',expand=True,padx=12,pady=10);head=tk.Frame(outer,bg='#020711',height=190);head.pack(fill='x');head.pack_propagate(False)
-  brand=tk.Frame(head,bg='#020711');brand.pack(side='left',fill='both',expand=True);tk.Label(brand,text='♛',font=('Segoe UI',28,'bold'),fg='#ffcf28',bg='#020711').pack();tk.Label(brand,text='BIEL',font=('Segoe UI Black',43,'bold'),fg='#eaf6ff',bg='#020711').pack();tk.Label(brand,text='HAZZARD',font=('Segoe UI Black',42,'bold'),fg='#008cff',bg='#020711').pack();tk.Label(brand,text='P O K E C A V E   E X T E R N A L',font=('Segoe UI',11,'bold'),fg='#b8d9ff',bg='#020711').pack()
-  slogan=tk.Frame(head,bg='#020711');slogan.pack(side='right',anchor='ne',padx=18,pady=25);tk.Label(slogan,text='Automatize',font=('Segoe UI',23,'italic'),fg='#dceaff',bg='#020711').pack(anchor='e');tk.Label(slogan,text='suas ROTAS!',font=('Segoe UI',24,'italic','bold'),fg='#18baff',bg='#020711').pack(anchor='e')
+  self.brand_image=None
+  try:
+   from PIL import Image,ImageTk
+   base=getattr(sys,'_MEIPASS',os.path.dirname(os.path.abspath(__file__)))
+   path=os.path.join(base,'biel_interface.webp')
+   with Image.open(path) as source:
+    art=source.crop((0,0,1536,628))
+    art.thumbnail((1000,410))
+    self.brand_image=ImageTk.PhotoImage(art)
+   head.configure(height=self.brand_image.height())
+   tk.Label(head,image=self.brand_image,bg='#020711',bd=0).pack(fill='both',expand=True)
+  except Exception:
+   brand=tk.Frame(head,bg='#020711');brand.pack(side='left',fill='both',expand=True);tk.Label(brand,text='♛',font=('Segoe UI',28,'bold'),fg='#ffcf28',bg='#020711').pack();tk.Label(brand,text='BIEL',font=('Segoe UI Black',43,'bold'),fg='#eaf6ff',bg='#020711').pack();tk.Label(brand,text='HAZZARD',font=('Segoe UI Black',42,'bold'),fg='#008cff',bg='#020711').pack();tk.Label(brand,text='P O K E C A V E   E X T E R N A L',font=('Segoe UI',11,'bold'),fg='#b8d9ff',bg='#020711').pack()
+   slogan=tk.Frame(head,bg='#020711');slogan.pack(side='right',anchor='ne',padx=18,pady=25);tk.Label(slogan,text='Automatize',font=('Segoe UI',23,'italic'),fg='#dceaff',bg='#020711').pack(anchor='e');tk.Label(slogan,text='suas ROTAS!',font=('Segoe UI',24,'italic','bold'),fg='#18baff',bg='#020711').pack(anchor='e')
   select=self.panel(outer,'CLIENTE / JANELA DO GAME');select.pack(fill='x',pady=(4,10));self.combo=ttk.Combobox(select,textvariable=self.window_var,state='readonly');self.combo.pack(side='left',fill='x',expand=True,padx=8,pady=7);self.btn(select,'⟳ Atualizar',self.refresh_windows).pack(side='left',padx=4);self.btn(select,'Selecionar game',self.select_window,'#18e65c').pack(side='left',padx=4)
   cols=tk.Frame(outer,bg='#020711');cols.pack(fill='both',expand=True);left=self.panel(cols,'⚙ Configurações');left.pack(side='left',fill='both',expand=True,padx=(0,8));center=self.panel(cols,'▶ Controle');center.pack(side='left',fill='both',expand=True,padx=(0,8));right=self.panel(cols,'▤ Rota');right.pack(side='left',fill='both',expand=True)
   self.interval=tk.IntVar(value=5);tk.Label(left,text='Intervalo de Waypoints:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(12,3));ir=tk.Frame(left,bg='#030b17');ir.pack(fill='x',padx=8);self.btn(ir,'−',lambda:self.interval.set(max(1,self.interval.get()-1))).pack(side='left');tk.Label(ir,textvariable=self.interval,bg='#030914',fg='#19baff',width=5,font=('Consolas',14,'bold')).pack(side='left',padx=7);self.btn(ir,'+',lambda:self.interval.set(min(100,self.interval.get()+1))).pack(side='left');tk.Label(ir,text='SQMs',bg='#030b17',fg='#d8edff').pack(side='left',padx=6)
