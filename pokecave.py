@@ -11,7 +11,7 @@ except Exception:
     win32gui = None
 
 APP="PokeCave External"
-VERSION="4.0"
+VERSION="5.0"
 SPECIAL={"space":Key.space,"enter":Key.enter,"tab":Key.tab,"esc":Key.esc,"shift":Key.shift,
 "ctrl":Key.ctrl,"alt":Key.alt,"left":Key.left,"right":Key.right,"up":Key.up,"down":Key.down,
 "backspace":Key.backspace,"delete":Key.delete,"home":Key.home,"end":Key.end}
