@@ -2,6 +2,25 @@ import os, json, time, threading, tkinter as tk
 from tkinter import ttk, messagebox
 import cv2, numpy as np, pyautogui
 
+def estimate_scene_shift(previous,current,tile):
+    """Require agreement of independent scene regions, not a single animated sprite."""
+    h,w=current.shape
+    if previous.shape!=current.shape or min(h,w)<80:raise ValueError("Área visual alterada")
+    votes=[]
+    for y0,y1,x0,x1 in ((0,h//2,0,w//2),(0,h//2,w//2,w),(h//2,h,0,w//2),(h//2,h,w//2,w)):
+        a=previous[y0:y1,x0:x1];b=current[y0:y1,x0:x1]
+        if min(a.shape)<max(32,3*tile) or min(np.std(a),np.std(b))<6:continue
+        window=cv2.createHanningWindow((a.shape[1],a.shape[0]),cv2.CV_32F)
+        shift,response=cv2.phaseCorrelate(np.float32(a),np.float32(b),window)
+        if np.isfinite(response) and response>=.18 and np.all(np.isfinite(shift)):votes.append((shift,response))
+    if len(votes)<2:return None
+    best=[]
+    for shift,_ in votes:
+        group=[(s,r) for s,r in votes if np.linalg.norm(np.subtract(s,shift))<=max(2,tile*.20)]
+        if len(group)>len(best):best=group
+    if len(best)<2 or len(best)*2<=len(votes):return None
+    return tuple(np.median([s for s,r in best],axis=0)),float(np.median([r for s,r in best]))
+
 class SQMTracker:
     """Relative visual odometry: screen-scene translation calibrated against one SQM."""
     def __init__(self, root, target, on_position=None):
@@ -80,8 +99,12 @@ class SQMTracker:
                     self.latest_frame=(self.frame_time,now)
                     continue
                 self.frame_change+=1
-                shift,response=cv2.phaseCorrelate(np.float32(self.last),np.float32(now))
-                self.last=now
+                estimate=estimate_scene_shift(self.last,now,self.px_tile)
+                if estimate is None:
+                    self.valid=False;self.latest_frame=None
+                    self.root.after(0,lambda:self.status.set('Regiões visuais discordam; localização suspensa.'))
+                    continue
+                shift,response=estimate
                 if not self.valid:continue
                 if not np.isfinite(response) or response<.10:
                     self.valid=False
@@ -90,7 +113,12 @@ class SQMTracker:
                 # Invert scene motion: camera follows avatar, scene translates oppositely.
                 dx=-shift[0]/self.px_tile;dy=-shift[1]/self.px_tile
                 sx=int(round(dx));sy=int(round(dy))
-                if abs(sx)+abs(sy)>0 and abs(dx-sx)<.42 and abs(dy-sy)<.42:
+                if max(abs(sx),abs(sy))>1:
+                    self.valid=False;self.latest_frame=None;continue
+                if abs(dx-sx)>.28 or abs(dy-sy)>.28:
+                    self.latest_frame=None;continue
+                if abs(sx)+abs(sy)>0:
+                    self.last=now
                     old=tuple(self.pos)
                     self.pos[0]+=sx;self.pos[1]+=sy
                     if self.valid and self.on_position:
