@@ -36,6 +36,7 @@ class App:
   self.auto_save=tk.BooleanVar(value=True);self.manual_stand=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.repeat=tk.BooleanVar(value=False)
   for var,label in [(self.auto_save,'Salvar curvas automaticamente'),(self.manual_stand,'Adicionar ponto manual (Stand)'),(self.correct,'Corrigir desvios da rota'),(self.repeat,'Repetir rota continuamente')]:tk.Checkbutton(left,text=label,variable=var,bg='#030b17',fg='#d8edff',selectcolor='#062b4b',activebackground='#030b17',activeforeground='white',wraplength=230,justify='left').pack(anchor='w',padx=9,pady=5)
   tk.Label(left,text='Delay entre movimentos:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(9,2));dr=tk.Frame(left,bg='#030b17');dr.pack(fill='x',padx=8);self.delay=tk.IntVar(value=50);self.btn(dr,'−',lambda:self.delay.set(max(0,self.delay.get()-10))).pack(side='left');tk.Label(dr,textvariable=self.delay,bg='#030914',fg='#19baff',width=5,font=('Consolas',13,'bold')).pack(side='left',padx=7);self.btn(dr,'+',lambda:self.delay.set(min(1000,self.delay.get()+10))).pack(side='left');tk.Label(dr,text='ms',bg='#030b17',fg='#d8edff').pack(side='left',padx=6);tk.Label(left,text='F8 gravar • F9 iniciar • F10 parar • F11 pausa',bg='#030b17',fg='#7399bd',wraplength=245).pack(anchor='w',padx=10,pady=12)
+  self.btn(center,'Reconhecer origem',self.restore_origin).pack(fill='x',padx=12,pady=4)
   self.btn(center,'Condições — Lure',self.open_conditions).pack(fill='x',padx=12,pady=4)
   self.btn(center,'▶  Iniciar',self.start,'#18e65c').pack(fill='x',padx=12,pady=(18,7))
   self.btn(center,'⌖ Leitura visual de SQM',self.open_sqm,'#ffd45b').pack(fill='x',padx=12,pady=5);self.btn(center,'■  Parar',self.stop,'#8a9ab5').pack(fill='x',padx=12,pady=5);cr=tk.Frame(center,bg='#030b17');cr.pack(fill='x',padx=8,pady=12);self.btn(cr,'⌖ Gravar rota',self.toggle_record).pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⚑ Stand',self.add_stand,'#ffd45b').pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⌫ Limpar',self.clear,'#ff4565').pack(side='left',fill='x',expand=True,padx=3);tk.Label(center,text='F8 alterna gravação; setas capturam passos. Stand registra SQM.',bg='#030b17',fg='#8aa9c9',justify='center',wraplength=260).pack(pady=8)
@@ -64,6 +65,34 @@ class App:
    if self.tracker and self.tracker.win.winfo_exists():self.tracker.win.lift();return
    self.tracker=SQMTracker(self.root,self.target,self.observe_tile)
   except Exception as e:messagebox.showerror('Leitura SQM',str(e))
+ def restore_origin(self):
+  if self.running or not self.tracker or not self.origin_reference:
+   messagebox.showwarning('Origem','Carregue uma rota com referência e configure a leitura SQM.');return
+  try:
+   import cv2,numpy as np,base64
+   ref=cv2.imdecode(np.frombuffer(base64.b64decode(self.origin_reference['image']),dtype=np.uint8),cv2.IMREAD_GRAYSCALE)
+   self.tracker.stop_tracking()
+   if self.tracker.thread and self.tracker.thread.is_alive():
+    self.status.set('Aguarde a leitura parar e tente novamente.');return
+   self.target.activate()
+   self.root.after(600,lambda:self.compare_origin(ref))
+  except Exception as e:messagebox.showerror('Origem',str(e))
+ def compare_origin(self,ref):
+  try:
+   import cv2,numpy as np
+   now=self.tracker.crop()
+   if ref is None or ref.shape!=now.shape:raise ValueError('Área visual diferente da referência.')
+   if float(np.std(ref))<8 or float(np.std(now))<8:raise ValueError('Cenário sem textura suficiente.')
+   score=float(cv2.matchTemplate(now,ref,cv2.TM_CCOEFF_NORMED)[0,0])
+   if not np.isfinite(score) or score<.90:raise ValueError(f'Referência não reconhecida ({score:.2f}). Vá ao primeiro Stand.')
+   if not messagebox.askyesno('Confirmar origem',f'Semelhança {score:.2f}. Confirme que está exatamente no primeiro Stand.'):return
+   self.tracker.pos=list(self.origin_reference['position'])
+   self.target.activate()
+   self.tracker.start()
+   if self.tracker.valid:
+    self.loaded_needs_origin=False
+    self.status.set('Origem confirmada; rota disponível.')
+  except Exception as e:messagebox.showwarning('Origem',str(e))
  def observe_tile(self,previous,current):
   if self.recording or self.running:self.tilemap.observe(previous,current)
  def refresh_windows(self):
