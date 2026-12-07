@@ -110,9 +110,23 @@ class SQMTracker:
         self.latest_frame=None;self.raw_frame=None;self.valid=False;self.last=self.crop();self.stop.clear();self.valid=True;self.requires_relocation=True;self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
         self.status.set("Leitura ativa. Coordenadas relativas — aguardando deslocamento visual.")
     def loop(self):
+        focus_paused=False
         while not self.stop.wait(.20):
             try:
+                if not self.background and not self.target.isActive:
+                    self.raw_frame=None;self.latest_frame=None
+                    if not focus_paused:
+                        focus_paused=True
+                        self.root.after(0,lambda:self.status.set('Aguardando foco do jogo; não mova o personagem.'))
+                    continue
                 now=self.crop()
+                if focus_paused:
+                    focus_paused=False
+                    if self.last is None or self.last.shape!=now.shape or not np.array_equal(self.last,now):
+                        self.valid=False
+                        self.root.after(0,lambda:self.status.set('Cena mudou durante a pausa; confirme a localização.'))
+                    else:
+                        self.root.after(0,lambda:self.status.set('Foco recuperado; cena confirmada.'))
                 self.frame_time=time.monotonic()
                 self.raw_frame=(self.frame_time,now)
                 if not self.valid:continue
