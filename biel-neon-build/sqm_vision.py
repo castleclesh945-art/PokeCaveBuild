@@ -99,7 +99,14 @@ class SQMTracker:
         if self.thread and self.thread.is_alive():return
         if self.requires_relocation and not confirmed:
             self.status.set('Localização anterior perdida. Use Localizar ou zere a origem para uma rota nova.');return
-        if not self.background and not self.target.isActive:self.target.activate();time.sleep(.25)
+        if not confirmed:
+            self.win.withdraw()
+        if not self.background:
+            try:
+                self.target.activate();time.sleep(.4)
+                if not self.target.isActive:raise RuntimeError('Ative a janela do jogo antes de iniciar.')
+            except Exception as e:
+                self.win.deiconify();self.status.set(str(e));return
         self.latest_frame=None;self.raw_frame=None;self.valid=False;self.last=self.crop();self.stop.clear();self.valid=True;self.requires_relocation=True;self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
         self.status.set("Leitura ativa. Coordenadas relativas — aguardando deslocamento visual.")
     def loop(self):
