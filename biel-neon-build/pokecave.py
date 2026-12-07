@@ -425,7 +425,7 @@ class App:
        else:
         retry_until=None;n=path[1]
        delta=(n[0]-p[0],n[1]-p[1])
-       direction={(1,0):'right',(-1,0):'left',(0,1):'down',(0,-1):'up'}[delta]
+       direction={(1,0):'right',(-1,0):'left',(0,1):'down',(0,-1):'up',(-1,-1):'home',(1,-1):'pageup',(-1,1):'end',(1,1):'pagedown'}[delta]
        if not self.window_ready():raise RuntimeError('Janela do jogo perdeu foco.')
        frame_before=self.tracker.frame_change
        if self.background:
@@ -438,6 +438,7 @@ class App:
        if not self.tracker.valid:continue
        actual=tuple(self.tracker.pos)
        if actual!=p:
+        if actual!=n:self.tilemap.block(p,n)
         if not self.tilemap.observe(p,actual):self.tracker.valid=False;continue
        if tuple(self.tracker.pos)==p and not self.stop_event.is_set() and self.lure_hold.is_set() and self.pause_event.is_set():
         if self.background and self.tracker.frame_change==frame_before:
