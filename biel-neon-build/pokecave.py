@@ -309,7 +309,7 @@ class App:
   if self.stop_event.is_set() or not self.window_ready():return False
   try:
    score,p=self.match_location()
-   if score<.96 or not self.tilemap.path(p,goal):return False
+   if score<.96 or p not in self.tilemap.edges:return False
    if self.stop_event.wait(.3):return False
    score2,p2=self.match_location()
    if p2!=p or score2<.96:return False
@@ -363,10 +363,11 @@ class App:
   if titles and self.window_var.get() not in titles:self.window_var.set(titles[0])
   self.status.set(f'{len(titles)} janelas encontradas. Selecione o cliente/game.')
  def select_window(self):
+  if self.tracker and not self.tracker.win.winfo_exists() and not (self.tracker.thread and self.tracker.thread.is_alive()):self.tracker=None
   if self.running or self.recording or self.tracker:messagebox.showwarning('Game','Encerre a leitura SQM antes de trocar de janela.');return
   title=self.window_var.get();found=gw.getWindowsWithTitle(title) if gw and title else []
   if not found:messagebox.showwarning('Game','Escolha uma janela válida e atualize a lista.');return
-  self.target=found[0];self.status.set('Game selecionado: '+title)
+  self.target=found[0];self.loaded_needs_origin=bool(self.route);self.status.set('Game selecionado: '+title)
  def toggle_record(self):
   if not keyboard:return
   if self.closing or self.running or (self.worker and self.worker.is_alive()):return
@@ -377,11 +378,12 @@ class App:
   if not self.target:messagebox.showinfo('Selecione o game','Selecione a janela do game antes de gravar.');return
   if not self.tracker or not self.tracker.valid or self.loaded_needs_origin:messagebox.showwarning('SQM','Inicie leitura SQM válida antes de gravar.');return
   p=tuple(self.tracker.pos)
+  self.tilemap.edges.setdefault(p,set())
   self.record_steps=0;self.record_direction=None
   self.append_waypoint(p);self.remember_tile(p)
   self.recording=True;self.held.clear();self.status.set('GRAVANDO: setas; F8 encerra. Stand registra destino exato.')
  def add_stand(self):
-  if self.running or not self.tracker or not self.tracker.valid:
+  if self.running or not self.tracker or not self.tracker.valid or self.loaded_needs_origin:
    messagebox.showwarning('Stand','Pare a rota e inicie uma leitura SQM válida.');return
   p=tuple(self.tracker.pos)
   if p not in self.tilemap.edges:
@@ -389,7 +391,9 @@ class App:
   if self.origin_reference is None:
    try:
     import cv2,base64
-    ok,img=cv2.imencode('.png',self.tracker.crop())
+    scene=self.tracker.recent_frame()
+    if scene is None:raise ValueError('Aguarde uma imagem válida do SQM.')
+    ok,img=cv2.imencode('.png',scene)
     if ok:self.origin_reference={'position':list(p),'image':base64.b64encode(img.tobytes()).decode('ascii')}
    except Exception as e:messagebox.showwarning('Referência',str(e));return
   wait=simpledialog.askfloat('Stand','Tempo de espera neste SQM (segundos):',initialvalue=0,minvalue=0,maxvalue=3600,parent=self.root)
@@ -421,7 +425,7 @@ class App:
   if self.loaded_needs_origin:messagebox.showwarning('Origem','Rota carregada ainda exige relocalização visual; não execute com coordenadas antigas.');return
   if not self.tracker or not self.tracker.valid or any('position' not in a for a in self.route):messagebox.showwarning('SQM','Inicie leitura válida e grave Stands com coordenadas.');return
   self.recording=False
-  self.running=True;self.paused=False;self.stop_event.clear();self.pause_event.set();self.status.set('Executando rota… F10 interrompe.');self.run_repeat=bool(self.repeat.get());self.run_correct=bool(self.correct.get());self.worker=threading.Thread(target=self.play,daemon=True);self.worker.start()
+  self.running=True;self.paused=False;self.stop_event.clear();self.pause_event.set();self.status.set('Executando rota… F10 interrompe.');self.run_delay=max(0,self.delay.get())/1000;self.run_repeat=bool(self.repeat.get());self.run_correct=bool(self.correct.get());self.worker=threading.Thread(target=self.play,daemon=True);self.worker.start()
  def play(self):
   try:
    if not self.background:self.target.activate()
@@ -456,7 +460,7 @@ class App:
          if time.monotonic()>=retry_until:raise RuntimeError('Sem caminho confirmado até '+str(goal))
          self.stop_event.wait(.5);continue
         n,probing=option;explore_moves+=1
-        if probing:explored.add((p,n))
+        # Record attempted probes only when a command is actually sent.
        else:
         retry_until=None;n=path[1]
        delta=(n[0]-p[0],n[1]-p[1])
@@ -468,11 +472,13 @@ class App:
         if time.monotonic()-stale_since>5:raise RuntimeError('Captura visual indisponível; destino preservado.')
         self.stop_event.wait(.1);continue
        stale_since=None
+       if probing:explored.add((p,n))
        frame_before=self.tracker.frame_change
        if self.background:
         from window_io import press_window
         press_window(self.target,direction)
        else:pyautogui.press(direction)
+       if self.stop_event.wait(self.run_delay):break
        deadline=time.monotonic()+1.5
        while tuple(self.tracker.pos)==p and time.monotonic()<deadline and not self.stop_event.is_set() and self.tracker.valid:
         self.stop_event.wait(.05)
@@ -517,6 +523,7 @@ class App:
   if self.running or self.recording:messagebox.showwarning('Rota','Pare antes de limpar.');return
   self.route=[];self.tilemap=TileMap();self.loaded_needs_origin=False;self.origin_reference=None;self.visual_refs={};self.reset_reference_cache();self.render();self.status.set('Rota limpa.')
  def remove(self):
+  if self.running or self.recording:return
   s=self.tree.selection()
   if s:self.route.pop(self.tree.index(s[0]));self.render()
  def save(self):
