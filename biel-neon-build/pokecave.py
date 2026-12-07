@@ -500,10 +500,14 @@ class App:
       while remaining>0 and not self.stop_event.is_set():
        if not self.pause_event.is_set() or not self.lure_hold.is_set():self.stop_event.wait(.1);continue
        if not self.tracker.valid or tuple(self.tracker.pos)!=goal:break
-       if self.tracker.recent_frame() is None:self.stop_event.wait(.1);continue
+       if self.tracker.recent_frame() is None:
+        if stale_since is None:stale_since=time.monotonic()
+        if time.monotonic()-stale_since>5:raise RuntimeError('Captura perdida durante Stand '+str(goal))
+        self.stop_event.wait(.1);continue
+       stale_since=None
        tick=min(.1,remaining)
        if self.stop_event.wait(tick):break
-       if self.tracker.valid and tuple(self.tracker.pos)==goal and self.pause_event.is_set() and self.lure_hold.is_set():remaining=max(0,remaining-tick)
+       if self.tracker.valid and self.tracker.recent_frame() is not None and tuple(self.tracker.pos)==goal and self.pause_event.is_set() and self.lure_hold.is_set():remaining=max(0,remaining-tick)
       if self.stop_event.is_set():break
       if remaining<=0 and self.tracker.valid and tuple(self.tracker.pos)==goal and self.tracker.recent_frame() is not None and self.pause_event.is_set() and self.lure_hold.is_set():break
       self.root.after(0,lambda g=goal:self.status.set('Retornando ao Stand '+str(g)))
@@ -543,13 +547,19 @@ class App:
    with open(p,encoding='utf8') as f:d=json.load(f)
    if d.get('format')!='BielHazzardRoute' or d.get('version')!=5:raise ValueError('Rota incompatível')
    graph=TileMap()
+   for node in d['map'].get('nodes',[]):
+    if len(node)!=2 or any(type(v) is not int for v in node):raise ValueError('SQM inválido')
+    graph.edges.setdefault(tuple(node),set())
    for a,b in d['map']['edges']:
     if not graph.observe(a,b):raise ValueError('Conexão inválida')
    checked=[]
    for a in d['actions']:
     pos=tuple(a['position'])
     if a['type'] not in ('stand','waypoint') or pos not in graph.edges:raise ValueError('Stand inválido')
-    checked.append({'type':a['type'],'position':list(pos),'wait':max(0,float(a.get('wait',0)))})
+    import math
+    wait=float(a.get('wait',0))
+    if not math.isfinite(wait) or not 0<=wait<=3600:raise ValueError('Tempo de espera inválido')
+    checked.append({'type':a['type'],'position':list(pos),'wait':wait})
    self.reset_reference_cache();self.route=checked;self.tilemap=graph;self.origin_reference=d.get('origin_reference');self.visual_refs={tuple(p):([img] if isinstance(img,str) else img[:3]) for p,img in d.get('visual_refs',[])[:500] if tuple(p) in graph.edges and isinstance(img,(str,list))}
    if self.tracker:self.tracker.stop_tracking()
    self.loaded_needs_origin=True
