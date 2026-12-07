@@ -17,7 +17,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies
-        run: python -m pip install --upgrade pip pyinstaller pygetwindow pyautogui pynput
+        run: python -m pip install --upgrade pip pyinstaller pygetwindow pyautogui pynput opencv-python numpy
       - name: Build EXE
         working-directory: biel-neon-build
         run: pyinstaller --noconfirm --clean --onefile --windowed --name "Biel Hazzard" pokecave.py
