@@ -18,7 +18,7 @@ class App:
   self.target=None;self.route=[];self.recording=False;self.running=False;self.paused=False;self.held={};self.stop_event=threading.Event();self.pause_event=threading.Event();self.pause_event.set()
   self.delay=tk.IntVar(value=50);self.repeat=tk.BooleanVar(value=True);self.auto_save=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.window_var=tk.StringVar();self.status=tk.StringVar(value='Pronto — atualize e selecione a janela do game.')
   self.lure_enabled=tk.BooleanVar(value=False);self.lure_limit=tk.IntVar(value=5);self.lure_count=None;self.lure_hold=threading.Event();self.lure_hold.set()
-  self.tilemap=TileMap();self.tracker=None
+  self.tilemap=TileMap();self.tracker=None;self.loaded_needs_origin=False
   self._style();self._build();self.refresh_windows();root.protocol('WM_DELETE_WINDOW',self.close)
   if keyboard:self.listener=keyboard.Listener(on_press=self.on_key,on_release=self.on_release);self.listener.daemon=True;self.listener.start()
   else:self.listener=None
@@ -109,6 +109,7 @@ class App:
   if not pyautogui or not self.target:messagebox.showwarning('Game','Selecione o game e confira dependências.');return
   if not self.route:messagebox.showwarning('Rota','Grave ou carregue uma rota primeiro.');return
   if self.running:return
+  if self.loaded_needs_origin:messagebox.showwarning('Origem','Rota carregada ainda exige relocalização visual; não execute com coordenadas antigas.');return
   if not self.tracker or not self.tracker.valid or any('position' not in a for a in self.route):messagebox.showwarning('SQM','Inicie leitura válida e grave Stands com coordenadas.');return
   self.recording=False
   self.running=True;self.paused=False;self.stop_event.clear();self.pause_event.set();self.status.set('Executando rota… F10 interrompe.');threading.Thread(target=self.play,daemon=True).start()
@@ -151,29 +152,38 @@ class App:
  def stop(self):self.stop_event.set();self.pause_event.set();self.status.set('Parada solicitada.')
  def clear(self):
   if self.running:messagebox.showwarning('Rota','Pare antes de limpar.');return
-  self.route=[];self.tilemap=TileMap();self.render();self.status.set('Rota limpa.')
+  self.route=[];self.tilemap=TileMap();self.loaded_needs_origin=False;self.render();self.status.set('Rota limpa.')
  def remove(self):
   s=self.tree.selection()
   if s:self.route.pop(self.tree.index(s[0]));self.render()
  def save(self):
-  p=filedialog.asksaveasfilename(defaultextension='.json',filetypes=[('Rota Biel Hazzard','*.json')])
-  if p:
-   try:
-    with open(p,'w',encoding='utf8') as f:json.dump({'format':'BielHazzardRoute','version':4,'actions':self.route},f,indent=2)
-    self.status.set('Rota salva: '+os.path.basename(p))
-   except Exception as e:messagebox.showerror('Salvar',str(e))
+  if self.running or self.recording:return
+  p=filedialog.asksaveasfilename(defaultextension='.bielroute',filetypes=[('Rota Biel Hazzard','*.bielroute')])
+  if not p:return
+  try:
+   with open(p+'.tmp','w',encoding='utf8') as f:json.dump({'format':'BielHazzardRoute','version':5,'actions':self.route,'map':self.tilemap.export()},f,indent=2)
+   os.replace(p+'.tmp',p)
+   self.status.set('Rota e mapa salvos: '+os.path.basename(p))
+  except Exception as e:messagebox.showerror('Salvar',str(e))
  def load(self):
-  p=filedialog.askopenfilename(filetypes=[('Rotas','*.json')])
+  if self.running or self.recording:return
+  p=filedialog.askopenfilename(filetypes=[('Rotas Biel Hazzard','*.bielroute')])
   if not p:return
   try:
    with open(p,encoding='utf8') as f:d=json.load(f)
-   arr=d.get('actions',d) if isinstance(d,dict) else d
-   if not isinstance(arr,list):raise ValueError('Formato inválido')
+   if d.get('format')!='BielHazzardRoute' or d.get('version')!=5:raise ValueError('Rota incompatível')
+   graph=TileMap()
+   for a,b in d['map']['edges']:
+    if not graph.observe(a,b):raise ValueError('Conexão inválida')
    checked=[]
-   for a in arr:
-    if a.get('type')=='move' and a.get('direction') in ('up','down','left','right'):checked.append({'type':'move','direction':a['direction'],'duration':max(.06,min(3,float(a.get('duration',.2)))),'wait':max(0,float(a.get('wait',.05)))})
-    elif a.get('type')=='stand':checked.append({'type':'stand','wait':max(.1,float(a.get('wait',.1)))})
-   self.route=checked;self.render();self.status.set(f'{len(checked)} ações carregadas.')
+   for a in d['actions']:
+    pos=tuple(a['position'])
+    if a['type']!='stand' or pos not in graph.edges:raise ValueError('Stand inválido')
+    checked.append({'type':'stand','position':list(pos),'wait':0})
+   self.route=checked;self.tilemap=graph
+   if self.tracker:self.tracker.stop_tracking()
+   self.loaded_needs_origin=True
+   self.render();self.status.set('Mapa carregado. Confirme a origem física antes de iniciar.')
   except Exception as e:messagebox.showerror('Carregar rota',str(e))
  def close(self):
   self.stop();self.recording=False
