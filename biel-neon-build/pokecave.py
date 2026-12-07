@@ -47,8 +47,7 @@ class App:
   canvas.create_image(0,0,image=self.art,anchor='nw')
   def hit(rect,cmd):
    x,y,x2,y2=rect
-   item=canvas.create_rectangle(x*scale,y*scale,x2*scale,y2*scale,outline='',fill='')
-   canvas.tag_bind(item,'<Button-1>',lambda e:cmd())
+   # Single coordinate dispatcher avoids duplicate button activation.
    # Transparent rectangles only receive events on their outlines; use coordinate dispatch below.
    regions.append((rect,cmd))
   regions=[]
@@ -63,6 +62,7 @@ class App:
   def dynamic(x,y,w,h,var,fg=TXT):
    label=tk.Label(canvas,textvariable=var,bg='#030914',fg=fg,font=('Segoe UI',max(9,int(20*scale)),'bold'))
    canvas.create_window(x*scale,y*scale,window=label,anchor='nw',width=w*scale,height=h*scale)
+   label.bind('<Button-1>',lambda e:click(type('Point',(),{'x':x*scale+e.x,'y':y*scale+e.y})()))
   dynamic(360,692,50,36,self.interval)
   dynamic(360,867,50,36,self.delay)
   dynamic(1069,695,390,35,self.count,CYAN)
@@ -71,7 +71,8 @@ class App:
    mark=tk.StringVar(value='✓' if var.get() else ' ')
    var.trace_add('write',lambda *_,v=var,m=mark:m.set('✓' if v.get() else ' '))
    dynamic(60,y-13,24,26,mark,CYAN)
-   hit((90,y-18,510,y+18),lambda v=var:v.set(not v.get()))
+   canvas.bind('<Button-1>',click)
+   hit((55,y-18,510,y+18),lambda v=var:v.set(not v.get()))
   for rect,cmd in [
    ((320,690,358,731),lambda:self.interval.set(max(1,self.interval.get()-1))),
    ((412,690,450,731),lambda:self.interval.set(min(100,self.interval.get()+1))),
