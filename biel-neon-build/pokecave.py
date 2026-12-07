@@ -193,6 +193,8 @@ class App:
   finally:cv2.destroyAllWindows()
  def poll_lure(self):
   try:
+   if self.recording and (not self.tracker or not self.tracker.valid):
+    self.recording=False;self.held.clear();self.status.set('Gravação interrompida: referência visual perdida.')
    if self.lure_enabled.get():
     if not self.tracker or self.lure_template is None or not self.window_ready():
      self.update_lure_count(None)
@@ -292,6 +294,9 @@ class App:
   except Exception:pass
  def observe_tile(self,previous,current):
   if not (self.recording or self.running):return
+  if not self.tracker or not self.tracker.valid:
+   if self.recording:self.recording=False;self.status.set('Gravação interrompida: referência visual perdida.')
+   return
   if not self.tilemap.observe(previous,current):
    if self.recording:
     self.recording=False;self.status.set('Gravação interrompida: deslocamento SQM não confirmado.')
@@ -330,7 +335,9 @@ class App:
    self.status.set(f'Gravação finalizada — {len(self.route)} ações.');return
   if not self.target:messagebox.showinfo('Selecione o game','Selecione a janela do game antes de gravar.');return
   if not self.tracker or not self.tracker.valid or self.loaded_needs_origin:messagebox.showwarning('SQM','Inicie leitura SQM válida antes de gravar.');return
+  p=tuple(self.tracker.pos)
   self.record_steps=0;self.record_direction=None
+  self.append_waypoint(p);self.remember_tile(p)
   self.recording=True;self.held.clear();self.status.set('GRAVANDO: setas; F8 encerra. Stand registra destino exato.')
  def add_stand(self):
   if self.running or not self.tracker or not self.tracker.valid:
@@ -426,7 +433,7 @@ class App:
   else:self.pause_event.set();self.status.set('Retomado.')
  def stop(self):self.stop_event.set();self.pause_event.set();self.status.set('Parada solicitada.')
  def clear(self):
-  if self.running:messagebox.showwarning('Rota','Pare antes de limpar.');return
+  if self.running or self.recording:messagebox.showwarning('Rota','Pare antes de limpar.');return
   self.route=[];self.tilemap=TileMap();self.loaded_needs_origin=False;self.origin_reference=None;self.visual_refs={};self.render();self.status.set('Rota limpa.')
  def remove(self):
   s=self.tree.selection()
