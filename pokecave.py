@@ -84,12 +84,16 @@ class CaveApp:
   self.waypoints=[];self.wp_recording=False;self.wp_stop=threading.Event();self.wp_playing=False
   self.wpstatus=tk.StringVar(value="Waypoints: 0 — configure a bridge acima e inicie a gravação.")
   wbar=ttk.Frame(wp);wbar.pack(fill="x",padx=4,pady=3)
-  ttk.Button(wbar,text="● Gravar waypoints",command=self.start_wp_record).pack(side="left",padx=3)
+  ttk.Button(wbar,text="● Gravar percurso",command=self.start_wp_record).pack(side="left",padx=3)
   ttk.Button(wbar,text="■ Parar",command=self.stop_wp_record).pack(side="left",padx=3)
+  ttk.Button(wbar,text="＋ Stand (posição atual)",command=self.add_stand).pack(side="left",padx=3)
   ttk.Button(wbar,text="▶ Executar percurso",command=self.play_waypoints).pack(side="left",padx=3)
   ttk.Button(wbar,text="Salvar",command=self.save_waypoints).pack(side="left",padx=3)
   ttk.Button(wbar,text="Abrir",command=self.load_waypoints).pack(side="left",padx=3)
   ttk.Button(wbar,text="Limpar",command=self.clear_waypoints).pack(side="left",padx=3)
+  ttk.Label(wbar,text="Intervalo SQM:").pack(side="left",padx=(8,2))
+  self.wp_spacing=tk.IntVar(value=5)
+  ttk.Spinbox(wbar,from_=1,to=30,width=3,textvariable=self.wp_spacing).pack(side="left")
   ttk.Label(wp,textvariable=self.wpstatus).pack(anchor="w",padx=6)
   self.wplist=tk.Listbox(wp,height=5,font=("Consolas",9));self.wplist.pack(fill="x",padx=6,pady=4)
   ttk.Label(nav,text="Movimenta um tile por vez, confirma pela bridge; sem pathfinding/obstáculos.").grid(row=1,column=0,columnspan=8,padx=4,pady=3)
@@ -168,19 +172,33 @@ class CaveApp:
   for i,p in enumerate(self.waypoints):
    self.wplist.insert("end",f"{i+1:04d}  X={p['x']} Y={p['y']} Z={p['z']}")
   self.wpstatus.set(f"Waypoints: {len(self.waypoints)}"+(" • GRAVANDO posição real" if self.wp_recording else "")+(" • EXECUTANDO" if self.wp_playing else ""))
+ def _fresh_waypoint_position(self):
+  p=self.read_position()
+  if not p:raise ValueError("Bridge OTCv8 indisponível; configure o JSON.")
+  ts=float(p.get("timestamp",0))
+  if not ts or time.time()-ts>3:raise ValueError("Coordenadas desatualizadas (>3 s).")
+  return {"x":int(p["x"]),"y":int(p["y"]),"z":int(p["z"])}
+ def add_stand(self):
+  if self.wp_recording or self.wp_playing or self.nav_running:
+   messagebox.showinfo("Stand","Pare gravação/execução antes de adicionar um Stand manual.");return
+  try:q=self._fresh_waypoint_position()
+  except Exception as ex:messagebox.showwarning("Stand",str(ex));return
+  if self.waypoints and self.waypoints[-1]==q:
+   self.status.set("Stand ignorado: posição igual ao último waypoint.");return
+  self.waypoints.append(q);self.wp_refresh()
+  self.status.set(f"Stand manual #{len(self.waypoints)} adicionado em X={q['x']} Y={q['y']} Z={q['z']}.")
  def start_wp_record(self):
   if self.wp_recording or self.wp_playing or self.nav_running:return
-  p=self.read_position()
-  if not p:
-   messagebox.showwarning("Bridge","Não consegui ler a posição. Configure o JSON da bridge OTCv8.");return
-  ts=float(p.get("timestamp",0))
-  if not ts or time.time()-ts>3:
-   messagebox.showwarning("Bridge","O arquivo de coordenadas está desatualizado. Confira se o módulo OTCv8 está atualizando timestamp.");return
+  try:p=self._fresh_waypoint_position()
+  except Exception as ex:messagebox.showwarning("Bridge",str(ex));return
   self.waypoints=[];self.wp_recording=True;self.wp_stop.clear();self.wp_refresh()
-  self.status.set("Gravando waypoints reais. Caminhe no jogo; cada mudança X/Y/Z será capturada.")
-  self.wp_thread=threading.Thread(target=self.wp_record_worker,daemon=True);self.wp_thread.start()
- def wp_record_worker(self):
-  last=None
+  self.status.set("Gravando por distância; curvas preservadas. Caminhe normalmente.")
+  self.wp_thread=threading.Thread(target=self.wp_record_worker,args=(p,),daemon=True);self.wp_thread.start()
+ def wp_record_worker(self,start):
+  try:spacing=max(1,min(30,int(self.wp_spacing.get())))
+  except Exception:spacing=5
+  last_saved=start;prev=start;last_direction=None
+  self.waypoints.append(start);self.ui(self.wp_refresh)
   while self.wp_recording and not self.wp_stop.is_set():
    p=self.read_position()
    if p:
@@ -188,11 +206,24 @@ class CaveApp:
      ts=float(p.get("timestamp",0))
      if not ts or time.time()-ts>3:raise ValueError("timestamp desatualizado")
      q={"x":int(p["x"]),"y":int(p["y"]),"z":int(p["z"])}
-     if q!=last:
-      self.waypoints.append(q);last=q
-      self.ui(self.wp_refresh)
+     if q!=prev:
+      if q["z"]!=prev["z"]:
+       if self.waypoints[-1]!=prev:self.waypoints.append(prev)
+       self.waypoints.append(q);last_saved=q;last_direction=None;self.ui(self.wp_refresh)
+      else:
+       dx=q["x"]-prev["x"];dy=q["y"]-prev["y"]
+       direction=(0 if dx==0 else (1 if dx>0 else -1),0 if dy==0 else (1 if dy>0 else -1))
+       if last_direction is not None and direction!=last_direction and prev!=last_saved:
+        self.waypoints.append(prev);last_saved=prev;self.ui(self.wp_refresh)
+       dist=abs(q["x"]-last_saved["x"])+abs(q["y"]-last_saved["y"])
+       if dist>=spacing:
+        self.waypoints.append(q);last_saved=q;self.ui(self.wp_refresh)
+       last_direction=direction
+      prev=q
     except Exception:pass
-   self.wp_stop.wait(.15)
+   self.wp_stop.wait(.08)
+  if prev!=last_saved and (not self.waypoints or self.waypoints[-1]!=prev):
+   self.waypoints.append(prev);self.ui(self.wp_refresh)
  def stop_wp_record(self):
   if not self.wp_recording:return
   self.wp_recording=False;self.wp_stop.set();self.wp_refresh()
