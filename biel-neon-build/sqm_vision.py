@@ -4,8 +4,8 @@ import cv2, numpy as np, pyautogui
 
 class SQMTracker:
     """Relative visual odometry: screen-scene translation calibrated against one SQM."""
-    def __init__(self, root, target):
-        self.root=root; self.target=target; self.win=tk.Toplevel(root)
+    def __init__(self, root, target, on_position=None):
+        self.on_position=on_position; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
         self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x390")
         self.stop=threading.Event(); self.thread=None; self.roi=None; self.px_tile=None
         self.pos=[0,0]; self.last=None; self.lasttime=0
@@ -61,7 +61,7 @@ class SQMTracker:
     def start(self):
         if not self.roi or not self.px_tile:messagebox.showwarning("SQM","Faça seleção da área e calibração de 1 SQM.",parent=self.win);return
         if self.thread and self.thread.is_alive():return
-        self.stop.clear();self.last=self.crop();self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
+        self.stop.clear();self.valid=True;self.last=self.crop();self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
         self.status.set("Leitura ativa. Coordenadas relativas — aguardando deslocamento visual.")
     def loop(self):
         while not self.stop.wait(.45):
@@ -70,22 +70,27 @@ class SQMTracker:
                 shift,response=cv2.phaseCorrelate(np.float32(self.last),np.float32(now))
                 self.last=now
                 if response<.10:
+                    self.valid=False
                     self.root.after(0,lambda:self.status.set(f"Baixa confiança visual ({response:.2f}); posição congelada, não inventando SQM."))
                     continue
                 # Invert scene motion: camera follows avatar, scene translates oppositely.
                 dx=-shift[0]/self.px_tile;dy=-shift[1]/self.px_tile
                 sx=int(round(dx));sy=int(round(dy))
                 if abs(sx)+abs(sy)>0 and abs(dx-sx)<.42 and abs(dy-sy)<.42:
+                    old=tuple(self.pos)
                     self.pos[0]+=sx;self.pos[1]+=sy;self.save_profile()
+                    if self.valid and self.on_position:
+                        new=tuple(self.pos)
+                        self.root.after(0,lambda a=old,b=new:self.on_position(a,b))
                 p=tuple(self.pos);self.root.after(0,lambda p=p,r=response,s=shift:self.status.set(f"SQM relativo estimado: {p} • confiança {r:.2f} • fluxo {s[0]:.1f},{s[1]:.1f}px"))
             except Exception as e:self.root.after(0,lambda e=str(e):self.status.set("Leitura pausada por erro: "+e))
-    def reset(self):self.pos=[0,0];self.save_profile();self.status.set("Origem relativa redefinida para (0,0).")
-    def stop_tracking(self):self.stop.set();self.status.set("Leitura visual parada.")
+    def reset(self):self.valid=False;self.stop.set();self.pos=[0,0];self.save_profile();self.status.set("Origem relativa redefinida para (0,0).")
+    def stop_tracking(self):self.valid=False;self.stop.set();self.status.set("Leitura visual parada.")
     def load_profile(self):
         try:
-            d=json.load(open(self.path,encoding="utf8"));self.roi=d.get("roi");self.px_tile=d.get("pixels_per_sqm");self.pos=d.get("relative_position",[0,0])
+            d=json.load(open(self.path,encoding="utf8"));self.roi=d.get("roi");self.px_tile=d.get("pixels_per_sqm");self.pos=[0,0]
         except:pass
     def save_profile(self):
         try:json.dump({"roi":self.roi,"pixels_per_sqm":self.px_tile,"relative_position":self.pos,"updated":time.time()},open(self.path,"w",encoding="utf8"),indent=2)
         except:pass
-    def close(self):self.stop.set();self.win.destroy()
+    def close(self):self.valid=False;self.stop.set();self.win.destroy()
