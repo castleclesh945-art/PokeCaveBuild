@@ -120,8 +120,8 @@ class App:
      self.update_lure_count(None)
     else:
      from lure_vision import count_matches
-     scene=self.tracker.crop()
-     self.update_lure_count(count_matches(scene,self.lure_template) if list(scene.shape)==self.lure_geometry else None)
+     scene=self.tracker.recent_frame()
+     self.update_lure_count(count_matches(scene,self.lure_template) if scene is not None and list(scene.shape)==self.lure_geometry else None)
   except Exception:self.update_lure_count(None)
   finally:self.root.after(500,self.poll_lure)
 
@@ -207,8 +207,8 @@ class App:
   try:
    import cv2,base64,numpy as np
    if not self.tracker.valid or tuple(self.tracker.pos)!=p or not self.window_ready():return
-   scene=self.tracker.crop()
-   if tuple(self.tracker.pos)!=p or np.std(scene)<8:return
+   scene=self.tracker.recent_frame()
+   if scene is None or tuple(self.tracker.pos)!=p or np.std(scene)<8:return
    ok,buf=cv2.imencode('.png',scene)
    if ok:self.visual_refs[p]=base64.b64encode(buf.tobytes()).decode('ascii')
   except Exception:pass
