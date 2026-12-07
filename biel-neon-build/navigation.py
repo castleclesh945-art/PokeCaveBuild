@@ -11,7 +11,7 @@ class TileMap:
         a, b = tuple(previous), tuple(current)
         if len(a) != 2 or len(b) != 2:
             return False
-        if sum(abs(x-y) for x,y in zip(a,b)) != 1:
+        if max(abs(x-y) for x,y in zip(a,b)) != 1:
             return False
         self.edges.setdefault(a,set()).add(b)
         self.edges.setdefault(b,set()).add(a)
@@ -56,12 +56,12 @@ class TileMap:
         while queue:
             p,steps=queue.popleft()
             if len(steps)>radius:continue
-            for dx,dy in ((1,0),(-1,0),(0,1),(0,-1)):
+            for dx,dy in ((1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)):
                 n=(p[0]+dx,p[1]+dy)
                 if self.blocked.get((p,n),0)>now:continue
                 if n not in self.edges.get(p,()):
                     if (p,n) not in attempted:
-                        score=len(steps)+1+sum(abs(x-y) for x,y in zip(n,b))
+                        score=len(steps)+1+max(abs(x-y) for x,y in zip(n,b))
                         candidates.append((score,len(steps),p,n,steps))
                 elif n not in seen:
                     seen.add(n)
