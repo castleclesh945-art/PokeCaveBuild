@@ -18,7 +18,7 @@ class App:
   self.target=None;self.route=[];self.recording=False;self.running=False;self.paused=False;self.held={};self.stop_event=threading.Event();self.pause_event=threading.Event();self.pause_event.set()
   self.delay=tk.IntVar(value=50);self.repeat=tk.BooleanVar(value=True);self.auto_save=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.window_var=tk.StringVar();self.status=tk.StringVar(value='Pronto — atualize e selecione a janela do game.')
   self.lure_enabled=tk.BooleanVar(value=False);self.lure_limit=tk.IntVar(value=5);self.lure_count=None;self.lure_hold=threading.Event();self.lure_hold.set()
-  self.tilemap=TileMap();self.tracker=None;self.loaded_needs_origin=False
+  self.tilemap=TileMap();self.tracker=None;self.loaded_needs_origin=False;self.origin_reference=None
   self._style();self._build();self.refresh_windows();root.protocol('WM_DELETE_WINDOW',self.close)
   if keyboard:self.listener=keyboard.Listener(on_press=self.on_key,on_release=self.on_release);self.listener.daemon=True;self.listener.start()
   else:self.listener=None
@@ -86,6 +86,12 @@ class App:
   p=tuple(self.tracker.pos)
   if p not in self.tilemap.edges:
    messagebox.showwarning('Stand','Caminhe para registrar conexões do mapa primeiro.');return
+  if self.origin_reference is None:
+   try:
+    import cv2,base64
+    ok,img=cv2.imencode('.png',self.tracker.crop())
+    if ok:self.origin_reference={'position':list(p),'image':base64.b64encode(img.tobytes()).decode('ascii')}
+   except Exception as e:messagebox.showwarning('Referência',str(e));return
   self.route.append({'type':'stand','position':list(p),'wait':0})
   self.render();self.status.set(f'Stand registrado no SQM {p}.')
  def on_key(self,key):
@@ -152,7 +158,7 @@ class App:
  def stop(self):self.stop_event.set();self.pause_event.set();self.status.set('Parada solicitada.')
  def clear(self):
   if self.running:messagebox.showwarning('Rota','Pare antes de limpar.');return
-  self.route=[];self.tilemap=TileMap();self.loaded_needs_origin=False;self.render();self.status.set('Rota limpa.')
+  self.route=[];self.tilemap=TileMap();self.loaded_needs_origin=False;self.origin_reference=None;self.render();self.status.set('Rota limpa.')
  def remove(self):
   s=self.tree.selection()
   if s:self.route.pop(self.tree.index(s[0]));self.render()
@@ -161,7 +167,7 @@ class App:
   p=filedialog.asksaveasfilename(defaultextension='.bielroute',filetypes=[('Rota Biel Hazzard','*.bielroute')])
   if not p:return
   try:
-   with open(p+'.tmp','w',encoding='utf8') as f:json.dump({'format':'BielHazzardRoute','version':5,'actions':self.route,'map':self.tilemap.export()},f,indent=2)
+   with open(p+'.tmp','w',encoding='utf8') as f:json.dump({'format':'BielHazzardRoute','version':5,'actions':self.route,'map':self.tilemap.export(),'origin_reference':self.origin_reference},f,indent=2)
    os.replace(p+'.tmp',p)
    self.status.set('Rota e mapa salvos: '+os.path.basename(p))
   except Exception as e:messagebox.showerror('Salvar',str(e))
@@ -180,7 +186,7 @@ class App:
     pos=tuple(a['position'])
     if a['type']!='stand' or pos not in graph.edges:raise ValueError('Stand inválido')
     checked.append({'type':'stand','position':list(pos),'wait':0})
-   self.route=checked;self.tilemap=graph
+   self.route=checked;self.tilemap=graph;self.origin_reference=d.get('origin_reference')
    if self.tracker:self.tracker.stop_tracking()
    self.loaded_needs_origin=True
    self.render();self.status.set('Mapa carregado. Confirme a origem física antes de iniciar.')
