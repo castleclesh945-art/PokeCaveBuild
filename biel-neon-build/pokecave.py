@@ -144,7 +144,7 @@ class App:
   return bool(self.target and not self.target.isMinimized and (self.background or self.target.isActive))
  def open_conditions(self):
   w=tk.Toplevel(self.root);w.title('Condições — Lure');w.configure(bg=BG)
-  tk.Checkbutton(w,text='Ativar Lure automático',variable=self.lure_enabled,bg=BG,fg=TXT,selectcolor=PANEL,command=self.refresh_lure).pack(padx=16,pady=10)
+  tk.Checkbutton(w,text='Ativar Lure automático',variable=self.lure_enabled,bg=BG,fg=TXT,selectcolor=PANEL,command=lambda:self.update_lure_count(None)).pack(padx=16,pady=10)
   tk.Label(w,text='Quantidade de monstros para pausar',bg=BG,fg=TXT).pack(padx=16)
   tk.Spinbox(w,from_=1,to=100,textvariable=self.lure_limit,command=self.refresh_lure).pack(padx=16,pady=8)
   self.btn(w,'Selecionar barra de vida / referência',self.calibrate_lure).pack(padx=16,pady=8)
@@ -200,7 +200,7 @@ class App:
      self.update_lure_count(None)
     else:
      from lure_vision import count_matches
-     scene=self.tracker.recent_frame()
+     scene=self.tracker.recent_scene()
      self.update_lure_count(count_matches(scene,self.lure_template) if scene is not None and list(scene.shape)==self.lure_geometry else None)
   except Exception:self.update_lure_count(None)
   finally:self.root.after(500,self.poll_lure)
