@@ -39,7 +39,7 @@ def press_window(target,direction):
     hwnd=target._hWnd
     if not win32gui.IsWindow(hwnd) or win32gui.IsIconic(hwnd):
         raise RuntimeError("Janela indisponível")
-    vk={"left":0x25,"up":0x26,"right":0x27,"down":0x28}[direction]
+    vk={"left":0x25,"up":0x26,"right":0x27,"down":0x28,"home":0x24,"pageup":0x21,"end":0x23,"pagedown":0x22}[direction]
     scan=win32api.MapVirtualKey(vk,0)
     param=1|(scan<<16)|(1<<24)
     win32gui.PostMessage(hwnd,win32con.WM_KEYDOWN,vk,param)
