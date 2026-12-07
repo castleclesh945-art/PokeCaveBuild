@@ -14,7 +14,7 @@ APP='Biel Hazzard • PokeCave External'
 BG='#050b18'; PANEL='#081426'; EDGE='#087cff'; CYAN='#19baff'; TXT='#d8eaff'; MUTED='#8aa9c9'; GREEN='#18e65c'; RED='#ff4565'
 class App:
  def __init__(self,root):
-  self.root=root;root.title(APP);root.geometry('1040x720');root.minsize(900,650);root.configure(bg=BG)
+  self.root=root;root.title(APP);root.geometry(f'{min(1040,root.winfo_screenwidth()-40)}x{min(720,root.winfo_screenheight()-100)}');root.minsize(800,480);root.configure(bg=BG)
   self.worker=None;self.closing=False;self.background=False;self.target=None;self.route=[];self.recording=False;self.running=False;self.paused=False;self.held={};self.stop_event=threading.Event();self.pause_event=threading.Event();self.pause_event.set()
   self.delay=tk.IntVar(value=50);self.repeat=tk.BooleanVar(value=True);self.auto_save=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.window_var=tk.StringVar();self.status=tk.StringVar(value='Pronto — atualize e selecione a janela do game.')
   self.lure_enabled=tk.BooleanVar(value=False);self.lure_limit=tk.IntVar(value=5);self.lure_count=None;self.lure_hold=threading.Event();self.lure_hold.set()
@@ -29,7 +29,7 @@ class App:
  def _style(self):
   s=ttk.Style();s.theme_use('clam');s.configure('Treeview',background='#030914',foreground='#d8edff',fieldbackground='#030914',rowheight=27,borderwidth=0,font=('Segoe UI',10));s.configure('Treeview.Heading',background='#061c35',foreground='#18baff',font=('Segoe UI',10,'bold'),relief='flat');s.map('Treeview',background=[('selected','#064c8b')])
  def panel(self,parent,title):return tk.LabelFrame(parent,text='  '+title+'  ',bg='#030b17',fg='#16baff',bd=1,relief='solid',font=('Segoe UI',12,'bold'),highlightbackground='#00aaff')
- def btn(self,parent,text,cmd,color='#19baff'):return tk.Button(parent,text=text,command=cmd,bg='#07172b',fg=color,activebackground='#073a63',activeforeground='white',relief='solid',bd=1,font=('Segoe UI',10,'bold'),padx=8,pady=8,cursor='hand2')
+ def btn(self,parent,text,cmd,color='#19baff'):return tk.Button(parent,text=text,command=cmd,bg='#07172b',fg=color,activebackground='#073a63',activeforeground='white',relief='solid',bd=1,font=('Segoe UI',10,'bold'),padx=6,pady=3,cursor='hand2')
  def _build(self):
   if self.build_art_interface():return
   self.build_fallback()
@@ -98,7 +98,7 @@ class App:
   self.btn(bar,'Pausa / Retomar',self.pause_toggle).pack(side='left')
   return True
  def build_fallback(self):
-  outer=tk.Frame(self.root,bg='#020711');outer.pack(fill='both',expand=True,padx=12,pady=10);head=tk.Frame(outer,bg='#020711',height=190);head.pack(fill='x');head.pack_propagate(False)
+  outer=tk.Frame(self.root,bg='#020711');outer.pack(fill='both',expand=True,padx=12,pady=10);head=tk.Frame(outer,bg='#020711',height=105);head.pack(fill='x');head.pack_propagate(False)
   self.brand_image=None
   try:
    from PIL import Image,ImageTk
@@ -111,7 +111,7 @@ class App:
    head.configure(height=self.brand_image.height())
    tk.Label(head,image=self.brand_image,bg='#020711',bd=0).pack(fill='both',expand=True)
   except Exception:
-   brand=tk.Frame(head,bg='#020711');brand.pack(side='left',fill='both',expand=True);tk.Label(brand,text='♛',font=('Segoe UI',28,'bold'),fg='#ffcf28',bg='#020711').pack();tk.Label(brand,text='BIEL',font=('Segoe UI Black',43,'bold'),fg='#eaf6ff',bg='#020711').pack();tk.Label(brand,text='HAZZARD',font=('Segoe UI Black',42,'bold'),fg='#008cff',bg='#020711').pack();tk.Label(brand,text='P O K E C A V E   E X T E R N A L',font=('Segoe UI',11,'bold'),fg='#b8d9ff',bg='#020711').pack()
+   brand=tk.Frame(head,bg='#020711');brand.pack(side='left',fill='both',expand=True);tk.Label(brand,text='♛',font=('Segoe UI',16,'bold'),fg='#ffcf28',bg='#020711').pack();tk.Label(brand,text='BIEL',font=('Segoe UI Black',22,'bold'),fg='#eaf6ff',bg='#020711').pack();tk.Label(brand,text='HAZZARD',font=('Segoe UI Black',22,'bold'),fg='#008cff',bg='#020711').pack();tk.Label(brand,text='P O K E C A V E   E X T E R N A L',font=('Segoe UI',11,'bold'),fg='#b8d9ff',bg='#020711').pack()
    slogan=tk.Frame(head,bg='#020711');slogan.pack(side='right',anchor='ne',padx=18,pady=25);tk.Label(slogan,text='Automatize',font=('Segoe UI',23,'italic'),fg='#dceaff',bg='#020711').pack(anchor='e');tk.Label(slogan,text='suas ROTAS!',font=('Segoe UI',24,'italic','bold'),fg='#18baff',bg='#020711').pack(anchor='e')
   select=self.panel(outer,'CLIENTE / JANELA DO GAME');select.pack(fill='x',pady=(4,10));self.combo=ttk.Combobox(select,textvariable=self.window_var,state='readonly');self.combo.pack(side='left',fill='x',expand=True,padx=8,pady=7);self.btn(select,'⟳ Atualizar',self.refresh_windows).pack(side='left',padx=4);self.btn(select,'Selecionar game',self.select_window,'#18e65c').pack(side='left',padx=4)
   cols=tk.Frame(outer,bg='#020711');cols.pack(fill='both',expand=True);left=self.panel(cols,'⚙ Configurações');left.pack(side='left',fill='both',expand=True,padx=(0,8));center=self.panel(cols,'▶ Controle');center.pack(side='left',fill='both',expand=True,padx=(0,8));right=self.panel(cols,'▤ Rota');right.pack(side='left',fill='both',expand=True)
@@ -120,7 +120,7 @@ class App:
   for var,label in [(self.auto_save,'Salvar curvas automaticamente'),(self.manual_stand,'Adicionar ponto manual (Stand)'),(self.correct,'Corrigir desvios da rota'),(self.repeat,'Repetir rota continuamente')]:tk.Checkbutton(left,text=label,variable=var,bg='#030b17',fg='#d8edff',selectcolor='#062b4b',activebackground='#030b17',activeforeground='white',wraplength=230,justify='left').pack(anchor='w',padx=9,pady=5)
   tk.Label(left,text='Delay entre movimentos:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(9,2));dr=tk.Frame(left,bg='#030b17');dr.pack(fill='x',padx=8);self.delay=tk.IntVar(value=50);self.btn(dr,'−',lambda:self.delay.set(max(0,self.delay.get()-10))).pack(side='left');tk.Label(dr,textvariable=self.delay,bg='#030914',fg='#19baff',width=5,font=('Consolas',13,'bold')).pack(side='left',padx=7);self.btn(dr,'+',lambda:self.delay.set(min(1000,self.delay.get()+10))).pack(side='left');tk.Label(dr,text='ms',bg='#030b17',fg='#d8edff').pack(side='left',padx=6);tk.Label(left,text='F8 gravar • F9 iniciar • F10 parar • F11 pausa',bg='#030b17',fg='#7399bd',wraplength=245).pack(anchor='w',padx=10,pady=12)
   self.btn(center,'Reconhecer origem',self.restore_origin).pack(fill='x',padx=12,pady=4)
-  self.btn(center,'Modo de execução',self.toggle_background).pack(fill='x',padx=12,pady=4)
+  self.mode_button=self.btn(center,'Modo: Normal',self.toggle_background);self.mode_button.pack(fill='x',padx=12,pady=4)
   self.btn(center,'Condições — Lure',self.open_conditions).pack(fill='x',padx=12,pady=4)
   self.btn(center,'▶  Iniciar',self.start,'#18e65c').pack(fill='x',padx=12,pady=(18,7))
   self.btn(center,'⌖ Leitura visual de SQM',self.open_sqm,'#ffd45b').pack(fill='x',padx=12,pady=5);self.btn(center,'■  Parar',self.stop,'#8a9ab5').pack(fill='x',padx=12,pady=5);cr=tk.Frame(center,bg='#030b17');cr.pack(fill='x',padx=8,pady=12);self.btn(cr,'⌖ Gravar rota',self.toggle_record).pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⚑ Stand',self.add_stand,'#ffd45b').pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⌫ Limpar',self.clear,'#ff4565').pack(side='left',fill='x',expand=True,padx=3);tk.Label(center,text='F8 alterna gravação; setas capturam passos. Stand registra SQM.',bg='#030b17',fg='#8aa9c9',justify='center',wraplength=260).pack(pady=8)
@@ -133,13 +133,17 @@ class App:
   if self.tracker.thread and self.tracker.thread.is_alive():
    messagebox.showwarning('Modo de execução','Pare a leitura SQM antes de alternar o modo.');return
   if self.background:
-   self.background=False;self.tracker.background=False;self.tracker.valid=False;self.loaded_needs_origin=bool(self.route);self.status.set('Modo normal; confirme localização antes de executar.');return
+   self.background=False;self.tracker.background=False;self.tracker.valid=False;self.loaded_needs_origin=bool(self.route);self.status.set('Modo normal; confirme localização antes de executar.');
+   if hasattr(self,'mode_button'):self.mode_button.configure(text='Modo: Normal')
+   messagebox.showinfo('Modo de execução','Modo normal ativado.');return
   try:
    from window_io import capture_window
    capture_window(self.target)
    self.background=True;self.tracker.background=True
    self.tracker.valid=False;self.loaded_needs_origin=bool(self.route)
    self.status.set('Segundo plano experimental; confirme localização antes de executar.')
+   if hasattr(self,'mode_button'):self.mode_button.configure(text='Modo: Segundo plano')
+   messagebox.showinfo('Modo de execução','Segundo plano ativado. Captura inicial aprovada; movimentos ainda precisam ser testados.')
   except Exception as e:messagebox.showwarning('Segundo plano',str(e))
  def window_ready(self):
   return bool(self.target and not self.target.isMinimized and (self.background or self.target.isActive))
