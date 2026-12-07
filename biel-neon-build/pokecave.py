@@ -15,7 +15,7 @@ BG='#050b18'; PANEL='#081426'; EDGE='#087cff'; CYAN='#19baff'; TXT='#d8eaff'; MU
 class App:
  def __init__(self,root):
   self.root=root;root.title(APP);root.geometry('1040x720');root.minsize(900,650);root.configure(bg=BG)
-  self.background=False;self.target=None;self.route=[];self.recording=False;self.running=False;self.paused=False;self.held={};self.stop_event=threading.Event();self.pause_event=threading.Event();self.pause_event.set()
+  self.worker=None;self.closing=False;self.background=False;self.target=None;self.route=[];self.recording=False;self.running=False;self.paused=False;self.held={};self.stop_event=threading.Event();self.pause_event=threading.Event();self.pause_event.set()
   self.delay=tk.IntVar(value=50);self.repeat=tk.BooleanVar(value=True);self.auto_save=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.window_var=tk.StringVar();self.status=tk.StringVar(value='Pronto — atualize e selecione a janela do game.')
   self.lure_enabled=tk.BooleanVar(value=False);self.lure_limit=tk.IntVar(value=5);self.lure_count=None;self.lure_hold=threading.Event();self.lure_hold.set()
   self.lure_template=None;self.lure_display=tk.StringVar(value='Sem referência visual');self.lure_pending=False;self.lure_geometry=None;self.lure_streak=0
@@ -338,7 +338,7 @@ class App:
   self.target=found[0];self.status.set('Game selecionado: '+title)
  def toggle_record(self):
   if not keyboard:return
-  if self.running:return
+  if self.closing or self.running or (self.worker and self.worker.is_alive()):return
   if self.recording:
    self.recording=False;self.held.clear()
    if self.tracker and self.tracker.valid and tuple(self.tracker.pos) in self.tilemap.edges:self.append_waypoint(tuple(self.tracker.pos))
@@ -385,11 +385,12 @@ class App:
  def start(self):
   if not pyautogui or not self.target:messagebox.showwarning('Game','Selecione o game e confira dependências.');return
   if not self.route:messagebox.showwarning('Rota','Grave ou carregue uma rota primeiro.');return
-  if self.running:return
+  if self.closing or self.running or (self.worker and self.worker.is_alive()):return
+  if self.recording:messagebox.showwarning('Rota','Finalize a gravação antes de iniciar.');return
   if self.loaded_needs_origin:messagebox.showwarning('Origem','Rota carregada ainda exige relocalização visual; não execute com coordenadas antigas.');return
   if not self.tracker or not self.tracker.valid or any('position' not in a for a in self.route):messagebox.showwarning('SQM','Inicie leitura válida e grave Stands com coordenadas.');return
   self.recording=False
-  self.running=True;self.paused=False;self.stop_event.clear();self.pause_event.set();self.status.set('Executando rota… F10 interrompe.');threading.Thread(target=self.play,daemon=True).start()
+  self.running=True;self.paused=False;self.stop_event.clear();self.pause_event.set();self.status.set('Executando rota… F10 interrompe.');self.run_repeat=bool(self.repeat.get());self.run_correct=bool(self.correct.get());self.worker=threading.Thread(target=self.play,daemon=True);self.worker.start()
  def play(self):
   try:
    if not self.background:self.target.activate()
@@ -415,7 +416,7 @@ class App:
        path=self.tilemap.path(p,goal)
        probing=False
        if not path or len(path)<2:
-        option=self.tilemap.exploration_step(p,goal,explored) if explore_moves<24 else None
+        option=self.tilemap.exploration_step(p,goal,explored) if self.run_correct and explore_moves<24 else None
         if option is None:
          if retry_until is None:retry_until=time.monotonic()+20
          if time.monotonic()>=retry_until:raise RuntimeError('Sem caminho confirmado até '+str(goal))
@@ -427,6 +428,9 @@ class App:
        delta=(n[0]-p[0],n[1]-p[1])
        direction={(1,0):'right',(-1,0):'left',(0,1):'down',(0,-1):'up',(-1,-1):'home',(1,-1):'pageup',(-1,1):'end',(1,1):'pagedown'}[delta]
        if not self.window_ready():raise RuntimeError('Janela do jogo perdeu foco.')
+       if self.stop_event.is_set() or not self.pause_event.is_set() or not self.lure_hold.is_set():continue
+       if self.tracker.recent_frame() is None:
+        self.stop_event.wait(.1);continue
        frame_before=self.tracker.frame_change
        if self.background:
         from window_io import press_window
@@ -458,7 +462,8 @@ class App:
       if self.stop_event.is_set():break
       if remaining<=0 and self.tracker.valid and tuple(self.tracker.pos)==goal:break
       self.root.after(0,lambda g=goal:self.status.set('Retornando ao Stand '+str(g)))
-    if not self.repeat.get():break
+    if not self.run_repeat:break
+    if self.stop_event.wait(.05):break
   except Exception as e:
    self.root.after(0,lambda m=str(e):self.status.set('Rota interrompida: '+m))
   finally:
@@ -505,12 +510,19 @@ class App:
    self.render();self.status.set('Mapa carregado. Confirme a origem física antes de iniciar.')
   except Exception as e:messagebox.showerror('Carregar rota',str(e))
  def close(self):
+  if self.closing:return
+  self.closing=True
   try:self.save_lure_profile()
   except Exception:pass
   self.stop();self.recording=False
   if self.listener:
    try:self.listener.stop()
    except:pass
+  if self.tracker:self.tracker.stop_tracking()
+  self.finish_close()
+ def finish_close(self):
+  if (self.worker and self.worker.is_alive()) or (self.tracker and self.tracker.thread and self.tracker.thread.is_alive()):
+   self.root.after(100,self.finish_close);return
   self.root.destroy()
 if __name__=='__main__':
  root=tk.Tk();App(root);root.mainloop()
