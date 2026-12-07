@@ -61,7 +61,12 @@ class CaveApp:
   self.list=tk.Listbox(self.root,height=17,selectmode="extended",font=("Consolas",9));self.list.pack(fill="both",expand=True,padx=14,pady=5)
   ttk.Label(self.root,text="Atalhos globais: F8 gravar • F9 parar gravação • F10 executar • F12 interromper").pack(pady=6)
   ttk.Button(self.root,text="Ferramentas avançadas: reconhecimento visual / A*",command=self.advanced).pack(pady=3)
- def advanced(self):\n  try:\n   from advanced import AdvancedPanel\n   AdvancedPanel(self)\n  except Exception as e:messagebox.showerror("Ferramentas avançadas",str(e))\n def refresh_windows(self):
+ def advanced(self):
+  try:
+   from advanced import AdvancedPanel
+   AdvancedPanel(self)
+  except Exception as e:messagebox.showerror("Ferramentas avançadas",str(e))
+ def refresh_windows(self):
   try:
    self.windows=[w for w in gw.getAllWindows() if w.title and w.width>120 and w.height>100]
    labels=[f"{w.title}  [{w.left},{w.top} {w.width}x{w.height}]" for w in self.windows]
