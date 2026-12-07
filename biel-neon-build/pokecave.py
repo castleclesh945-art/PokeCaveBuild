@@ -201,9 +201,21 @@ class App:
     else:
      from lure_vision import count_matches
      scene=self.tracker.recent_scene()
-     self.update_lure_count(count_matches(scene,self.lure_template) if scene is not None and list(scene.shape)==self.lure_geometry else None)
-  except Exception:self.update_lure_count(None)
-  finally:self.root.after(500,self.poll_lure)
+     if scene is None or list(scene.shape)!=self.lure_geometry:
+      self.lure_cached=None;self.update_lure_count(None)
+     else:
+      import numpy as np
+      cached=getattr(self,'lure_cached',None)
+      if cached is not None and cached[0] is self.lure_template and np.array_equal(cached[1],scene):
+       count=cached[2]
+      else:
+       count=count_matches(scene,self.lure_template)
+       self.lure_cached=(self.lure_template,scene.copy(),count)
+      self.update_lure_count(count)
+   else:self.lure_cached=None
+  except Exception:self.lure_cached=None;self.update_lure_count(None)
+  finally:
+   if not self.closing:self.root.after(500,self.poll_lure)
 
  def refresh_lure(self):
   if not self.lure_enabled.get():self.lure_streak=0;self.lure_hold.set();return
