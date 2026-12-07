@@ -67,6 +67,18 @@ class CaveApp:
   ttk.Button(pf,text="Selecionar JSON",command=self.pick_posfile).pack(side="left",padx=4)
   ttk.Button(pf,text="Ler agora",command=self.read_position).pack(side="left",padx=4)
   ttk.Label(pf,textvariable=self.posstatus).pack(side="left",padx=8)
+  nav=ttk.LabelFrame(self.root,text="Navegação automática por coordenadas (experimental)")
+  nav.pack(fill="x",padx=14,pady=5)
+  ttk.Label(nav,text="Destino X").grid(row=0,column=0,padx=4,pady=4)
+  self.navx=tk.StringVar(value="");ttk.Entry(nav,textvariable=self.navx,width=8).grid(row=0,column=1)
+  ttk.Label(nav,text="Y").grid(row=0,column=2,padx=4)
+  self.navy=tk.StringVar(value="");ttk.Entry(nav,textvariable=self.navy,width=8).grid(row=0,column=3)
+  ttk.Label(nav,text="Z").grid(row=0,column=4,padx=4)
+  self.navz=tk.StringVar(value="");ttk.Entry(nav,textvariable=self.navz,width=8).grid(row=0,column=5)
+  ttk.Button(nav,text="Ir ao destino",command=self.navigate).grid(row=0,column=6,padx=5)
+  ttk.Button(nav,text="Parar navegação",command=self.stop_navigation).grid(row=0,column=7,padx=5)
+  ttk.Label(nav,text="Movimenta um tile por vez, confirma pela bridge; sem pathfinding/obstáculos.").grid(row=1,column=0,columnspan=8,padx=4,pady=3)
+  self.nav_running=False;self.nav_stop=threading.Event()
   ttk.Button(self.root,text="Ferramentas avançadas: reconhecimento visual / A*",command=self.advanced).pack(pady=3)
   self.root.after(1000,self.poll_position)
  def pick_posfile(self):
@@ -88,6 +100,53 @@ class CaveApp:
  def poll_position(self):
   if os.path.isfile(self.posfile.get().strip()):self.read_position()
   self.root.after(1500,self.poll_position)
+ def navigate(self):
+  if self.nav_running or self.playing:
+   messagebox.showinfo("Navegação","Pare a execução atual antes de navegar.");return
+  try:tx,ty,tz=int(self.navx.get()),int(self.navy.get()),int(self.navz.get())
+  except:messagebox.showerror("Destino","Informe X, Y e Z inteiros.");return
+  p=self.read_position()
+  if not p:return
+  if int(p.get("z",-999))!=tz:
+   messagebox.showwarning("Piso diferente","Navegação automática só funciona no mesmo andar (Z). Não usa escadas/teleportes.");return
+  if not self.focus_target():return
+  self.nav_stop.clear();self.nav_running=True
+  self.status.set(f"Navegando para X={tx} Y={ty} Z={tz} — F12/Parar navegação interrompe.")
+  threading.Thread(target=self.nav_worker,args=(tx,ty,tz),daemon=True).start()
+ def stop_navigation(self):
+  self.nav_stop.set();self.status.set("Parada da navegação solicitada…")
+ def nav_worker(self,tx,ty,tz):
+  try:
+   stalled=0;steps=0
+   while not self.nav_stop.is_set() and steps<1500:
+    p=self.read_position()
+    if not p:raise RuntimeError("Bridge JSON deixou de ser legível.")
+    ts=float(p.get("timestamp",0))
+    if not ts or time.time()-ts>3:raise RuntimeError("Coordenadas desatualizadas (>3 s).")
+    x,y,z=int(p["x"]),int(p["y"]),int(p["z"])
+    if z!=tz:raise RuntimeError("Mudou de andar; navegação interrompida por segurança.")
+    if x==tx and y==ty:
+     self.ui(lambda:self.status.set("Destino alcançado!"));return
+    # Move one tile at a time; prefer axis with larger remaining distance.
+    dx,dy=tx-x,ty-y
+    key=("right" if dx>0 else "left") if abs(dx)>=abs(dy) and dx else ("down" if dy>0 else "up")
+    before=(x,y)
+    k=self.resolve(key)
+    self.kctl.press(k);time.sleep(.06);self.kctl.release(k)
+    deadline=time.monotonic()+1.25;changed=False
+    while time.monotonic()<deadline and not self.nav_stop.is_set():
+     time.sleep(.12);q=self.read_position()
+     if q and (int(q.get("x",x)),int(q.get("y",y)))!=before:
+      changed=True;break
+    steps+=1
+    if changed:stalled=0
+    else:
+     stalled+=1
+     if stalled>=3:raise RuntimeError("Não detectei deslocamento após 3 tentativas. Pode haver parede, bloqueio, lag ou tecla de movimento diferente.")
+   if self.nav_stop.is_set():self.ui(lambda:self.status.set("Navegação interrompida pelo usuário."))
+   else:raise RuntimeError("Limite de 1500 passos atingido; interrompido.")
+  except Exception as ex:self.ui(lambda:messagebox.showwarning("Navegação interrompida",str(ex)))
+  finally:self.nav_running=False
  def advanced(self):
   try:
    from advanced import AdvancedPanel
@@ -245,7 +304,7 @@ class CaveApp:
   if s in SPECIAL:return SPECIAL[s]
   if len(s)==1:return s
   return getattr(Key,s,None)
- def stop_play(self):self.stop_event.set();self.status.set("Parada solicitada…")
+ def stop_play(self):\n  self.stop_event.set();self.nav_stop.set();self.status.set("Parada solicitada…")
  def save(self):
   p=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("Rotas PokeCave","*.json")])
   if p:
