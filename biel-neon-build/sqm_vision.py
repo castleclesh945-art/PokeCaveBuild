@@ -69,7 +69,8 @@ class SQMTracker:
                 now=self.crop()
                 shift,response=cv2.phaseCorrelate(np.float32(self.last),np.float32(now))
                 self.last=now
-                if response<.10:
+                if not self.valid:continue
+                if not np.isfinite(response) or response<.10:
                     self.valid=False
                     self.root.after(0,lambda:self.status.set(f"Baixa confiança visual ({response:.2f}); posição congelada, não inventando SQM."))
                     continue
@@ -83,7 +84,9 @@ class SQMTracker:
                         new=tuple(self.pos)
                         self.root.after(0,lambda a=old,b=new:self.on_position(a,b))
                 p=tuple(self.pos);self.root.after(0,lambda p=p,r=response,s=shift:self.status.set(f"SQM relativo estimado: {p} • confiança {r:.2f} • fluxo {s[0]:.1f},{s[1]:.1f}px"))
-            except Exception as e:self.root.after(0,lambda e=str(e):self.status.set("Leitura pausada por erro: "+e))
+            except Exception as e:
+                self.valid=False
+                self.root.after(0,lambda e=str(e):self.status.set("Leitura pausada por erro: "+e))
     def reset(self):self.valid=False;self.stop.set();self.pos=[0,0];self.save_profile();self.status.set("Origem relativa redefinida para (0,0).")
     def stop_tracking(self):self.valid=False;self.stop.set();self.status.set("Leitura visual parada.")
     def load_profile(self):
