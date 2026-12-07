@@ -47,6 +47,29 @@ class TileMap:
                     queue.append(n)
         return None
 
+    def exploration_step(self, origin, destination, attempted, radius=4):
+        a,b=tuple(origin),tuple(destination)
+        now=time.monotonic()
+        candidates=[]
+        queue=deque([(a,[])])
+        seen={a}
+        while queue:
+            p,steps=queue.popleft()
+            if len(steps)>radius:continue
+            for dx,dy in ((1,0),(-1,0),(0,1),(0,-1)):
+                n=(p[0]+dx,p[1]+dy)
+                if self.blocked.get((p,n),0)>now:continue
+                if n not in self.edges.get(p,()):
+                    if (p,n) not in attempted:
+                        score=len(steps)+1+sum(abs(x-y) for x,y in zip(n,b))
+                        candidates.append((score,len(steps),p,n,steps))
+                elif n not in seen:
+                    seen.add(n)
+                    queue.append((n,steps+[n]))
+        if not candidates:return None
+        _,_,p,n,steps=min(candidates)
+        return (steps[0],False) if steps else (n,True)
+
     def arrived(self, position, index):
         return tuple(position) == self.stands[index]
 
