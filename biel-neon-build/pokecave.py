@@ -237,6 +237,23 @@ class App:
    self.target.activate()
    self.root.after(600,self.compare_origin)
   except Exception as e:messagebox.showerror('Origem',str(e))
+ def decode_reference(self,encoded):
+  import cv2,numpy as np,base64,hashlib
+  from collections import OrderedDict
+  if not hasattr(self,'ref_cache'):self.ref_cache=OrderedDict();self.ref_cache_bytes=0
+  key=hashlib.sha256(encoded.encode('ascii')).digest()
+  if key in self.ref_cache:
+   self.ref_cache.move_to_end(key);return self.ref_cache[key]
+  ref=cv2.imdecode(np.frombuffer(base64.b64decode(encoded),dtype=np.uint8),cv2.IMREAD_GRAYSCALE)
+  if ref is None:return None
+  limit=32*1024*1024
+  if ref.nbytes<=limit:
+   while self.ref_cache and self.ref_cache_bytes+ref.nbytes>limit:
+    _,old=self.ref_cache.popitem(last=False);self.ref_cache_bytes-=old.nbytes
+   self.ref_cache[key]=ref;self.ref_cache_bytes+=ref.nbytes
+  return ref
+ def reset_reference_cache(self):
+  if hasattr(self,'ref_cache'):self.ref_cache.clear();self.ref_cache_bytes=0
  def match_location(self):
   import cv2,numpy as np,base64
   now=self.tracker.crop()
@@ -249,7 +266,7 @@ class App:
    if isinstance(variants,str):variants=[variants]
    best=-1.0
    for encoded in variants[:3]:
-    ref=cv2.imdecode(np.frombuffer(base64.b64decode(encoded),dtype=np.uint8),cv2.IMREAD_GRAYSCALE)
+    ref=self.decode_reference(encoded)
     if ref is None or ref.shape!=now.shape or np.std(ref)<8:continue
     score=float(cv2.matchTemplate(now,ref,cv2.TM_CCOEFF_NORMED)[0,0])
     if np.isfinite(score):best=max(best,score)
@@ -297,7 +314,7 @@ class App:
    if isinstance(variants,str):variants=[variants]
    if len(variants)>=3:return
    for encoded in variants:
-    ref=cv2.imdecode(np.frombuffer(base64.b64decode(encoded),dtype=np.uint8),cv2.IMREAD_GRAYSCALE)
+    ref=self.decode_reference(encoded)
     if ref is not None and ref.shape==scene.shape and cv2.matchTemplate(scene,ref,cv2.TM_CCOEFF_NORMED)[0,0]>=.97:return
    ok,buf=cv2.imencode('.png',scene)
    if ok:self.visual_refs[p]=variants+[base64.b64encode(buf.tobytes()).decode('ascii')]
@@ -481,7 +498,7 @@ class App:
  def stop(self):self.stop_event.set();self.pause_event.set();self.status.set('Parada solicitada.')
  def clear(self):
   if self.running or self.recording:messagebox.showwarning('Rota','Pare antes de limpar.');return
-  self.route=[];self.tilemap=TileMap();self.loaded_needs_origin=False;self.origin_reference=None;self.visual_refs={};self.render();self.status.set('Rota limpa.')
+  self.route=[];self.tilemap=TileMap();self.loaded_needs_origin=False;self.origin_reference=None;self.visual_refs={};self.reset_reference_cache();self.render();self.status.set('Rota limpa.')
  def remove(self):
   s=self.tree.selection()
   if s:self.route.pop(self.tree.index(s[0]));self.render()
@@ -509,7 +526,7 @@ class App:
     pos=tuple(a['position'])
     if a['type'] not in ('stand','waypoint') or pos not in graph.edges:raise ValueError('Stand inválido')
     checked.append({'type':a['type'],'position':list(pos),'wait':max(0,float(a.get('wait',0)))})
-   self.route=checked;self.tilemap=graph;self.origin_reference=d.get('origin_reference');self.visual_refs={tuple(p):([img] if isinstance(img,str) else img[:3]) for p,img in d.get('visual_refs',[])[:500] if tuple(p) in graph.edges and isinstance(img,(str,list))}
+   self.reset_reference_cache();self.route=checked;self.tilemap=graph;self.origin_reference=d.get('origin_reference');self.visual_refs={tuple(p):([img] if isinstance(img,str) else img[:3]) for p,img in d.get('visual_refs',[])[:500] if tuple(p) in graph.edges and isinstance(img,(str,list))}
    if self.tracker:self.tracker.stop_tracking()
    self.loaded_needs_origin=True
    self.render();self.status.set('Mapa carregado. Confirme a origem física antes de iniciar.')
