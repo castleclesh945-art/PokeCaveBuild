@@ -387,7 +387,7 @@ class App:
     for a in list(self.route):
      goal=tuple(a['position']);remaining=max(0,float(a.get('wait',0))) if a['type']=='stand' else 0
      while not self.stop_event.is_set():
-      failures={};retry_until=None;was_held=False
+      failures={};retry_until=None;was_held=False;explored=set();explore_moves=0
       while not self.stop_event.is_set():
        if not self.pause_event.is_set() or not self.lure_hold.is_set():
         was_held=True;retry_until=None
@@ -403,12 +403,18 @@ class App:
          self.stop_event.wait(.1);continue
         break
        path=self.tilemap.path(p,goal)
+       probing=False
        if not path or len(path)<2:
-        if retry_until is None:retry_until=time.monotonic()+20
-        if time.monotonic()>=retry_until:raise RuntimeError('Sem caminho conhecido até '+str(goal))
-        self.stop_event.wait(.5);continue
-       retry_until=None
-       n=path[1];delta=(n[0]-p[0],n[1]-p[1])
+        option=self.tilemap.exploration_step(p,goal,explored) if explore_moves<24 else None
+        if option is None:
+         if retry_until is None:retry_until=time.monotonic()+20
+         if time.monotonic()>=retry_until:raise RuntimeError('Sem caminho confirmado até '+str(goal))
+         self.stop_event.wait(.5);continue
+        n,probing=option;explore_moves+=1
+        if probing:explored.add((p,n))
+       else:
+        retry_until=None;n=path[1]
+       delta=(n[0]-p[0],n[1]-p[1])
        direction={(1,0):'right',(-1,0):'left',(0,1):'down',(0,-1):'up'}[delta]
        if not self.window_ready():raise RuntimeError('Janela do jogo perdeu foco.')
        frame_before=self.tracker.frame_change
@@ -420,6 +426,9 @@ class App:
        while tuple(self.tracker.pos)==p and time.monotonic()<deadline and not self.stop_event.is_set() and self.tracker.valid:
         self.stop_event.wait(.05)
        if not self.tracker.valid:continue
+       actual=tuple(self.tracker.pos)
+       if actual!=p:
+        if not self.tilemap.observe(p,actual):self.tracker.valid=False;continue
        if tuple(self.tracker.pos)==p and not self.stop_event.is_set() and self.lure_hold.is_set() and self.pause_event.is_set():
         if self.background and self.tracker.frame_change==frame_before:
          raise RuntimeError('Captura sem alteração após comando; verifique compatibilidade do segundo plano.')
