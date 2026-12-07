@@ -501,7 +501,14 @@ class CaveApp:
   if len(s)==1:return s
   return getattr(Key,s,None)
  def stop_play(self):
-  self.stop_event.set();self.nav_stop.set();self.wp_stop.set();self.status.set("Parada solicitada…")
+  # Emergency/F12 stops every automation subsystem and releases held movement keys.
+  self.stop_event.set();self.nav_stop.set();self.wp_stop.set()
+  self.wp_recording=False
+  self.status.set("Parada de emergência solicitada — macros, navegação e waypoints.")
+  try:
+   for key in ("up","down","left","right","w","a","s","d"):
+    self.kctl.release(self.resolve(key))
+  except Exception:pass
  def save(self):
   p=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("Rotas PokeCave","*.json")])
   if p:
@@ -520,8 +527,13 @@ class CaveApp:
   if self.recording or self.playing:return
   self.events=[];self.refresh();self.status.set("Rota limpa.")
  def close(self):
-  self.stop_event.set();self.wp_stop.set();self.wp_recording=False
+  # Safe shutdown: signal workers and release keys that might remain held.
+  self.stop_event.set();self.nav_stop.set();self.wp_stop.set();self.wp_recording=False
   if self.recording:self.stop_record()
+  try:
+   for key in ("up","down","left","right","w","a","s","d"):
+    self.kctl.release(self.resolve(key))
+  except Exception:pass
   try:self.hot.stop()
   except:pass
   self.root.destroy()
