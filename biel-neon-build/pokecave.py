@@ -237,8 +237,8 @@ class App:
    if not self.target:
     messagebox.showinfo('Leitura SQM','Selecione a janela do game primeiro.')
     return
-   if self.tracker and self.tracker.win.winfo_exists():self.tracker.win.lift();return
-   self.tracker=SQMTracker(self.root,self.target,self.observe_tile)
+   if self.tracker and self.tracker.win.winfo_exists():self.tracker.win.deiconify();self.tracker.win.lift();return
+   self.tracker=SQMTracker(self.root,self.target,self.observe_tile,lambda:not (self.running or self.recording or self.route))
    self.tracker.background=self.background
    self.loaded_needs_origin=bool(self.route)
    self.tracker.requires_relocation=bool(self.route)
@@ -381,7 +381,7 @@ class App:
    if self.tracker and self.tracker.valid and tuple(self.tracker.pos) in self.tilemap.edges:self.append_waypoint(tuple(self.tracker.pos))
    self.status.set(f'Gravação finalizada — {len(self.route)} ações.');return
   if not self.target:messagebox.showinfo('Selecione o game','Selecione a janela do game antes de gravar.');return
-  if not self.tracker or not self.tracker.valid or self.loaded_needs_origin:messagebox.showwarning('SQM','Inicie leitura SQM válida antes de gravar.');return
+  if not self.tracker or not self.tracker.valid or self.tracker.recent_frame() is None or self.loaded_needs_origin:messagebox.showwarning('SQM','Inicie leitura SQM válida antes de gravar.');return
   p=tuple(self.tracker.pos)
   self.tilemap.edges.setdefault(p,set())
   self.record_steps=0;self.record_direction=None
@@ -530,6 +530,7 @@ class App:
  def stop(self):self.stop_event.set();self.pause_event.set();self.status.set('Parada solicitada.')
  def clear(self):
   if self.running or self.recording:messagebox.showwarning('Rota','Pare antes de limpar.');return
+  if self.tracker:self.tracker.stop_tracking()
   self.route=[];self.tilemap=TileMap();self.loaded_needs_origin=False;self.origin_reference=None;self.visual_refs={};self.reset_reference_cache();self.render();self.status.set('Rota limpa.')
  def remove(self):
   if self.running or self.recording:return
