@@ -132,13 +132,13 @@ class App:
   if self.tracker.thread and self.tracker.thread.is_alive():
    messagebox.showwarning('Modo de execução','Pare a leitura SQM antes de alternar o modo.');return
   if self.background:
-   self.background=False;self.tracker.background=False;self.status.set('Modo normal; reinicie a leitura SQM.');return
+   self.background=False;self.tracker.background=False;self.tracker.valid=False;self.loaded_needs_origin=bool(self.route);self.status.set('Modo normal; confirme localização antes de executar.');return
   try:
    from window_io import capture_window
    capture_window(self.target)
    self.background=True;self.tracker.background=True
-   self.tracker.valid=False
-   self.status.set('Segundo plano experimental; reinicie a leitura SQM e teste a rota.')
+   self.tracker.valid=False;self.loaded_needs_origin=bool(self.route)
+   self.status.set('Segundo plano experimental; confirme localização antes de executar.')
   except Exception as e:messagebox.showwarning('Segundo plano',str(e))
  def window_ready(self):
   return bool(self.target and not self.target.isMinimized and (self.background or self.target.isActive))
@@ -398,7 +398,7 @@ class App:
     for a in list(self.route):
      goal=tuple(a['position']);remaining=max(0,float(a.get('wait',0))) if a['type']=='stand' else 0
      while not self.stop_event.is_set():
-      failures={};retry_until=None;was_held=False;explored=set();explore_moves=0
+      failures={};retry_until=None;was_held=False;explored=set();explore_moves=0;static_failures=set();stale_since=None
       while not self.stop_event.is_set():
        if not self.pause_event.is_set() or not self.lure_hold.is_set():
         was_held=True;retry_until=None
@@ -430,7 +430,10 @@ class App:
        if not self.window_ready():raise RuntimeError('Janela do jogo perdeu foco.')
        if self.stop_event.is_set() or not self.pause_event.is_set() or not self.lure_hold.is_set():continue
        if self.tracker.recent_frame() is None:
+        if stale_since is None:stale_since=time.monotonic()
+        if time.monotonic()-stale_since>5:raise RuntimeError('Captura visual indisponível; destino preservado.')
         self.stop_event.wait(.1);continue
+       stale_since=None
        frame_before=self.tracker.frame_change
        if self.background:
         from window_io import press_window
@@ -442,14 +445,16 @@ class App:
        if not self.tracker.valid:continue
        actual=tuple(self.tracker.pos)
        if actual!=p:
+        static_failures.clear()
         if actual!=n:self.tilemap.block(p,n)
         if not self.tilemap.observe(p,actual):self.tracker.valid=False;continue
        if tuple(self.tracker.pos)==p and not self.stop_event.is_set() and self.lure_hold.is_set() and self.pause_event.is_set():
         if self.background and self.tracker.frame_change==frame_before:
-         raise RuntimeError('Captura sem alteração após comando; verifique compatibilidade do segundo plano.')
+         static_failures.add(direction)
+         if len(static_failures)>=4:raise RuntimeError('Quatro direções sem alteração visual: obstáculos ou segundo plano incompatível.')
+        else:static_failures.clear()
         edge=(p,n);failures[edge]=failures.get(edge,0)+1
-        if failures[edge]>=3:raise RuntimeError('Movimento não confirmado após três tentativas.')
-        self.tilemap.block(p,n)
+        self.tilemap.block(p,n,seconds=120 if failures[edge]>=3 else 15)
       if self.stop_event.is_set():break
       self.root.after(0,lambda g=goal:self.status.set('Destino alcançado: '+str(g)))
       while remaining>0 and not self.stop_event.is_set():
