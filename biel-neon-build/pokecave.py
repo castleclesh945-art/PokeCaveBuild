@@ -95,7 +95,7 @@ class App:
  def render(self):
   self.tree.delete(*self.tree.get_children())
   for i,a in enumerate(self.route,1):
-   typ=a['type'];detail=(a.get('direction','')+' • '+str(a.get('duration',''))+'s') if typ=='move' else f'aguardar {a.get(\"wait\",5):g}s';self.tree.insert('','end',values=(i,'Movimento' if typ=='move' else 'Stand',detail,round(a.get('wait',0),2)))
+   typ=a['type'];detail=(a.get('direction','')+' • '+str(a.get('duration',''))+'s') if typ=='move' else 'aguardar '+str(a.get('wait',5))+'s';self.tree.insert('','end',values=(i,'Movimento' if typ=='move' else 'Stand',detail,round(a.get('wait',0),2)))
   self.count.set(f'Total de Waypoints: {len(self.route)}')
  def start(self):
   if not pyautogui or not self.target:messagebox.showwarning('Game','Selecione o game e confira dependências.');return
@@ -110,7 +110,7 @@ class App:
      self.pause_event.wait()
      if self.stop_event.is_set():break
      try:
-      if self.correct:self.target.activate();time.sleep(.08)
+      if self.correct.get():self.target.activate();time.sleep(.08)
       if a['type']=='move':
        pyautogui.keyDown(a['direction'])
        try:self.stop_event.wait(max(.06,min(3,float(a['duration']))))
