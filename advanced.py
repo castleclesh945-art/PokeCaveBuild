@@ -1,6 +1,6 @@
 import os, time, threading, heapq
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, simpledialog
 import cv2
 import numpy as np
 import mss
@@ -69,7 +69,7 @@ class AdvancedPanel:
             cv2.destroyAllWindows()
             x,y,w,h=map(int,roi)
             if w<8 or h<8:return
-            name=tk.simpledialog.askstring("Nome do modelo","Nome curto (ex.: erro_conexao):",parent=self.win)
+            name=simpledialog.askstring("Nome do modelo","Nome curto (ex.: erro_conexao):",parent=self.win)
             if not name:return
             safe="".join(c for c in name if c.isalnum() or c in "_-")[:48]
             if not safe:return
