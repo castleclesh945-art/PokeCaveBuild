@@ -266,7 +266,6 @@ class SQMTracker:
                     p=tuple(self.pos)
                     self.root.after(0,lambda p=p,n=uncertain:self.status.set(f'SQM {p}: regiões discordam ({n}); aguardando confirmação.'))
                     continue
-                uncertain=0;uncertain_since=None
                 shift,response=estimate
                 if not self.valid:continue
                 if not np.isfinite(response) or response<.10:
@@ -282,8 +281,11 @@ class SQMTracker:
                     continue
                 if max(abs(sx),abs(sy))>1 or abs(dx-sx)>.18 or abs(dy-sy)>.18:
                     self.latest_frame=None
+                    if uncertain_since is None:uncertain_since=time.monotonic()
+                    if time.monotonic()-uncertain_since>=4:self.valid=False
                     self.root.after(0,lambda p=tuple(self.pos),x=dx,y=dy:self.status.set(f'SQM {p}: deslocamento parcial {x:.2f},{y:.2f}; aguardando estabilização.'))
                     continue
+                uncertain=0;uncertain_since=None
                 if abs(sx)+abs(sy)>0:
                     self.last=now
                     old=tuple(self.pos)
