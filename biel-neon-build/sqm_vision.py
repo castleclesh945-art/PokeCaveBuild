@@ -271,6 +271,15 @@ class SQMTracker:
                 dx=-shift[0]/self.px_tile;dy=-shift[1]/self.px_tile
                 sx=int(round(dx));sy=int(round(dy))
                 if max(abs(dx),abs(dy))>1.65:
+                    alternative=estimate_grid_shift(self.last,now,self.px_tile)
+                    if alternative is not None:
+                        alt_shift,alt_response=alternative
+                        ax,ay=-alt_shift[0]/self.px_tile,-alt_shift[1]/self.px_tile
+                        if max(abs(ax),abs(ay))<=1.18 and max(abs(ax-round(ax)),abs(ay-round(ay)))<=.18:
+                            shift,response=alt_shift,alt_response
+                            dx,dy=ax,ay
+                            sx,sy=int(round(dx)),int(round(dy))
+                if max(abs(dx),abs(dy))>1.65:
                     self.valid=False;self.latest_frame=None
                     self.root.after(0,lambda p=tuple(self.pos),x=dx,y=dy:self.status.set(f'SQM {p}: salto visual {x:.2f},{y:.2f}; localização inválida.'))
                     continue
