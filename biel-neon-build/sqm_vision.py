@@ -160,7 +160,8 @@ class SQMTracker:
             candidates=[(s,r) for item in candidates if item is not None for s,r in [item] if np.all(np.isfinite(s)) and r>=.25 and 4<=max(map(abs,s))<=300 and min(map(abs,s))<=max(2,max(map(abs,s))*.12)]
             if not candidates:raise RuntimeError("Movimento visual inconclusivo. Mova um SQM em linha reta ou use a escala manual.")
             best=max(([v for v in candidates if np.linalg.norm(np.subtract(v[0],u[0]))<=max(2,np.linalg.norm(u[0])*.08)] for u in candidates),key=len)
-            if len(best)<2:raise RuntimeError("Métodos de calibração não concordam. Repita o movimento ou use a escala manual.")
+            if len(best)<2 or any(np.linalg.norm(np.subtract(u[0],v[0]))>max(2,min(np.linalg.norm(u[0]),np.linalg.norm(v[0]))*.08) for u in best for v in best):
+                raise RuntimeError("Métodos de calibração não concordam. Repita o movimento ou use a escala manual.")
             shift=np.median([v[0] for v in best],axis=0)
             response=float(np.median([v[1] for v in best]))
             dist=float(max(map(abs,shift)))
