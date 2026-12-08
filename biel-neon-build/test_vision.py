@@ -3,7 +3,7 @@ from unittest.mock import patch
 import numpy as np
 import cv2
 from sqm_vision import estimate_scene_shift, estimate_feature_shift, estimate_grid_shift, same_stationary_scene
-from sqm_vision import estimate_consensus_shift
+from sqm_vision import estimate_consensus_shift, estimate_calibration
 from lure_vision import count_matches
 
 class VisionTests(unittest.TestCase):
@@ -24,6 +24,25 @@ class VisionTests(unittest.TestCase):
             self.assertIsNotNone(result,msg=f"Consensus missing for {(dx,dy)}")
             np.testing.assert_allclose(result[0],(-dx*55,-dy*55),atol=3)
         print(f"SQM consensus latency: median={np.median(timings):.1f}ms max={max(timings):.1f}ms")
+
+    def test_calibration_scales(self):
+        world=self.rng.integers(0,256,(800,1000),dtype=np.uint8)
+        a=world[100:540,100:650].copy()
+        for scale in (16,32,48,55,64):
+            for dx,dy in ((scale,0),(0,-scale)):
+                with self.subTest(scale=scale,dx=dx,dy=dy):
+                    b=world[100+dy:540+dy,100+dx:650+dx].copy()
+                    dist,_=estimate_calibration(a,b)
+                    self.assertAlmostEqual(dist,scale,delta=2)
+
+    def test_calibration_rejects_stationary(self):
+        with self.assertRaises(RuntimeError):
+            estimate_calibration(self.scene,self.scene.copy())
+
+    def test_calibration_rejects_diagonal(self):
+        world=self.rng.integers(0,256,(800,1000),dtype=np.uint8)
+        with self.assertRaises(RuntimeError):
+            estimate_calibration(world[100:540,100:650].copy(),world[155:595,155:705].copy())
 
     def test_consensus_disagreement(self):
         with patch('sqm_vision.estimate_scene_shift',return_value=((55,0),.9)), patch('sqm_vision.estimate_feature_shift',return_value=((0,55),.9)), patch('sqm_vision.estimate_grid_shift',return_value=((0,0),.9)):
