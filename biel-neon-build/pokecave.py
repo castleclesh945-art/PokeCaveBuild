@@ -41,7 +41,7 @@ class App:
   scale=min(.80,(self.root.winfo_screenwidth()-60)/1536,(self.root.winfo_screenheight()-190)/1024)
   W,H=int(1536*scale),int(1024*scale)
   self.root.minsize(1,1)
-  self.root.geometry(f'{W}x{H+112}');self.root.minsize(W,H+112)
+  self.root.geometry(f'{W}x{H}');self.root.minsize(W,H)
   self.root.resizable(False,False)
   with Image.open(path) as source:
    self.art=ImageTk.PhotoImage(source.resize((W,H),Image.Resampling.LANCZOS))
@@ -85,11 +85,16 @@ class App:
    ((893,817,1018,882),self.clear),((1071,745,1278,809),self.load),
    ((1292,745,1480,809),self.save),((1367,32,1423,82),self.root.iconify),
    ((1436,32,1490,82),self.close)]:hit(rect,cmd)
-  extra=tk.Frame(self.root,bg='#030914',highlightbackground=EDGE,highlightthickness=1);extra.pack(fill='x',padx=2,pady=(2,0))
+  auxiliary=tk.Toplevel(self.root);auxiliary.title('Biel Hazzard — Ferramentas');auxiliary.configure(bg=BG);auxiliary.withdraw();auxiliary.protocol('WM_DELETE_WINDOW',auxiliary.withdraw)
+  def show_tools(event=None):
+   auxiliary.deiconify();auxiliary.lift()
+  canvas.bind('<Button-3>',show_tools)
+  self.root.bind('<F6>',show_tools)
+  extra=tk.Frame(auxiliary,bg='#030914',highlightbackground=EDGE,highlightthickness=1);extra.pack(fill='x',padx=2,pady=(2,0))
   self.combo=ttk.Combobox(extra,textvariable=self.window_var,state='readonly',width=22);self.combo.pack(side='left',padx=3,fill='x',expand=True)
   for label,cmd in [('Atualizar',self.refresh_windows),('Game',self.select_window)]:
    self.btn(extra,label,cmd).pack(side='left',padx=2)
-  tools=tk.Frame(self.root,bg='#030914',highlightbackground=EDGE,highlightthickness=1);tools.pack(fill='x',padx=2,pady=(2,0))
+  tools=tk.Frame(auxiliary,bg='#030914',highlightbackground=EDGE,highlightthickness=1);tools.pack(fill='x',padx=2,pady=(2,0))
   for label,cmd in [('SQM',self.open_sqm),('Lure',self.open_conditions),('Segundo plano',self.toggle_background),('Localizar',self.restore_origin)]:
    self.btn(tools,label,cmd).pack(side='left',expand=True,fill='x',padx=2)
   routewin=tk.Toplevel(self.root);routewin.title('Detalhes da rota');routewin.withdraw();routewin.protocol('WM_DELETE_WINDOW',routewin.withdraw)
@@ -97,7 +102,7 @@ class App:
   for col in ('n','kind','detail','delay'):self.tree.heading(col,text=col)
   self.tree.pack(fill='both',expand=True)
   self.btn(routewin,'Remover',self.remove).pack()
-  bar=tk.Frame(self.root,bg='#030914',highlightbackground=EDGE,highlightthickness=1);bar.pack(fill='x',padx=2,pady=(2,0))
+  bar=tk.Frame(auxiliary,bg='#030914',highlightbackground=EDGE,highlightthickness=1);bar.pack(fill='x',padx=2,pady=(2,0))
   self.btn(bar,'Detalhes da rota',routewin.deiconify).pack(side='left')
   tk.Checkbutton(bar,text='Repetir rota',variable=self.repeat,bg=BG,fg=TXT,selectcolor=PANEL).pack(side='left')
   self.btn(bar,'Pausa / Retomar',self.pause_toggle).pack(side='left')
