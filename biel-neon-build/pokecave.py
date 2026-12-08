@@ -54,7 +54,7 @@ class App:
    regions.append((rect,cmd))
   regions=[]
   def click(e):
-   x,y=e.x/scale,e.y/scale
+   x,y=e.x*1536/W,e.y*1024/H
    for (a,b,d,g),cmd in regions:
     if a<=x<=d and b<=y<=g:cmd();break
   canvas.bind('<Button-1>',click)
@@ -63,8 +63,8 @@ class App:
   self.count=tk.StringVar(value='Total de Waypoints: 0')
   def dynamic(x,y,w,h,var,fg=TXT):
    label=tk.Label(canvas,textvariable=var,bg='#030914',fg=fg,font=('Segoe UI',max(8,int(20*scale)),'bold'),wraplength=max(1,int(w*scale)-6))
-   canvas.create_window(x*scale,y*scale,window=label,anchor='nw',width=w*scale,height=h*scale)
-   label.bind('<Button-1>',lambda e:click(type('Point',(),{'x':x*scale+e.x,'y':y*scale+e.y})()))
+   canvas.create_window(x*W/1536,y*H/1024,window=label,anchor='nw',width=max(1,round(w*W/1536)),height=max(1,round(h*H/1024)))
+   label.bind('<Button-1>',lambda e:click(type('Point',(),{'x':x*W/1536+e.x,'y':y*H/1024+e.y})()))
   dynamic(360,692,50,36,self.interval)
   dynamic(360,867,50,36,self.delay)
   dynamic(1069,695,390,35,self.count,CYAN)
