@@ -63,6 +63,30 @@ class VisionTests(unittest.TestCase):
             if dx or dy:anchor=frame
         np.testing.assert_array_equal(detected,(0,0))
 
+    def test_tracker_loop_recover_anchor(self):
+        from unittest.mock import Mock
+        from sqm_vision import SQMTracker
+        tracker=SQMTracker.__new__(SQMTracker)
+        tracker.last=self.scene.copy()
+        tracker.pos=[4,7]
+        tracker.px_tile=32
+        tracker.valid=False
+        tracker.background=True
+        tracker.frame_change=0
+        tracker.stop=Mock()
+        tracker.stop.wait.side_effect=[False]*5+[True]
+        unrelated=self.rng.integers(0,256,self.scene.shape,dtype=np.uint8)
+        tracker.crop=Mock(side_effect=[self.scene.copy(),unrelated,self.scene.copy(),self.scene.copy(),self.scene.copy()])
+        tracker.root=Mock()
+        tracker.root.after.side_effect=lambda delay,callback:callback()
+        tracker.status=Mock()
+        tracker.on_position=Mock()
+        tracker.loop()
+        self.assertTrue(tracker.valid)
+        self.assertEqual(tracker.pos,[4,7])
+        tracker.on_position.assert_not_called()
+        self.assertIsNotNone(tracker.latest_frame)
+
     def test_tracker_loop_partial_and_complete(self):
         from unittest.mock import Mock
         from sqm_vision import SQMTracker
