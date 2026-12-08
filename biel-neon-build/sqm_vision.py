@@ -146,8 +146,16 @@ class SQMTracker:
             messagebox.showinfo("Calibrar","Deixe o personagem parado e confirme. Depois mova manualmente EXATAMENTE um SQM em linha reta durante os próximos quatro segundos e aguarde a captura.",parent=self.win)
             self.target.activate();time.sleep(.3);a=self.crop();time.sleep(4.0);b=self.crop()
             shift,response=cv2.phaseCorrelate(np.float32(a),np.float32(b))
-            dist=float(np.hypot(*shift))
-            if response<.12 or dist<2:raise RuntimeError(f"Movimento visual inconclusivo (resposta {response:.2f}, deslocamento {dist:.1f}px). Tente área com textura.")
+            guess=self.px_tile or 54.7
+            candidates=[estimate_scene_shift(a,b,guess),estimate_feature_shift(a,b,guess),estimate_grid_shift(a,b,guess)]
+            if np.isfinite(response) and response>=.25 and np.all(np.isfinite(shift)):candidates.append((shift,response))
+            candidates=[(s,r) for item in candidates if item is not None for s,r in [item] if np.all(np.isfinite(s)) and r>=.25 and 4<=max(map(abs,s))<=300 and min(map(abs,s))<=max(2,max(map(abs,s))*.12)]
+            if not candidates:raise RuntimeError("Movimento visual inconclusivo. Mova um SQM em linha reta ou use a escala manual.")
+            best=max(([v for v in candidates if np.linalg.norm(np.subtract(v[0],u[0]))<=max(2,np.linalg.norm(u[0])*.08)] for u in candidates),key=len)
+            if len(best)<2:raise RuntimeError("Métodos de calibração não concordam. Repita o movimento ou use a escala manual.")
+            shift=np.median([v[0] for v in best],axis=0)
+            response=float(np.median([v[1] for v in best]))
+            dist=float(max(map(abs,shift)))
             self.px_tile=dist;self.last=b;self.save_profile()
             self.status.set(f"Calibrado: {dist:.1f}px/SQM (correlação {response:.2f}). Leitura relativa pronta.")
         except Exception as e:messagebox.showerror("Calibração SQM",str(e),parent=self.win)
