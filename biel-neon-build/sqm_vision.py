@@ -192,6 +192,7 @@ class SQMTracker:
         if self.stop.is_set() or not self.valid or sample is None or time.monotonic()-sample[0]>max_age:return None
         return sample[1]
     def start(self, confirmed=False):
+        if getattr(self,'start_pending',False):return
         if not self.roi or not self.px_tile:messagebox.showwarning("SQM","Faça seleção da área e calibração de 1 SQM.",parent=self.win);return
         if self.thread and self.thread.is_alive():
             self.status.set('Leitura contínua já ativa; use Parar para encerrar.');return
@@ -206,6 +207,12 @@ class SQMTracker:
             except Exception as e:
                 self.win.deiconify();self.status.set(str(e));return
         self.latest_frame=None;self.raw_frame=None;self.valid=False
+        self.status.set('Preparando leitura: aguarde 6 segundos com o personagem parado.')
+        self.start_pending=True
+        self.root.after(6000,self.finish_start)
+    def finish_start(self):
+        if not getattr(self,'start_pending',False):return
+        self.start_pending=False
         try:self.last=self.crop()
         except Exception as e:
             self.status.set('Falha na captura inicial: '+str(e));self.win.deiconify();return
@@ -302,8 +309,8 @@ class SQMTracker:
                 self.root.after(0,lambda e=str(e):self.status.set("Leitura pausada por erro: "+e))
     def reset(self):
         if not self.can_reconfigure():return
-        self.requires_relocation=False;self.valid=False;self.stop.set();self.pos=[0,0];self.save_profile();self.status.set("Origem relativa redefinida para (0,0).")
-    def stop_tracking(self):self.valid=False;self.stop.set();self.status.set("Leitura visual parada.")
+        self.start_pending=False;self.requires_relocation=False;self.valid=False;self.stop.set();self.pos=[0,0];self.save_profile();self.status.set("Origem relativa redefinida para (0,0).")
+    def stop_tracking(self):self.start_pending=False;self.valid=False;self.stop.set();self.status.set("Leitura visual parada.")
     def load_profile(self):
         try:
             d=json.load(open(self.path,encoding="utf8"));self.roi=d.get("roi");self.px_tile=d.get("pixels_per_sqm");self.pos=[0,0]
@@ -314,4 +321,4 @@ class SQMTracker:
     def close(self):
         if not self.can_reconfigure():
             self.win.withdraw();return
-        self.valid=False;self.stop.set();self.win.destroy()
+        self.start_pending=False;self.valid=False;self.stop.set();self.win.destroy()
