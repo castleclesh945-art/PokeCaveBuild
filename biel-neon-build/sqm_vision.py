@@ -240,14 +240,12 @@ class SQMTracker:
                 if previous_capture is not None and not np.array_equal(previous_capture,now):self.frame_change+=1
                 previous_capture=now
                 if not self.valid:
+                    self.latest_frame=None
                     # Only recover the retained anchor, never infer a path across missing frames.
                     same=same_stationary_scene(self.last,now,self.px_tile)
                     candidate=self.recovery_candidate
                     if not same and candidate is not None and candidate[0]==tuple(self.pos) and candidate[1].shape==now.shape:
-                        ref=candidate[1]
-                        if min(ref.std(),now.std())>=8:
-                            similarity=float(cv2.matchTemplate(now,ref,cv2.TM_CCOEFF_NORMED)[0,0])
-                            same=bool(np.isfinite(similarity) and similarity>=.98)
+                        same=same_stationary_scene(candidate[1],now,self.px_tile)
                     recovery_streak=recovery_streak+1 if same else 0
                     if recovery_streak<3:continue
                     self.last=now;self.recovery_candidate=None
