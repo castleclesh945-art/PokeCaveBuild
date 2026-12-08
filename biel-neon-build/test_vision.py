@@ -115,6 +115,24 @@ class VisionTests(unittest.TestCase):
             self.assertTrue(same_stationary_scene(previous,moved,54.7),msg=f"False movement at frame {i}")
             previous=moved
 
+    def test_recovery_rejects_diagonal(self):
+        world=self.rng.integers(0,256,(800,1000),dtype=np.uint8)
+        anchor=world[100:540,100:650].copy()
+        moved=world[155:595,155:705].copy()
+        moved[180:235,220:275]=anchor[180:235,220:275]
+        self.assertFalse(same_stationary_scene(anchor,moved,54.7))
+
+    def test_recovery_accepts_local_effect(self):
+        anchor=self.rng.integers(0,256,(440,550),dtype=np.uint8)
+        moved=anchor.copy()
+        moved[150:250,200:300]=self.rng.integers(0,256,(100,100),dtype=np.uint8)
+        self.assertTrue(same_stationary_scene(anchor,moved,54.7))
+
+    def test_recovery_rejects_unrelated_scene(self):
+        anchor=self.rng.integers(0,256,(440,550),dtype=np.uint8)
+        moved=self.rng.integers(0,256,(440,550),dtype=np.uint8)
+        self.assertFalse(same_stationary_scene(anchor,moved,54.7))
+
     def test_stationary_reject_movement(self):
         scene=self.rng.integers(0,256,(440,550),dtype=np.uint8)
         self.assertFalse(same_stationary_scene(scene,np.roll(scene,55,axis=1),54.7))
