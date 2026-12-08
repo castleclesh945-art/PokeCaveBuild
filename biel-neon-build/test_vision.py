@@ -95,6 +95,7 @@ class VisionTests(unittest.TestCase):
     def test_grid_non_wrapping_route(self):
         world=self.rng.integers(0,256,(900,1100),dtype=np.uint8)
         x,y=275,220
+        detected=np.zeros(2,dtype=int)
         scene=world[y:y+440,x:x+550].copy()
         for dx,dy in [(1,0)]*3+[(0,1)]*2+[(-1,0)]*3+[(0,-1)]*2:
             x+=dx*55
@@ -103,8 +104,11 @@ class VisionTests(unittest.TestCase):
             result=estimate_grid_shift(scene,moved,54.7)
             self.assertIsNotNone(result)
             np.testing.assert_allclose(result[0],(-dx*55,-dy*55),atol=2)
+            detected-=np.rint(np.asarray(result[0])/54.7).astype(int)
+            np.testing.assert_array_equal(detected,((x-275)//55,(y-220)//55))
             scene=moved
         self.assertEqual((x,y),(275,220))
+        np.testing.assert_array_equal(detected,(0,0))
 
     def test_lure_distinct_matches(self):
         template=self.rng.integers(0,256,(8,18),dtype=np.uint8)
