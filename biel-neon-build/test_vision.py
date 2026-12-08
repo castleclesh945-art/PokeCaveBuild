@@ -3,12 +3,27 @@ from unittest.mock import patch
 import numpy as np
 import cv2
 from sqm_vision import estimate_scene_shift, estimate_feature_shift, estimate_grid_shift, same_stationary_scene
+from sqm_vision import estimate_consensus_shift
 from lure_vision import count_matches
 
 class VisionTests(unittest.TestCase):
     def setUp(self):
         self.rng=np.random.default_rng(42)
         self.scene=self.rng.integers(0,256,(256,256),dtype=np.uint8)
+
+    def test_consensus_disagreement(self):
+        with patch('sqm_vision.estimate_scene_shift',return_value=((55,0),.9)), patch('sqm_vision.estimate_feature_shift',return_value=((0,55),.9)), patch('sqm_vision.estimate_grid_shift',return_value=((0,0),.9)):
+            self.assertIsNone(estimate_consensus_shift(self.scene,self.scene,54.7))
+
+    def test_consensus_single_vote(self):
+        with patch('sqm_vision.estimate_scene_shift',return_value=((55,0),.9)), patch('sqm_vision.estimate_feature_shift',return_value=None), patch('sqm_vision.estimate_grid_shift',return_value=None):
+            self.assertIsNone(estimate_consensus_shift(self.scene,self.scene,54.7))
+
+    def test_consensus_majority(self):
+        with patch('sqm_vision.estimate_scene_shift',return_value=((55,0),.9)), patch('sqm_vision.estimate_feature_shift',return_value=((0,55),.9)), patch('sqm_vision.estimate_grid_shift',return_value=((54,1),.95)):
+            result=estimate_consensus_shift(self.scene,self.scene,54.7)
+            self.assertIsNotNone(result)
+            np.testing.assert_allclose(result[0],(54.5,.5))
 
     def test_horizontal_shift(self):
         moved=np.roll(self.scene,16,axis=1)
