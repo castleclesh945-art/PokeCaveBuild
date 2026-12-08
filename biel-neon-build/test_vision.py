@@ -11,6 +11,20 @@ class VisionTests(unittest.TestCase):
         self.rng=np.random.default_rng(42)
         self.scene=self.rng.integers(0,256,(256,256),dtype=np.uint8)
 
+    def test_consensus_real_frames(self):
+        import time
+        world=self.rng.integers(0,256,(800,1000),dtype=np.uint8)
+        a=world[100:540,100:650].copy()
+        timings=[]
+        for dx,dy in [(1,0),(-1,0),(0,1),(0,-1),(1,1),(-1,-1)]:
+            b=world[100+dy*55:540+dy*55,100+dx*55:650+dx*55].copy()
+            start=time.perf_counter()
+            result=estimate_consensus_shift(a,b,54.7)
+            timings.append((time.perf_counter()-start)*1000)
+            self.assertIsNotNone(result,msg=f"Consensus missing for {(dx,dy)}")
+            np.testing.assert_allclose(result[0],(-dx*55,-dy*55),atol=3)
+        print(f"SQM consensus latency: median={np.median(timings):.1f}ms max={max(timings):.1f}ms")
+
     def test_consensus_disagreement(self):
         with patch('sqm_vision.estimate_scene_shift',return_value=((55,0),.9)), patch('sqm_vision.estimate_feature_shift',return_value=((0,55),.9)), patch('sqm_vision.estimate_grid_shift',return_value=((0,0),.9)):
             self.assertIsNone(estimate_consensus_shift(self.scene,self.scene,54.7))
