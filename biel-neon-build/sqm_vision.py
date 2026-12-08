@@ -21,6 +21,32 @@ def estimate_scene_shift(previous,current,tile):
     if len(best)<2 or len(best)*2<=len(votes):return None
     return tuple(np.median([s for s,r in best],axis=0)),float(np.median([r for s,r in best]))
 
+def estimate_feature_shift(previous,current,tile):
+    """Fallback: track textured landmarks and require spatially distributed consensus."""
+    if previous.shape!=current.shape:return None
+    pts=cv2.goodFeaturesToTrack(previous,maxCorners=240,qualityLevel=.025,minDistance=8)
+    if pts is None or len(pts)<16:return None
+    nxt,ok,_=cv2.calcOpticalFlowPyrLK(previous,current,pts,None,winSize=(31,31),maxLevel=3)
+    if nxt is None or ok is None:return None
+    back,ok2,_=cv2.calcOpticalFlowPyrLK(current,previous,nxt,None,winSize=(31,31),maxLevel=3)
+    if back is None or ok2 is None:return None
+    a=pts.reshape(-1,2);b=nxt.reshape(-1,2)
+    mask=(ok.ravel()==1)&(ok2.ravel()==1)&(np.linalg.norm(back.reshape(-1,2)-a,axis=1)<1.5)
+    a=a[mask];d=(b-pts.reshape(-1,2))[mask]
+    if len(d)<16:return None
+    best=None
+    for v in d:
+        m=np.linalg.norm(d-v,axis=1)<=max(2,tile*.10)
+        if best is None or m.sum()>best.sum():best=m
+    n=int(best.sum())
+    if n<12 or n/len(d)<.70:return None
+    h,w=current.shape
+    regions=set((int(x>=w/2),int(y>=h/2)) for x,y in a[best])
+    if len(regions)<3:return None
+    shift=np.median(d[best],axis=0)
+    if not np.all(np.isfinite(shift)):return None
+    return tuple(shift),float(n/len(d))
+
 class SQMTracker:
     """Relative visual odometry: screen-scene translation calibrated against one SQM."""
     def __init__(self, root, target, on_position=None, can_reconfigure=None):
@@ -166,6 +192,8 @@ class SQMTracker:
                     uncertain=0;self.latest_frame=(self.frame_time,now)
                     continue
                 estimate=estimate_scene_shift(self.last,now,self.px_tile)
+                if estimate is None:
+                    estimate=estimate_feature_shift(self.last,now,self.px_tile)
                 if estimate is None:
                     uncertain+=1;self.latest_frame=None
                     if uncertain>=8:self.valid=False
