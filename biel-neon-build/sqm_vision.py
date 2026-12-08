@@ -47,6 +47,33 @@ def estimate_feature_shift(previous,current,tile):
     if not np.all(np.isfinite(shift)):return None
     return tuple(shift),float(n/len(d))
 
+def estimate_grid_shift(previous,current,tile):
+    """Compare overlapping terrain patches at grid-aligned offsets.
+    Reject ambiguous repeated terrain and require independent patch agreement."""
+    h,w=current.shape
+    if previous.shape!=current.shape or tile<4:return None
+    step=int(round(tile))
+    radius=max(8,int(tile*.45))
+    votes=[]
+    for y in np.linspace(step+radius,h-step-radius-1,4).astype(int):
+        for x in np.linspace(step+radius,w-step-radius-1,5).astype(int):
+            if y-step-radius<0 or x-step-radius<0 or y+step+radius>=h or x+step+radius>=w:continue
+            patch=previous[y-radius:y+radius+1,x-radius:x+radius+1]
+            if patch.std()<10:continue
+            search=current[y-radius-step:y+radius+step+1,x-radius-step:x+radius+step+1]
+            scores=cv2.matchTemplate(search,patch,cv2.TM_CCOEFF_NORMED)
+            _,peak,_,(px,py)=cv2.minMaxLoc(scores)
+            other=scores.copy()
+            gap=max(3,int(tile*.22))
+            other[max(0,py-gap):py+gap+1,max(0,px-gap):px+gap+1]=-1
+            if peak<.78 or peak-float(other.max())<.07:continue
+            votes.append((px-step,py-step,x,y,peak))
+    if len(votes)<5:return None
+    best=max(([v for v in votes if np.hypot(v[0]-a[0],v[1]-a[1])<=max(2,tile*.10)] for a in votes),key=len)
+    if len(best)<5 or len(best)/len(votes)<.75:return None
+    if len(set((v[2]>=w/2,v[3]>=h/2) for v in best))<3:return None
+    return tuple(np.median([v[:2] for v in best],axis=0)),float(np.median([v[4] for v in best]))
+
 class SQMTracker:
     """Relative visual odometry: screen-scene translation calibrated against one SQM."""
     def __init__(self, root, target, on_position=None, can_reconfigure=None):
@@ -178,6 +205,7 @@ class SQMTracker:
                             similarity=float(cv2.matchTemplate(now,self.last,cv2.TM_CCOEFF_NORMED)[0,0])
                             motion=estimate_scene_shift(self.last,now,self.px_tile)
                             if motion is None:motion=estimate_feature_shift(self.last,now,self.px_tile)
+                            if motion is None:motion=estimate_grid_shift(self.last,now,self.px_tile)
                             if motion is not None:
                                 delta,confidence=motion
                                 same=bool(np.isfinite(similarity) and similarity>=.97 and confidence>=.35 and max(abs(delta[0]),abs(delta[1]))<=self.px_tile*.08)
@@ -200,6 +228,8 @@ class SQMTracker:
                 estimate=estimate_scene_shift(self.last,now,self.px_tile)
                 if estimate is None:
                     estimate=estimate_feature_shift(self.last,now,self.px_tile)
+                if estimate is None:
+                    estimate=estimate_grid_shift(self.last,now,self.px_tile)
                 if estimate is None:
                     uncertain+=1;self.latest_frame=None
                     if uncertain_since is None:uncertain_since=time.monotonic()
