@@ -193,14 +193,15 @@ class SQMTracker:
         return sample[1]
     def start(self, confirmed=False):
         if not self.roi or not self.px_tile:messagebox.showwarning("SQM","Faça seleção da área e calibração de 1 SQM.",parent=self.win);return
-        if self.thread and self.thread.is_alive():return
+        if self.thread and self.thread.is_alive():
+            self.status.set('Leitura contínua já ativa; use Parar para encerrar.');return
         if self.requires_relocation and not confirmed:
             self.status.set('Localização anterior perdida. Use Localizar ou zere a origem para uma rota nova.');return
         if not confirmed and not self.background:
             self.win.withdraw()
         if not self.background:
             try:
-                self.target.activate();time.sleep(.4)
+                self.target.activate();time.sleep(.8)
                 if not self.target.isActive:raise RuntimeError('Ative a janela do jogo antes de iniciar.')
             except Exception as e:
                 self.win.deiconify();self.status.set(str(e));return
@@ -210,7 +211,7 @@ class SQMTracker:
             self.status.set('Falha na captura inicial: '+str(e));self.win.deiconify();return
         self.latest_frame=(time.monotonic(),self.last);self.raw_frame=self.latest_frame
         self.stop.clear();self.valid=True;self.requires_relocation=True
-        self.status.set(f'Leitura ativa: SQM {tuple(self.pos)} — aguardando deslocamento visual.')
+        self.status.set(f'Leitura contínua ativa: SQM {tuple(self.pos)} — caminhe quando quiser; use Parar para encerrar.')
         self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
     def loop(self):
         focus_paused=False
@@ -219,7 +220,7 @@ class SQMTracker:
         recovery_streak=0
         previous_capture=None
         self.recovery_candidate=None
-        while not self.stop.wait(.08):
+        while not self.stop.wait(.12):
             try:
                 if not self.background and not self.target.isActive:
                     self.raw_frame=None;self.latest_frame=None
@@ -247,7 +248,9 @@ class SQMTracker:
                     if not same and candidate is not None and candidate[0]==tuple(self.pos) and candidate[1].shape==now.shape:
                         same=same_stationary_scene(candidate[1],now,self.px_tile)
                     recovery_streak=recovery_streak+1 if same else 0
-                    if recovery_streak<3:continue
+                    if recovery_streak<3:
+                        self.root.after(0,lambda n=recovery_streak:self.status.set(f'Leitura contínua ativa; posição não confirmada ({n}/3). Retorne à referência ou use Localizar.'))
+                        continue
                     self.last=now;self.recovery_candidate=None
                     self.valid=True;uncertain=0;uncertain_since=None;recovery_streak=0
                     self.root.after(0,lambda p=tuple(self.pos):self.status.set(f'SQM {p}: referência anterior recuperada.'))
@@ -260,7 +263,7 @@ class SQMTracker:
                 if estimate is None:
                     uncertain+=1;self.latest_frame=None
                     if uncertain_since is None:uncertain_since=time.monotonic()
-                    if time.monotonic()-uncertain_since>=4:self.valid=False
+                    if time.monotonic()-uncertain_since>=15:self.valid=False
                     p=tuple(self.pos)
                     self.root.after(0,lambda p=p,n=uncertain:self.status.set(f'SQM {p}: regiões discordam ({n}); aguardando confirmação.'))
                     continue
@@ -280,7 +283,7 @@ class SQMTracker:
                 if max(abs(sx),abs(sy))>1 or abs(dx-sx)>.18 or abs(dy-sy)>.18:
                     self.latest_frame=None
                     if uncertain_since is None:uncertain_since=time.monotonic()
-                    if time.monotonic()-uncertain_since>=4:self.valid=False
+                    if time.monotonic()-uncertain_since>=15:self.valid=False
                     self.root.after(0,lambda p=tuple(self.pos),x=dx,y=dy:self.status.set(f'SQM {p}: deslocamento parcial {x:.2f},{y:.2f}; aguardando estabilização.'))
                     continue
                 uncertain=0;uncertain_since=None
