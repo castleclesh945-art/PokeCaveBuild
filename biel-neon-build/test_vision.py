@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 import numpy as np
 import cv2
-from sqm_vision import estimate_scene_shift, estimate_feature_shift
+from sqm_vision import estimate_scene_shift, estimate_feature_shift, estimate_grid_shift
 from lure_vision import count_matches
 
 class VisionTests(unittest.TestCase):
@@ -49,6 +49,25 @@ class VisionTests(unittest.TestCase):
     def test_feature_blank(self):
         blank=np.zeros_like(self.scene)
         self.assertIsNone(estimate_feature_shift(blank,blank,16))
+
+    def test_grid_realistic_scale(self):
+        scene=self.rng.integers(0,256,(440,550),dtype=np.uint8)
+        moved=np.roll(scene,55,axis=1)
+        result=estimate_grid_shift(scene,moved,54.7)
+        self.assertIsNotNone(result)
+        np.testing.assert_allclose(result[0],(55,0),atol=2)
+
+    def test_grid_animated_region(self):
+        scene=self.rng.integers(0,256,(440,550),dtype=np.uint8)
+        moved=np.roll(scene,-55,axis=0)
+        moved[:150,:180]=self.rng.integers(0,256,(150,180),dtype=np.uint8)
+        result=estimate_grid_shift(scene,moved,54.7)
+        self.assertIsNotNone(result)
+        np.testing.assert_allclose(result[0],(0,-55),atol=2)
+
+    def test_grid_blank(self):
+        blank=np.zeros((440,550),dtype=np.uint8)
+        self.assertIsNone(estimate_grid_shift(blank,blank,54.7))
 
     def test_lure_distinct_matches(self):
         template=self.rng.integers(0,256,(8,18),dtype=np.uint8)
