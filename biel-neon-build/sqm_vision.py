@@ -118,7 +118,7 @@ class SQMTracker:
         return sample[1]
     def recent_frame(self,max_age=.9):
         sample=self.latest_frame
-        if not self.valid or sample is None or time.monotonic()-sample[0]>max_age:return None
+        if self.stop.is_set() or not self.valid or sample is None or time.monotonic()-sample[0]>max_age:return None
         return sample[1]
     def start(self, confirmed=False):
         if not self.roi or not self.px_tile:messagebox.showwarning("SQM","Faça seleção da área e calibração de 1 SQM.",parent=self.win);return
@@ -138,8 +138,9 @@ class SQMTracker:
         except Exception as e:
             self.status.set('Falha na captura inicial: '+str(e));self.win.deiconify();return
         self.latest_frame=(time.monotonic(),self.last);self.raw_frame=self.latest_frame
-        self.stop.clear();self.valid=True;self.requires_relocation=True;self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
-        self.status.set("Leitura ativa. Coordenadas relativas — aguardando deslocamento visual.")
+        self.stop.clear();self.valid=True;self.requires_relocation=True
+        self.status.set(f'Leitura ativa: SQM {tuple(self.pos)} — aguardando deslocamento visual.')
+        self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
     def loop(self):
         focus_paused=False
         uncertain=0
@@ -192,7 +193,9 @@ class SQMTracker:
                     self.valid=True;uncertain=0;uncertain_since=None;recovery_streak=0
                     self.root.after(0,lambda p=tuple(self.pos):self.status.set(f'SQM {p}: referência anterior recuperada.'))
                 if np.array_equal(self.last,now):
+                    was_uncertain=uncertain>0
                     uncertain=0;uncertain_since=None;self.latest_frame=(self.frame_time,now)
+                    if was_uncertain:self.root.after(0,lambda p=tuple(self.pos):self.status.set(f'SQM {p}: referência confirmada; leitura ativa.'))
                     continue
                 estimate=estimate_scene_shift(self.last,now,self.px_tile)
                 if estimate is None:
