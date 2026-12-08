@@ -110,6 +110,24 @@ class VisionTests(unittest.TestCase):
         self.assertEqual((x,y),(275,220))
         np.testing.assert_array_equal(detected,(0,0))
 
+    def test_grid_long_cardinal_route(self):
+        world=self.rng.integers(0,256,(1800,2400),dtype=np.uint8)
+        x,y=550,440
+        detected=np.zeros(2,dtype=int)
+        scene=world[y:y+440,x:x+550].copy()
+        for dx,dy in ([(1,0)]*10+[(0,1)]*5+[(-1,0)]*10+[(0,-1)]*5)*2:
+            x+=dx*55
+            y+=dy*55
+            moved=world[y:y+440,x:x+550].copy()
+            result=estimate_grid_shift(scene,moved,54.7)
+            self.assertIsNotNone(result)
+            np.testing.assert_allclose(result[0],(-dx*55,-dy*55),atol=2)
+            detected-=np.rint(np.asarray(result[0])/54.7).astype(int)
+            np.testing.assert_array_equal(detected,((x-550)//55,(y-440)//55))
+            scene=moved
+        self.assertEqual((x,y),(550,440))
+        np.testing.assert_array_equal(detected,(0,0))
+
     def test_lure_distinct_matches(self):
         template=self.rng.integers(0,256,(8,18),dtype=np.uint8)
         scene=self.scene.copy()
