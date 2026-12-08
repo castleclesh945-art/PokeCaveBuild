@@ -38,9 +38,9 @@ class App:
   base=getattr(sys,'_MEIPASS',os.path.dirname(os.path.abspath(__file__)))
   path=os.path.join(base,'biel_interface.webp')
   if not os.path.isfile(path):return False
-  scale=min(.80,(self.root.winfo_screenwidth()-60)/1536,(self.root.winfo_screenheight()-150)/1024)
+  scale=min(.80,(self.root.winfo_screenwidth()-60)/1536,(self.root.winfo_screenheight()-190)/1024)
   W,H=int(1536*scale),int(1024*scale)
-  self.root.geometry(f'{W}x{H+78}');self.root.minsize(W,H+78)
+  self.root.geometry(f'{W}x{H+112}');self.root.minsize(W,H+78)
   self.root.resizable(False,False)
   self.art=ImageTk.PhotoImage(Image.open(path).resize((W,H),Image.Resampling.LANCZOS))
   canvas=tk.Canvas(self.root,width=W,height=H,highlightthickness=0,bg=BG);canvas.pack()
@@ -60,7 +60,7 @@ class App:
   self.repeat.set(True)
   self.count=tk.StringVar(value='Total de Waypoints: 0')
   def dynamic(x,y,w,h,var,fg=TXT):
-   label=tk.Label(canvas,textvariable=var,bg='#030914',fg=fg,font=('Segoe UI',max(9,int(20*scale)),'bold'))
+   label=tk.Label(canvas,textvariable=var,bg='#030914',fg=fg,font=('Segoe UI',max(8,int(20*scale)),'bold'),wraplength=max(1,int(w*scale)-6))
    canvas.create_window(x*scale,y*scale,window=label,anchor='nw',width=w*scale,height=h*scale)
    label.bind('<Button-1>',lambda e:click(type('Point',(),{'x':x*scale+e.x,'y':y*scale+e.y})()))
   dynamic(360,692,50,36,self.interval)
@@ -84,9 +84,12 @@ class App:
    ((1292,745,1480,809),self.save),((1367,32,1423,82),self.root.iconify),
    ((1436,32,1490,82),self.close)]:hit(rect,cmd)
   extra=tk.Frame(self.root,bg=BG);extra.pack(fill='x')
-  self.combo=ttk.Combobox(extra,textvariable=self.window_var,state='readonly',width=22);self.combo.pack(side='left',padx=3)
-  for label,cmd in [('Atualizar',self.refresh_windows),('Game',self.select_window),('SQM',self.open_sqm),('Lure',self.open_conditions),('Segundo plano',self.toggle_background),('Localizar',self.restore_origin)]:
-   self.btn(extra,label,cmd).pack(side='left',expand=True,fill='x',padx=2)
+  self.combo=ttk.Combobox(extra,textvariable=self.window_var,state='readonly',width=22);self.combo.pack(side='left',padx=3,fill='x',expand=True)
+  for label,cmd in [('Atualizar',self.refresh_windows),('Game',self.select_window)]:
+   self.btn(extra,label,cmd).pack(side='left',padx=2)
+  tools=tk.Frame(self.root,bg=BG);tools.pack(fill='x')
+  for label,cmd in [('SQM',self.open_sqm),('Lure',self.open_conditions),('Segundo plano',self.toggle_background),('Localizar',self.restore_origin)]:
+   self.btn(tools,label,cmd).pack(side='left',expand=True,fill='x',padx=2)
   routewin=tk.Toplevel(self.root);routewin.title('Detalhes da rota');routewin.withdraw();routewin.protocol('WM_DELETE_WINDOW',routewin.withdraw)
   self.tree=ttk.Treeview(routewin,columns=('n','kind','detail','delay'),show='headings')
   for col in ('n','kind','detail','delay'):self.tree.heading(col,text=col)
