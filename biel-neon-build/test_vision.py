@@ -63,6 +63,17 @@ class VisionTests(unittest.TestCase):
             if dx or dy:anchor=frame
         np.testing.assert_array_equal(detected,(0,0))
 
+    def test_consensus_partial_then_complete(self):
+        world=self.rng.integers(0,256,(800,1000),dtype=np.uint8)
+        anchor=world[100:540,100:650].copy()
+        for offset in (20,35,55):
+            frame=world[100:540,100+offset:650+offset].copy()
+            result=estimate_consensus_shift(anchor,frame,54.7)
+            self.assertIsNotNone(result)
+            dx=-result[0][0]/54.7
+            accepted=abs(dx-round(dx))<=.18
+            self.assertEqual(accepted,offset==55)
+
     def test_consensus_disagreement(self):
         with patch('sqm_vision.estimate_scene_shift',return_value=((55,0),.9)), patch('sqm_vision.estimate_feature_shift',return_value=((0,55),.9)), patch('sqm_vision.estimate_grid_shift',return_value=((0,0),.9)):
             self.assertIsNone(estimate_consensus_shift(self.scene,self.scene,54.7))
