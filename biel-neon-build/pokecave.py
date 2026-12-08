@@ -40,9 +40,11 @@ class App:
   if not os.path.isfile(path):return False
   scale=min(.80,(self.root.winfo_screenwidth()-60)/1536,(self.root.winfo_screenheight()-190)/1024)
   W,H=int(1536*scale),int(1024*scale)
-  self.root.geometry(f'{W}x{H+112}');self.root.minsize(W,H+78)
+  self.root.minsize(1,1)
+  self.root.geometry(f'{W}x{H+112}');self.root.minsize(W,H+112)
   self.root.resizable(False,False)
-  self.art=ImageTk.PhotoImage(Image.open(path).resize((W,H),Image.Resampling.LANCZOS))
+  with Image.open(path) as source:
+   self.art=ImageTk.PhotoImage(source.resize((W,H),Image.Resampling.LANCZOS))
   canvas=tk.Canvas(self.root,width=W,height=H,highlightthickness=0,bg=BG);canvas.pack()
   canvas.create_image(0,0,image=self.art,anchor='nw')
   def hit(rect,cmd):
