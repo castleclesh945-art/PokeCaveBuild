@@ -74,6 +74,17 @@ def estimate_grid_shift(previous,current,tile):
     if len(set((v[2]>=w/2,v[3]>=h/2) for v in best))<3:return None
     return tuple(np.median([v[:2] for v in best],axis=0)),float(np.median([v[4] for v in best]))
 
+def same_stationary_scene(previous,current,tile):
+    if previous is None or previous.shape!=current.shape:return False
+    if min(previous.std(),current.std())<8:return False
+    if np.array_equal(previous,current):return True
+    similarity=float(cv2.matchTemplate(current,previous,cv2.TM_CCOEFF_NORMED)[0,0])
+    if not np.isfinite(similarity) or similarity<.97:return False
+    motion=estimate_scene_shift(previous,current,tile)
+    if motion is None:motion=estimate_feature_shift(previous,current,tile)
+    if motion is None:motion=estimate_grid_shift(previous,current,tile)
+    return bool(motion is not None and motion[1]>=.35 and max(map(abs,motion[0]))<=tile*.08)
+
 class SQMTracker:
     """Relative visual odometry: screen-scene translation calibrated against one SQM."""
     def __init__(self, root, target, on_position=None, can_reconfigure=None):
@@ -198,7 +209,7 @@ class SQMTracker:
                 now=self.crop()
                 if focus_paused:
                     focus_paused=False
-                    if self.last is None or self.last.shape!=now.shape or not np.array_equal(self.last,now):
+                    if not same_stationary_scene(self.last,now,self.px_tile):
                         self.valid=False
                         self.root.after(0,lambda:self.status.set('Cena mudou durante a pausa; confirme a localização.'))
                     else:
