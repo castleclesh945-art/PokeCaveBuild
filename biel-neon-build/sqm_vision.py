@@ -125,7 +125,7 @@ class SQMTracker:
         if self.thread and self.thread.is_alive():return
         if self.requires_relocation and not confirmed:
             self.status.set('Localização anterior perdida. Use Localizar ou zere a origem para uma rota nova.');return
-        if not confirmed:
+        if not confirmed and not self.background:
             self.win.withdraw()
         if not self.background:
             try:
@@ -137,11 +137,13 @@ class SQMTracker:
         try:self.last=self.crop()
         except Exception as e:
             self.status.set('Falha na captura inicial: '+str(e));self.win.deiconify();return
+        self.latest_frame=(time.monotonic(),self.last);self.raw_frame=self.latest_frame
         self.stop.clear();self.valid=True;self.requires_relocation=True;self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
         self.status.set("Leitura ativa. Coordenadas relativas — aguardando deslocamento visual.")
     def loop(self):
         focus_paused=False
         uncertain=0
+        uncertain_since=None
         recovery_streak=0
         previous_capture=None
         self.recovery_candidate=None
@@ -174,6 +176,7 @@ class SQMTracker:
                         elif self.last.std()>=8 and now.std()>=8:
                             similarity=float(cv2.matchTemplate(now,self.last,cv2.TM_CCOEFF_NORMED)[0,0])
                             motion=estimate_scene_shift(self.last,now,self.px_tile)
+                            if motion is None:motion=estimate_feature_shift(self.last,now,self.px_tile)
                             if motion is not None:
                                 delta,confidence=motion
                                 same=bool(np.isfinite(similarity) and similarity>=.97 and confidence>=.35 and max(abs(delta[0]),abs(delta[1]))<=self.px_tile*.08)
@@ -186,21 +189,22 @@ class SQMTracker:
                     recovery_streak=recovery_streak+1 if same else 0
                     if recovery_streak<3:continue
                     self.last=now;self.recovery_candidate=None
-                    self.valid=True;uncertain=0;recovery_streak=0
+                    self.valid=True;uncertain=0;uncertain_since=None;recovery_streak=0
                     self.root.after(0,lambda p=tuple(self.pos):self.status.set(f'SQM {p}: referência anterior recuperada.'))
                 if np.array_equal(self.last,now):
-                    uncertain=0;self.latest_frame=(self.frame_time,now)
+                    uncertain=0;uncertain_since=None;self.latest_frame=(self.frame_time,now)
                     continue
                 estimate=estimate_scene_shift(self.last,now,self.px_tile)
                 if estimate is None:
                     estimate=estimate_feature_shift(self.last,now,self.px_tile)
                 if estimate is None:
                     uncertain+=1;self.latest_frame=None
-                    if uncertain>=8:self.valid=False
+                    if uncertain_since is None:uncertain_since=time.monotonic()
+                    if time.monotonic()-uncertain_since>=4:self.valid=False
                     p=tuple(self.pos)
-                    self.root.after(0,lambda p=p,n=uncertain:self.status.set(f'SQM {p}: regiões discordam ({n}/8); aguardando confirmação.'))
+                    self.root.after(0,lambda p=p,n=uncertain:self.status.set(f'SQM {p}: regiões discordam ({n}); aguardando confirmação.'))
                     continue
-                uncertain=0
+                uncertain=0;uncertain_since=None
                 shift,response=estimate
                 if not self.valid:continue
                 if not np.isfinite(response) or response<.10:
@@ -210,11 +214,11 @@ class SQMTracker:
                 # Invert scene motion: camera follows avatar, scene translates oppositely.
                 dx=-shift[0]/self.px_tile;dy=-shift[1]/self.px_tile
                 sx=int(round(dx));sy=int(round(dy))
-                if max(abs(sx),abs(sy))>1:
+                if max(abs(dx),abs(dy))>1.65:
                     self.valid=False;self.latest_frame=None
                     self.root.after(0,lambda p=tuple(self.pos),x=dx,y=dy:self.status.set(f'SQM {p}: salto visual {x:.2f},{y:.2f}; localização inválida.'))
                     continue
-                if abs(dx-sx)>.28 or abs(dy-sy)>.28:
+                if max(abs(sx),abs(sy))>1 or abs(dx-sx)>.18 or abs(dy-sy)>.18:
                     self.latest_frame=None
                     self.root.after(0,lambda p=tuple(self.pos),x=dx,y=dy:self.status.set(f'SQM {p}: deslocamento parcial {x:.2f},{y:.2f}; aguardando estabilização.'))
                     continue
