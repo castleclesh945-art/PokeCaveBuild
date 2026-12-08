@@ -75,6 +75,17 @@ class VisionTests(unittest.TestCase):
         moved[200:230,250:280]=self.rng.integers(0,256,(30,30),dtype=np.uint8)
         self.assertTrue(same_stationary_scene(scene,moved,54.7))
 
+    def test_stationary_repeated_effects(self):
+        scene=self.rng.integers(0,256,(440,550),dtype=np.uint8)
+        previous=scene.copy()
+        for i in range(20):
+            moved=scene.copy()
+            y=120+(i*17)%180
+            x=150+(i*23)%200
+            moved[y:y+55,x:x+55]=self.rng.integers(0,256,(55,55),dtype=np.uint8)
+            self.assertTrue(same_stationary_scene(previous,moved,54.7),msg=f"False movement at frame {i}")
+            previous=moved
+
     def test_stationary_reject_movement(self):
         scene=self.rng.integers(0,256,(440,550),dtype=np.uint8)
         self.assertFalse(same_stationary_scene(scene,np.roll(scene,55,axis=1),54.7))
