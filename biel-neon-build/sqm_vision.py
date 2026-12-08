@@ -74,6 +74,16 @@ def estimate_grid_shift(previous,current,tile):
     if len(set((v[2]>=w/2,v[3]>=h/2) for v in best))<3:return None
     return tuple(np.median([v[:2] for v in best],axis=0)),float(np.median([v[4] for v in best]))
 
+def estimate_consensus_shift(previous,current,tile):
+    votes=[v for v in (estimate_scene_shift(previous,current,tile),
+                       estimate_feature_shift(previous,current,tile),
+                       estimate_grid_shift(previous,current,tile))
+           if v is not None and np.all(np.isfinite(v[0])) and np.isfinite(v[1]) and v[1]>=.18]
+    if len(votes)<2:return None
+    best=max(([v for v in votes if np.linalg.norm(np.subtract(v[0],u[0]))<=max(2,tile*.12)] for u in votes),key=len)
+    if len(best)<2 or any(np.linalg.norm(np.subtract(a[0],b[0]))>max(2,tile*.12) for a in best for b in best):return None
+    return tuple(np.median([v[0] for v in best],axis=0)),float(np.median([v[1] for v in best]))
+
 def same_stationary_scene(previous,current,tile):
     if previous is None or previous.shape!=current.shape:return False
     if min(previous.std(),current.std())<8:return False
@@ -256,11 +266,7 @@ class SQMTracker:
                     uncertain=0;uncertain_since=None;self.latest_frame=(self.frame_time,now)
                     if was_uncertain:self.root.after(0,lambda p=tuple(self.pos):self.status.set(f'SQM {p}: referência confirmada; leitura ativa.'))
                     continue
-                estimate=estimate_scene_shift(self.last,now,self.px_tile)
-                if estimate is None:
-                    estimate=estimate_feature_shift(self.last,now,self.px_tile)
-                if estimate is None:
-                    estimate=estimate_grid_shift(self.last,now,self.px_tile)
+                estimate=estimate_consensus_shift(self.last,now,self.px_tile)
                 if estimate is None:
                     uncertain+=1;self.latest_frame=None
                     if uncertain_since is None:uncertain_since=time.monotonic()
@@ -278,15 +284,6 @@ class SQMTracker:
                 # Invert scene motion: camera follows avatar, scene translates oppositely.
                 dx=-shift[0]/self.px_tile;dy=-shift[1]/self.px_tile
                 sx=int(round(dx));sy=int(round(dy))
-                if max(abs(dx),abs(dy))>1.65:
-                    alternative=estimate_grid_shift(self.last,now,self.px_tile)
-                    if alternative is not None:
-                        alt_shift,alt_response=alternative
-                        ax,ay=-alt_shift[0]/self.px_tile,-alt_shift[1]/self.px_tile
-                        if max(abs(ax),abs(ay))<=1.18 and max(abs(ax-round(ax)),abs(ay-round(ay)))<=.18:
-                            shift,response=alt_shift,alt_response
-                            dx,dy=ax,ay
-                            sx,sy=int(round(dx)),int(round(dy))
                 if max(abs(dx),abs(dy))>1.65:
                     self.valid=False;self.latest_frame=None
                     self.root.after(0,lambda p=tuple(self.pos),x=dx,y=dy:self.status.set(f'SQM {p}: salto visual {x:.2f},{y:.2f}; localização inválida.'))
