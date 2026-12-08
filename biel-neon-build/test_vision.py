@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 import numpy as np
 import cv2
-from sqm_vision import estimate_scene_shift
+from sqm_vision import estimate_scene_shift, estimate_feature_shift
 from lure_vision import count_matches
 
 class VisionTests(unittest.TestCase):
@@ -33,6 +33,22 @@ class VisionTests(unittest.TestCase):
     def test_blank_scene(self):
         blank=np.zeros_like(self.scene)
         self.assertIsNone(estimate_scene_shift(blank,blank,16))
+
+    def test_feature_horizontal(self):
+        moved=np.roll(self.scene,8,axis=1)
+        result=estimate_feature_shift(self.scene,moved,16)
+        self.assertIsNotNone(result)
+        np.testing.assert_allclose(result[0],(8,0),atol=2)
+
+    def test_feature_vertical(self):
+        moved=np.roll(self.scene,-8,axis=0)
+        result=estimate_feature_shift(self.scene,moved,16)
+        self.assertIsNotNone(result)
+        np.testing.assert_allclose(result[0],(0,-8),atol=2)
+
+    def test_feature_blank(self):
+        blank=np.zeros_like(self.scene)
+        self.assertIsNone(estimate_feature_shift(blank,blank,16))
 
     def test_lure_distinct_matches(self):
         template=self.rng.integers(0,256,(8,18),dtype=np.uint8)
