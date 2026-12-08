@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 import numpy as np
 import cv2
-from sqm_vision import estimate_scene_shift, estimate_feature_shift, estimate_grid_shift
+from sqm_vision import estimate_scene_shift, estimate_feature_shift, estimate_grid_shift, same_stationary_scene
 from lure_vision import count_matches
 
 class VisionTests(unittest.TestCase):
@@ -68,6 +68,29 @@ class VisionTests(unittest.TestCase):
     def test_grid_blank(self):
         blank=np.zeros((440,550),dtype=np.uint8)
         self.assertIsNone(estimate_grid_shift(blank,blank,54.7))
+
+    def test_stationary_animation(self):
+        scene=self.rng.integers(0,256,(440,550),dtype=np.uint8)
+        moved=scene.copy()
+        moved[200:230,250:280]=self.rng.integers(0,256,(30,30),dtype=np.uint8)
+        self.assertTrue(same_stationary_scene(scene,moved,54.7))
+
+    def test_stationary_reject_movement(self):
+        scene=self.rng.integers(0,256,(440,550),dtype=np.uint8)
+        self.assertFalse(same_stationary_scene(scene,np.roll(scene,55,axis=1),54.7))
+
+    def test_grid_closed_route(self):
+        scene=self.rng.integers(0,256,(440,550),dtype=np.uint8)
+        position=np.zeros(2,dtype=int)
+        for dx,dy in [(1,0)]*5+[(0,1)]*2+[(-1,0)]*5+[(0,-1)]*2:
+            moved=np.roll(scene,(-dy*55,-dx*55),axis=(0,1))
+            result=estimate_grid_shift(scene,moved,54.7)
+            self.assertIsNotNone(result)
+            delta=np.rint(-np.array(result[0])/54.7).astype(int)
+            np.testing.assert_array_equal(delta,(dx,dy))
+            position+=delta
+            scene=moved
+        np.testing.assert_array_equal(position,(0,0))
 
     def test_lure_distinct_matches(self):
         template=self.rng.integers(0,256,(8,18),dtype=np.uint8)
