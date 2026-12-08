@@ -25,7 +25,7 @@ def capture_window(target):
         if not fn(hwnd,mem.GetSafeHdc(),2):
             raise RuntimeError("Cliente não aceita captura de janela")
         frame=np.frombuffer(bmp.GetBitmapBits(True),dtype=np.uint8).reshape(h,w,4).copy()
-        if np.std(frame[:,:,:3])<5:
+        if np.std(frame[::8,::8,:3])<5:
             raise RuntimeError("Captura vazia ou sem contraste")
         return frame
     finally:

@@ -84,6 +84,18 @@ class VisionTests(unittest.TestCase):
         self.assertFalse(tracker.confirm_stationary(scene(0)))
         self.assertEqual(tracker.displacement(tracker.last, scene(55)), (0, 0))
 
+    def test_recording_keeps_up_with_consecutive_cardinal_steps(self):
+        from sqm_vision import SQMTracker
+        tracker = SQMTracker.__new__(SQMTracker)
+        tracker.px_tile = 32
+        world = self.rng.integers(0, 256, (320, 640), dtype=np.uint8)
+        scenes = [world[:, x:x + 320].copy() for x in range(0, 193, 32)]
+        with patch.object(tracker, 'displacement', side_effect=AssertionError('slow fallback')):
+            for before, after in zip(scenes, scenes[1:]):
+                self.assertEqual(tracker.recording_displacement(before, after), (1, 0))
+            self.assertEqual(tracker.recording_displacement(scenes[0], scenes[0]), (0, 0))
+        self.assertIsNone(tracker.recording_displacement(scenes[0], scenes[2]))
+
     def test_snapshot_rejects_unrelated_terrain(self):
         from sqm_vision import SQMTracker
         tracker = SQMTracker.__new__(SQMTracker)

@@ -393,49 +393,56 @@ class App:
    return
   if not self.target:messagebox.showinfo('Selecione o game','Selecione a janela do game antes de gravar.');return
   try:
+   if not self.target.isActive:
+    try:
+     self.target.activate()
+    except Exception:
+     if not self.background:raise
    scene=self.capture_position()
   except Exception as e:
    messagebox.showwarning('SQM',str(e));return
   p=tuple(self.tracker.pos)
   self.tilemap.edges.setdefault(p,set())
-  self.record_steps=0;self.record_direction=None
+  self.record_steps=0;self.record_total_steps=0;self.record_direction=None
   self.record_uncertain=None
   self.recording=True
   self.append_waypoint(p);self.remember_tile(p,scene)
-  self.status.set('Gravando passos confirmados visualmente. F8 encerra.')
-  self.record_job=self.root.after(80,self.poll_recording)
+  self.status.set('Gravando rota • 0 passos confirmados • F8 encerra')
+  self.record_job=self.root.after(0,self.poll_recording)
  def poll_recording(self, reschedule=True):
   tracker=self.tracker
+  started=time.monotonic()
+  problem=None
   try:
    scene=tracker.crop()
    previous=tuple(tracker.pos)
-   delta=tracker.displacement(tracker.last,scene)
-   if delta is not None and delta!=(0,0):
+   delta=tracker.recording_displacement(tracker.last,scene)
+   if delta is None:
+    problem='Volte ao último SQM confirmado para retomar.'
+   elif delta!=(0,0):
     current=tuple(a+b for a,b in zip(previous,delta))
     self.record_step(previous,current,scene)
     tracker.anchor(current,scene)
-   if delta is not None:
-    self.record_uncertain=None
-    self.status.set(f'Gravando rota • SQM {tuple(tracker.pos)}')
-    confirmed=True
+    self.record_total_steps+=1
+  except Exception as e:
+   problem=str(e)
+  if problem is None:
+   self.record_uncertain=None
+   message=f'Gravando rota • {self.record_total_steps} passos • SQM {tuple(tracker.pos)}'
+  else:
+   if self.record_uncertain is None:self.record_uncertain=started
+   if started-self.record_uncertain<.5:
+    message='Aguardando confirmação visual do passo.'
    else:
-    confirmed=False
-  except Exception:
-   confirmed=False
-  if not confirmed:
-   now=time.monotonic()
-   if getattr(self,'record_uncertain',None) is None:self.record_uncertain=now
-   if now-self.record_uncertain>=3:
-    self.finish_record(check_final=False)
-    self.status.set('Gravação interrompida: posição inconclusiva. Últimos pontos confirmados preservados.')
-    return False
-   self.status.set('Aguardando confirmação visual do passo.')
-  if reschedule and self.recording:self.record_job=self.root.after(80,self.poll_recording)
-  return confirmed
- def finish_record(self,check_final=True):
+    message=f'Gravação em espera no SQM {tuple(tracker.pos)}. {problem}'
+  if self.status.get()!=message:self.status.set(message)
+  if reschedule and self.recording:
+   elapsed_ms=int((time.monotonic()-started)*1000)
+   self.record_job=self.root.after(max(1,30-elapsed_ms),self.poll_recording)
+  return problem is None
+ def finish_record(self):
   self.root.after_cancel(self.record_job)
-  self.record_uncertain=None
-  confirmed=check_final and self.poll_recording(reschedule=False)
+  confirmed=self.poll_recording(reschedule=False)
   self.recording=False
   self.append_waypoint(tuple(self.tracker.pos))
   if confirmed:self.status.set(f'Gravação finalizada — {len(self.route)} ações.')

@@ -210,6 +210,25 @@ class SQMTracker:
             return None
         return step
 
+    def recording_displacement(self, before, after):
+        """Check two independent estimates before running the optical-flow fallback."""
+        if before.shape != after.shape:
+            return None
+        tile = self.px_tile
+        if np.array_equal(before, after):
+            return (0, 0) if after.std() >= 8 else None
+        phase = estimate_scene_shift(before, after, tile)
+        grid = estimate_grid_shift(before, after, tile)
+        if phase is not None and grid is not None:
+            if min(phase[1], grid[1]) >= .45 and np.linalg.norm(np.subtract(phase[0], grid[0])) <= max(2, tile * .10):
+                delta = tuple(-value / tile for value in grid[0])
+                step = tuple(round(value) for value in delta)
+                if max(map(abs, delta)) <= .08:
+                    return (0, 0)
+                if max(map(abs, step)) == 1 and all(abs(value - cell) <= .18 for value, cell in zip(delta, step)):
+                    return step
+        return self.displacement(before, after)
+
     def reset(self):
         if not self.can_reconfigure():
             return
