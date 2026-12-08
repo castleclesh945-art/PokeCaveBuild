@@ -1,5 +1,5 @@
 import os, json, time, threading, tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, simpledialog
 import cv2, numpy as np, pyautogui
 
 def estimate_scene_shift(previous,current,tile):
@@ -78,7 +78,7 @@ class SQMTracker:
     """Relative visual odometry: screen-scene translation calibrated against one SQM."""
     def __init__(self, root, target, on_position=None, can_reconfigure=None):
         self.can_reconfigure=can_reconfigure or (lambda: True); self.requires_relocation=False; self.background=False; self.on_position=on_position; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
-        self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x390")
+        self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x450")
         self.stop=threading.Event(); self.thread=None; self.roi=None; self.px_tile=None
         self.pos=[0,0]; self.last=None; self.lasttime=0; self.frame_change=0; self.frame_time=0; self.latest_frame=None; self.raw_frame=None
         folder=os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"),"BielHazzard")
@@ -89,6 +89,7 @@ class SQMTracker:
         ttk.Label(self.win,text="Selecione somente a área do mapa/jogo, sem barras estáticas.").pack()
         ttk.Button(self.win,text="1 • Selecionar área visual",command=self.select_roi).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="2 • Calibrar escala (mover exatamente 1 SQM)",command=self.calibrate).pack(fill="x",padx=18,pady=5)
+        ttk.Button(self.win,text="Ajustar escala manualmente (px/SQM)",command=self.manual_scale).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Iniciar leitura contínua",command=self.start).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Parar leitura",command=self.stop_tracking).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Zerar coordenada relativa",command=self.reset).pack(fill="x",padx=18,pady=5)
@@ -139,6 +140,17 @@ class SQMTracker:
             self.px_tile=dist;self.last=b;self.save_profile()
             self.status.set(f"Calibrado: {dist:.1f}px/SQM (correlação {response:.2f}). Leitura relativa pronta.")
         except Exception as e:messagebox.showerror("Calibração SQM",str(e),parent=self.win)
+    def manual_scale(self):
+        if not self.can_reconfigure():return
+        if self.thread and self.thread.is_alive():
+            self.status.set("Pare a leitura antes de ajustar a escala.");return
+        if not self.roi:
+            self.status.set("Selecione a área visual primeiro.");return
+        value=simpledialog.askfloat("Escala SQM","Pixels por SQM medidos na mesma resolução e área visual:",initialvalue=self.px_tile or 54.7,minvalue=4,maxvalue=300,parent=self.win)
+        if value is None or not np.isfinite(value):return
+        self.px_tile=float(value);self.valid=False;self.latest_frame=None;self.raw_frame=None
+        self.save_profile()
+        self.status.set(f"Escala manual: {value:.1f}px/SQM. Confirme com um movimento de teste.")
     def recent_scene(self,max_age=.9):
         sample=self.raw_frame
         if sample is None or self.stop.is_set() or time.monotonic()-sample[0]>max_age:return None
