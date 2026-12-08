@@ -44,6 +44,25 @@ class VisionTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             estimate_calibration(world[100:540,100:650].copy(),world[155:595,155:705].copy())
 
+    def test_consensus_mixed_route(self):
+        world=self.rng.integers(0,256,(1000,1200),dtype=np.uint8)
+        x,y=330,330
+        anchor=world[y:y+440,x:x+550].copy()
+        detected=np.zeros(2,dtype=int)
+        for dx,dy in [(1,0),(0,0),(1,1),(0,0),(-1,0),(0,-1),(-1,0),(0,0)]:
+            x+=dx*55
+            y+=dy*55
+            frame=world[y:y+440,x:x+550].copy()
+            frame[180:220,230:270]=self.rng.integers(0,256,(40,40),dtype=np.uint8)
+            result=estimate_consensus_shift(anchor,frame,54.7)
+            self.assertIsNotNone(result)
+            delta=np.rint(-np.asarray(result[0])/54.7).astype(int)
+            np.testing.assert_array_equal(delta,(dx,dy))
+            detected+=delta
+            np.testing.assert_array_equal(detected,((x-330)//55,(y-330)//55))
+            if dx or dy:anchor=frame
+        np.testing.assert_array_equal(detected,(0,0))
+
     def test_consensus_disagreement(self):
         with patch('sqm_vision.estimate_scene_shift',return_value=((55,0),.9)), patch('sqm_vision.estimate_feature_shift',return_value=((0,55),.9)), patch('sqm_vision.estimate_grid_shift',return_value=((0,0),.9)):
             self.assertIsNone(estimate_consensus_shift(self.scene,self.scene,54.7))
