@@ -1,4 +1,4 @@
-import os, json, time, threading, tkinter as tk
+import os, json, time, tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 import cv2, numpy as np, pyautogui
 
@@ -110,11 +110,11 @@ def estimate_calibration(a,b,guess=None):
 
 class SQMTracker:
     """Relative visual odometry: screen-scene translation calibrated against one SQM."""
-    def __init__(self, root, target, on_position=None, can_reconfigure=None):
-        self.can_reconfigure=can_reconfigure or (lambda: True); self.requires_relocation=False; self.background=False; self.on_position=on_position; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
+    def __init__(self, root, target, can_reconfigure=None):
+        self.can_reconfigure=can_reconfigure or (lambda: True); self.background=False; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
         self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x450")
-        self.stop=threading.Event(); self.thread=None; self.roi=None; self.px_tile=None
-        self.pos=[0,0]; self.last=None; self.lasttime=0; self.frame_change=0; self.frame_time=0; self.latest_frame=None; self.raw_frame=None
+        self.roi=None; self.px_tile=None
+        self.pos=[0,0]; self.last=None
         folder=os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"),"BielHazzard")
         os.makedirs(folder,exist_ok=True)
         self.path=os.path.join(folder,"sqm_profile.json")
@@ -124,8 +124,6 @@ class SQMTracker:
         ttk.Button(self.win,text="1 • Selecionar área visual",command=self.select_roi).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="2 • Calibrar escala (mover exatamente 1 SQM)",command=self.calibrate).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Ajustar escala manualmente (px/SQM)",command=self.manual_scale).pack(fill="x",padx=18,pady=5)
-        ttk.Button(self.win,text="Iniciar leitura contínua",command=self.start).pack(fill="x",padx=18,pady=5)
-        ttk.Button(self.win,text="Parar leitura",command=self.stop_tracking).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Zerar coordenada relativa",command=self.reset).pack(fill="x",padx=18,pady=5)
         self.status=tk.StringVar(value="Perfil não calibrado — selecione ROI e calibre.")
         ttk.Label(self.win,textvariable=self.status,wraplength=520).pack(padx=15,pady=12)
@@ -152,7 +150,6 @@ class SQMTracker:
     def select_roi(self):
         if not self.can_reconfigure():return
         try:
-            if self.thread and self.thread.is_alive():raise RuntimeError('Pare a leitura antes de alterar a área.')
             self.target.activate();time.sleep(.3)
             im=self.screen(); cv2.namedWindow("Selecione viewport do jogo — ENTER confirma",cv2.WINDOW_NORMAL)
             r=cv2.selectROI("Selecione viewport do jogo — ENTER confirma",im,False,False);cv2.destroyAllWindows()
@@ -164,147 +161,63 @@ class SQMTracker:
     def calibrate(self):
         if not self.can_reconfigure():return
         try:
-            if self.thread and self.thread.is_alive():raise RuntimeError('Pare a leitura antes de calibrar.')
             if not self.roi:raise RuntimeError("Selecione a área visual primeiro.")
             messagebox.showinfo("Calibrar","Deixe o personagem parado e confirme. Depois mova manualmente EXATAMENTE um SQM em linha reta durante os próximos quatro segundos e aguarde a captura.",parent=self.win)
             self.target.activate();time.sleep(.3);a=self.crop();time.sleep(4.0);b=self.crop()
             dist,response=estimate_calibration(a,b,self.px_tile)
-            self.px_tile=dist;self.last=b;self.save_profile()
+            self.px_tile=dist;self.invalidate();self.save_profile()
             self.status.set(f"Calibrado: {dist:.1f}px/SQM (correlação {response:.2f}). Leitura relativa pronta.")
         except Exception as e:messagebox.showerror("Calibração SQM",str(e),parent=self.win)
     def manual_scale(self):
         if not self.can_reconfigure():return
-        if self.thread and self.thread.is_alive():
-            self.status.set("Pare a leitura antes de ajustar a escala.");return
         if not self.roi:
             self.status.set("Selecione a área visual primeiro.");return
         value=simpledialog.askfloat("Escala SQM","Pixels por SQM medidos na mesma resolução e área visual:",initialvalue=self.px_tile or 54.7,minvalue=4,maxvalue=300,parent=self.win)
         if value is None or not np.isfinite(value):return
-        self.px_tile=float(value);self.valid=False;self.latest_frame=None;self.raw_frame=None
+        self.px_tile=float(value);self.invalidate()
         self.save_profile()
         self.status.set(f"Escala manual: {value:.1f}px/SQM. Confirme com um movimento de teste.")
-    def recent_scene(self,max_age=.9):
-        sample=self.raw_frame
-        if sample is None or self.stop.is_set() or time.monotonic()-sample[0]>max_age:return None
-        return sample[1]
-    def recent_frame(self,max_age=.9):
-        sample=self.latest_frame
-        if self.stop.is_set() or not self.valid or sample is None or time.monotonic()-sample[0]>max_age:return None
-        return sample[1]
-    def start(self, confirmed=False):
-        if not self.roi or not self.px_tile:messagebox.showwarning("SQM","Faça seleção da área e calibração de 1 SQM.",parent=self.win);return
-        if self.thread and self.thread.is_alive():
-            self.status.set('Leitura contínua já ativa; use Parar para encerrar.');return
-        if self.requires_relocation and not confirmed:
-            self.status.set('Localização anterior perdida. Use Localizar ou zere a origem para uma rota nova.');return
-        if not confirmed and not self.background:
-            self.win.withdraw()
-        if not self.background:
-            try:
-                self.target.activate();time.sleep(.8)
-                if not self.target.isActive:raise RuntimeError('Ative a janela do jogo antes de iniciar.')
-            except Exception as e:
-                self.win.deiconify();self.status.set(str(e));return
-        self.latest_frame=None;self.raw_frame=None;self.valid=False
-        try:self.last=self.crop()
-        except Exception as e:
-            self.status.set('Falha na captura inicial: '+str(e));self.win.deiconify();return
-        self.latest_frame=(time.monotonic(),self.last);self.raw_frame=self.latest_frame
-        self.grace_until=time.monotonic()+6
-        self.stop.clear();self.valid=True;self.requires_relocation=True
-        self.status.set(f'Leitura contínua ativa: SQM {tuple(self.pos)} — caminhe quando quiser; use Parar para encerrar.')
-        self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
-    def loop(self):
-        focus_paused=False
-        uncertain=0
-        uncertain_since=None
-        recovery_streak=0
-        previous_capture=None
-        self.recovery_candidate=None
-        while not self.stop.wait(.12):
-            try:
-                if not self.background and not self.target.isActive:
-                    self.raw_frame=None;self.latest_frame=None
-                    if not focus_paused:
-                        focus_paused=True
-                        self.root.after(0,lambda p=tuple(self.pos):self.status.set(f'SQM {p}: aguardando foco do jogo; não mova o personagem.'))
-                    continue
-                now=self.crop()
-                if focus_paused:
-                    focus_paused=False
-                    if not same_stationary_scene(self.last,now,self.px_tile):
-                        self.valid=False
-                        self.root.after(0,lambda:self.status.set('Cena mudou durante a pausa; confirme a localização.'))
-                    else:
-                        self.root.after(0,lambda:self.status.set('Foco recuperado; cena confirmada.'))
-                self.frame_time=time.monotonic()
-                self.raw_frame=(self.frame_time,now)
-                if previous_capture is not None and not np.array_equal(previous_capture,now):self.frame_change+=1
-                previous_capture=now
-                if not self.valid:
-                    self.latest_frame=None
-                    # Only recover the retained anchor, never infer a path across missing frames.
-                    same=same_stationary_scene(self.last,now,self.px_tile)
-                    candidate=self.recovery_candidate
-                    if not same and candidate is not None and candidate[0]==tuple(self.pos) and candidate[1].shape==now.shape:
-                        same=same_stationary_scene(candidate[1],now,self.px_tile)
-                    recovery_streak=recovery_streak+1 if same else 0
-                    if recovery_streak<3:
-                        self.root.after(0,lambda n=recovery_streak:self.status.set(f'Leitura contínua ativa; posição não confirmada ({n}/3). Retorne à referência ou use Localizar.'))
-                        continue
-                    self.last=now;self.recovery_candidate=None
-                    self.valid=True;uncertain=0;uncertain_since=None;recovery_streak=0
-                    self.root.after(0,lambda p=tuple(self.pos):self.status.set(f'SQM {p}: referência anterior recuperada.'))
-                if np.array_equal(self.last,now):
-                    was_uncertain=uncertain>0
-                    uncertain=0;uncertain_since=None;self.latest_frame=(self.frame_time,now)
-                    if was_uncertain:self.root.after(0,lambda p=tuple(self.pos):self.status.set(f'SQM {p}: referência confirmada; leitura ativa.'))
-                    continue
-                estimate=estimate_consensus_shift(self.last,now,self.px_tile)
-                if estimate is None:
-                    uncertain+=1;self.latest_frame=None
-                    if uncertain_since is None:uncertain_since=time.monotonic()
-                    if time.monotonic()>=getattr(self,'grace_until',0) and time.monotonic()-uncertain_since>=15:self.valid=False
-                    p=tuple(self.pos)
-                    self.root.after(0,lambda p=p,n=uncertain:self.status.set(f'SQM {p}: regiões discordam ({n}); aguardando confirmação.'))
-                    continue
-                shift,response=estimate
-                if not self.valid:continue
-                if not np.isfinite(response) or response<.10:
-                    self.valid=False
-                    self.root.after(0,lambda response=response:self.status.set(f"Baixa confiança visual ({response:.2f}); posição congelada, não inventando SQM."))
-                    continue
-                # Invert scene motion: camera follows avatar, scene translates oppositely.
-                dx=-shift[0]/self.px_tile;dy=-shift[1]/self.px_tile
-                sx=int(round(dx));sy=int(round(dy))
-                if max(abs(dx),abs(dy))>1.65:
-                    self.valid=False;self.latest_frame=None
-                    self.root.after(0,lambda p=tuple(self.pos),x=dx,y=dy:self.status.set(f'SQM {p}: salto visual {x:.2f},{y:.2f}; localização inválida.'))
-                    continue
-                if max(abs(sx),abs(sy))>1 or abs(dx-sx)>.18 or abs(dy-sy)>.18:
-                    self.latest_frame=None
-                    if uncertain_since is None:uncertain_since=time.monotonic()
-                    if time.monotonic()>=getattr(self,'grace_until',0) and time.monotonic()-uncertain_since>=15:self.valid=False
-                    self.root.after(0,lambda p=tuple(self.pos),x=dx,y=dy:self.status.set(f'SQM {p}: deslocamento parcial {x:.2f},{y:.2f}; aguardando estabilização.'))
-                    continue
-                uncertain=0;uncertain_since=None
-                if abs(sx)+abs(sy)>0:
-                    self.last=now
-                    old=tuple(self.pos)
-                    self.pos[0]+=sx;self.pos[1]+=sy
-                    self.latest_frame=(self.frame_time,now)
-                    if self.valid and self.on_position:
-                        new=tuple(self.pos)
-                        self.root.after(0,lambda a=old,b=new:self.on_position(a,b))
-                self.latest_frame=(self.frame_time,now)
-                p=tuple(self.pos);self.root.after(0,lambda p=p,r=response,s=shift:self.status.set(f"SQM relativo estimado: {p} • confiança {r:.2f} • fluxo {s[0]:.1f},{s[1]:.1f}px"))
-            except Exception as e:
-                self.raw_frame=None;self.latest_frame=None;self.valid=False
-                self.root.after(0,lambda e=str(e):self.status.set("Leitura pausada por erro: "+e))
+    @property
+    def calibrated(self):
+        return bool(self.roi and self.px_tile)
+
+    def anchor(self, position, scene):
+        if not self.calibrated or scene.std() < 8:
+            raise ValueError("Selecione a área, calibre 1 SQM e capture um cenário com textura.")
+        self.pos = list(position)
+        self.last = scene
+        self.valid = True
+
+    def invalidate(self):
+        self.valid = False
+        self.last = None
+
+    def confirm_stationary(self, scene):
+        return self.valid and same_stationary_scene(self.last, scene, self.px_tile)
+
+    def displacement(self, before, after):
+        """Return a confirmed step, zero for a stationary scene, or None."""
+        if same_stationary_scene(before, after, self.px_tile):
+            return (0, 0)
+        if before.shape != after.shape:
+            return None
+        estimate = estimate_consensus_shift(before, after, self.px_tile)
+        if estimate is None or estimate[1] < .35:
+            return None
+        delta = tuple(-value / self.px_tile for value in estimate[0])
+        step = tuple(round(value) for value in delta)
+        if max(map(abs, step)) != 1 or any(abs(value - tile) > .18 for value, tile in zip(delta, step)):
+            return None
+        return step
+
     def reset(self):
-        if not self.can_reconfigure():return
-        self.requires_relocation=False;self.valid=False;self.stop.set();self.pos=[0,0];self.save_profile();self.status.set("Origem relativa redefinida para (0,0).")
-    def stop_tracking(self):self.start_pending=False;self.valid=False;self.stop.set();self.status.set("Leitura visual parada.")
+        if not self.can_reconfigure():
+            return
+        self.invalidate()
+        self.pos = [0, 0]
+        self.save_profile()
+        self.status.set("Origem relativa redefinida para (0,0).")
+
     def load_profile(self):
         try:
             d=json.load(open(self.path,encoding="utf8"));self.roi=d.get("roi");self.px_tile=d.get("pixels_per_sqm");self.pos=[0,0]
@@ -313,6 +226,4 @@ class SQMTracker:
         try:json.dump({"roi":self.roi,"pixels_per_sqm":self.px_tile,"relative_position":self.pos,"updated":time.time()},open(self.path,"w",encoding="utf8"),indent=2)
         except:pass
     def close(self):
-        if not self.can_reconfigure():
-            self.win.withdraw();return
-        self.start_pending=False;self.valid=False;self.stop.set();self.win.destroy()
+        self.win.withdraw()

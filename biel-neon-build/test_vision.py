@@ -63,53 +63,39 @@ class VisionTests(unittest.TestCase):
             if dx or dy:anchor=frame
         np.testing.assert_array_equal(detected,(0,0))
 
-    def test_tracker_loop_recover_anchor(self):
-        from unittest.mock import Mock
+    def test_snapshots_keep_anchor_until_complete_step(self):
         from sqm_vision import SQMTracker
-        tracker=SQMTracker.__new__(SQMTracker)
-        tracker.last=self.scene.copy()
-        tracker.pos=[4,7]
-        tracker.px_tile=32
-        tracker.valid=False
-        tracker.background=True
-        tracker.frame_change=0
-        tracker.stop=Mock()
-        tracker.stop.wait.side_effect=[False]*5+[True]
-        unrelated=self.rng.integers(0,256,self.scene.shape,dtype=np.uint8)
-        tracker.crop=Mock(side_effect=[self.scene.copy(),unrelated,self.scene.copy(),self.scene.copy(),self.scene.copy()])
-        tracker.root=Mock()
-        tracker.root.after.side_effect=lambda delay,callback:callback()
-        tracker.status=Mock()
-        tracker.on_position=Mock()
-        tracker.loop()
-        self.assertTrue(tracker.valid)
-        self.assertEqual(tracker.pos,[4,7])
-        tracker.on_position.assert_not_called()
-        self.assertIsNotNone(tracker.latest_frame)
+        world = self.rng.integers(0, 256, (800, 1000), dtype=np.uint8)
+        tracker = SQMTracker.__new__(SQMTracker)
+        tracker.roi = [0, 0, 550, 440]
+        tracker.px_tile = 54.7
 
-    def test_tracker_loop_partial_and_complete(self):
-        from unittest.mock import Mock
+        def scene(offset):
+            return world[100:540, 100+offset:650+offset].copy()
+
+        tracker.anchor((0, 0), scene(0))
+        self.assertTrue(tracker.confirm_stationary(scene(0)))
+        self.assertIsNone(tracker.displacement(tracker.last, scene(20)))
+        self.assertIsNone(tracker.displacement(tracker.last, scene(35)))
+        self.assertEqual(tracker.displacement(tracker.last, scene(55)), (1, 0))
+        self.assertEqual(tracker.pos, [0, 0])
+        tracker.anchor((1, 0), scene(55))
+        self.assertTrue(tracker.confirm_stationary(scene(55)))
+        self.assertFalse(tracker.confirm_stationary(scene(0)))
+        self.assertEqual(tracker.displacement(tracker.last, scene(55)), (0, 0))
+
+    def test_snapshot_rejects_unrelated_terrain(self):
         from sqm_vision import SQMTracker
-        world=self.rng.integers(0,256,(800,1000),dtype=np.uint8)
-        tracker=SQMTracker.__new__(SQMTracker)
-        tracker.last=world[100:540,100:650].copy()
-        tracker.pos=[0,0]
-        tracker.px_tile=54.7
-        tracker.valid=True
-        tracker.background=True
-        tracker.frame_change=0
-        tracker.stop=Mock()
-        tracker.stop.wait.side_effect=[False]*4+[True]
-        tracker.crop=Mock(side_effect=[world[100:540,100+d:650+d].copy() for d in (20,35,55,55)])
-        tracker.root=Mock()
-        tracker.root.after.side_effect=lambda delay,callback:callback()
-        tracker.status=Mock()
-        tracker.on_position=Mock()
-        tracker.loop()
-        self.assertTrue(tracker.valid)
-        self.assertEqual(tracker.pos,[1,0])
-        tracker.on_position.assert_called_once_with((0,0),(1,0))
-        self.assertIsNotNone(tracker.latest_frame)
+        tracker = SQMTracker.__new__(SQMTracker)
+        tracker.roi = [0, 0, 256, 256]
+        tracker.px_tile = 32
+        tracker.anchor((4, 7), self.scene)
+        unrelated = self.rng.integers(0, 256, self.scene.shape, dtype=np.uint8)
+        self.assertFalse(tracker.confirm_stationary(unrelated))
+        self.assertIsNone(tracker.displacement(tracker.last, unrelated))
+        tracker.invalidate()
+        self.assertFalse(tracker.confirm_stationary(self.scene))
+        self.assertEqual(tracker.pos, [4, 7])
 
     def test_consensus_partial_then_complete(self):
         world=self.rng.integers(0,256,(800,1000),dtype=np.uint8)
