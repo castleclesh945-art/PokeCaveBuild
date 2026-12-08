@@ -5,6 +5,7 @@ class TileMap:
     def __init__(self):
         self.edges = {}
         self.blocked = {}
+        self.pending = {}
         self.stands = []
 
     def observe(self, previous, current):
@@ -13,9 +14,24 @@ class TileMap:
             return False
         if max(abs(x-y) for x,y in zip(a,b)) != 1:
             return False
+        self.pending.get(a,set()).discard(b)
+        self.pending.get(b,set()).discard(a)
         self.edges.setdefault(a,set()).add(b)
         self.edges.setdefault(b,set()).add(a)
         self.blocked.pop((a,b),None)
+        return True
+
+    def suggest(self, origin, destination):
+        a, b = tuple(origin), tuple(destination)
+        if len(a) != 2 or len(b) != 2 or any(type(v) is not int for v in a+b):
+            return False
+        if sum(abs(x-y) for x,y in zip(a,b)) != 1:
+            return False
+        self.edges.setdefault(a,set())
+        self.edges.setdefault(b,set())
+        if b not in self.edges[a]:
+            self.pending.setdefault(a,set()).add(b)
+            self.pending.setdefault(b,set()).add(a)
         return True
 
     def add_stand(self, position):
@@ -41,7 +57,7 @@ class TileMap:
                     result.append(p)
                     p = parent[p]
                 return result[::-1]
-            for n in sorted(self.edges.get(p,())):
+            for n in sorted(self.edges.get(p,set()) | self.pending.get(p,set())):
                 if n not in parent and self.blocked.get((p,n),0)<=now:
                     parent[n] = p
                     queue.append(n)
@@ -74,4 +90,4 @@ class TileMap:
         return tuple(position) == self.stands[index]
 
     def export(self):
-        return {"nodes":[list(p) for p in self.edges],"edges":[[list(a),list(b)] for a,ns in self.edges.items() for b in ns],"stands":[list(p) for p in self.stands]}
+        return {"nodes":[list(p) for p in self.edges],"edges":[[list(a),list(b)] for a,ns in self.edges.items() for b in ns],"stands":[list(p) for p in self.stands],"pending":[[list(a),list(b)] for a,ns in self.pending.items() for b in ns if a<b]}

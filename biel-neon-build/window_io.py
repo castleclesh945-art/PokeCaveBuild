@@ -1,4 +1,5 @@
 import ctypes
+import time
 from ctypes import wintypes
 import numpy as np
 
@@ -43,4 +44,7 @@ def press_window(target,direction):
     scan=win32api.MapVirtualKey(vk,0)
     param=1|(scan<<16)|(1<<24)
     win32gui.PostMessage(hwnd,win32con.WM_KEYDOWN,vk,param)
-    win32gui.PostMessage(hwnd,win32con.WM_KEYUP,vk,param|(1<<30)|(1<<31))
+    try:
+        time.sleep(.065)
+    finally:
+        win32gui.PostMessage(hwnd,win32con.WM_KEYUP,vk,param|(1<<30)|(1<<31))

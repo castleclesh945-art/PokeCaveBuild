@@ -359,15 +359,24 @@ class App:
    if ok:self.visual_refs[p]=variants+[base64.b64encode(buf.tobytes()).decode('ascii')]
   except Exception:pass
  def record_step(self,previous,current,scene):
-  if not self.tilemap.observe(previous,current):
-   raise ValueError('Deslocamento SQM não confirmado.')
+  delta=tuple(b-a for a,b in zip(previous,current))
+  distance=max(map(abs,delta))
+  direction=tuple(value//distance for value in delta)
+  if distance==1:
+   self.tilemap.observe(previous,current)
+  else:
+   self.append_waypoint(previous)
+   for index in range(distance):
+    start=tuple(p+index*d for p,d in zip(previous,direction))
+    end=tuple(p+d for p,d in zip(start,direction))
+    self.tilemap.suggest(start,end)
+   self.append_waypoint(current)
   self.remember_tile(current,scene)
-  direction=tuple(b-a for a,b in zip(previous,current))
   last=getattr(self,'record_direction',None)
   if last is not None and last!=direction and self.auto_save.get():
    self.append_waypoint(previous)
   self.record_direction=direction
-  self.record_steps=getattr(self,'record_steps',0)+1
+  self.record_steps=getattr(self,'record_steps',0)+distance
   if self.record_steps>=max(1,self.interval.get()):
    self.append_waypoint(current)
    self.record_steps=0
@@ -423,7 +432,7 @@ class App:
     current=tuple(a+b for a,b in zip(previous,delta))
     self.record_step(previous,current,scene)
     tracker.anchor(current,scene)
-    self.record_total_steps+=1
+    self.record_total_steps+=max(map(abs,delta))
   except Exception as e:
    problem=str(e)
   if problem is None:
@@ -495,6 +504,8 @@ class App:
   if self.closing or self.running or (self.worker and self.worker.is_alive()):return
   if self.recording:messagebox.showwarning('Rota','Finalize a gravação antes de iniciar.');return
   if any('position' not in a for a in self.route):messagebox.showwarning('SQM','A rota contém ações sem coordenadas.');return
+  if len({tuple(a['position']) for a in self.route})<2 and all(a['type']=='waypoint' for a in self.route):
+   messagebox.showwarning('Rota','A gravação só tem um SQM. Grave até que a lista mostre pelo menos dois destinos.');return
   try:
    self.capture_position()
   except Exception as e:
@@ -513,6 +524,14 @@ class App:
    candidate=delta
    if time.monotonic()>=deadline:return None,scene
   return None,None
+ def send_step(self,direction):
+  if self.target.isActive:
+   pyautogui.keyDown(direction)
+   try:self.stop_event.wait(.065)
+   finally:pyautogui.keyUp(direction)
+  else:
+   from window_io import press_window
+   press_window(self.target,direction)
  def play(self):
   tracker=self.tracker
   try:
@@ -561,13 +580,23 @@ class App:
       if self.stop_event.is_set() or not self.pause_event.is_set() or not self.lure_hold.is_set():continue
       if not self.window_ready():continue
       if probing:explored.add((p,n))
-      if self.background:
-       from window_io import press_window
-       press_window(self.target,direction)
-      else:pyautogui.press(direction)
+      sent_in_background=not self.target.isActive
+      self.send_step(direction)
       if self.stop_event.wait(self.run_delay):break
       try:actual,after=self.verify_move(before)
       except Exception:actual,after=None,None
+      if actual==(0,0) and sent_in_background and not self.stop_event.is_set() and self.pause_event.is_set() and self.lure_hold.is_set():
+       try:self.target.activate()
+       except Exception:pass
+       if self.target.isActive:
+        try:
+         retry_frame=tracker.crop()
+         if tracker.confirm_stationary(retry_frame):
+          self.root.after(0,lambda:self.status.set('Comando em segundo plano sem resposta. Tentando com o jogo em foco.'))
+          self.send_step(direction)
+          actual,after=self.verify_move(retry_frame)
+         else:actual=None
+        except Exception:actual=None
       if actual is None:
        tracker.invalidate()
        continue
@@ -629,6 +658,8 @@ class App:
     graph.edges.setdefault(tuple(node),set())
    for a,b in d['map']['edges']:
     if not graph.observe(a,b):raise ValueError('Conexão inválida')
+   for a,b in d['map'].get('pending',[]):
+    if not graph.suggest(a,b):raise ValueError('Conexão pendente inválida')
    checked=[]
    for a in d['actions']:
     pos=tuple(a['position'])

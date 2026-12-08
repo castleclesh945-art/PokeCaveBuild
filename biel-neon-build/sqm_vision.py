@@ -47,12 +47,12 @@ def estimate_feature_shift(previous,current,tile):
     if not np.all(np.isfinite(shift)):return None
     return tuple(shift),float(n/len(d))
 
-def estimate_grid_shift(previous,current,tile):
+def estimate_grid_shift(previous,current,tile,span=1):
     """Compare overlapping terrain patches at grid-aligned offsets.
     Reject ambiguous repeated terrain and require independent patch agreement."""
     h,w=current.shape
     if previous.shape!=current.shape or tile<4:return None
-    step=int(round(tile))
+    step=int(round(tile*span))
     radius=max(8,int(tile*.45))
     votes=[]
     for y in np.linspace(step+radius,h-step-radius-1,4).astype(int):
@@ -72,7 +72,9 @@ def estimate_grid_shift(previous,current,tile):
     best=max(([v for v in votes if np.hypot(v[0]-a[0],v[1]-a[1])<=max(2,tile*.10)] for a in votes),key=len)
     if len(best)<5 or len(best)/len(votes)<.75:return None
     if len(set((v[2]>=w/2,v[3]>=h/2) for v in best))<3:return None
-    return tuple(np.median([v[:2] for v in best],axis=0)),float(np.median([v[4] for v in best]))
+    confidence=float(np.median([v[4] for v in best]))
+    if span>1 and (len(best)<8 or confidence<.86):return None
+    return tuple(np.median([v[:2] for v in best],axis=0)),confidence
 
 def estimate_consensus_shift(previous,current,tile):
     votes=[v for v in (estimate_scene_shift(previous,current,tile),
@@ -227,7 +229,18 @@ class SQMTracker:
                     return (0, 0)
                 if max(map(abs, step)) == 1 and all(abs(value - cell) <= .18 for value, cell in zip(delta, step)):
                     return step
-        return self.displacement(before, after)
+        adjacent = self.displacement(before, after)
+        if adjacent is not None:
+            return adjacent
+        wide = estimate_grid_shift(before, after, tile, span=3)
+        if wide is None:
+            return None
+        delta = tuple(-value / tile for value in wide[0])
+        count = tuple(round(value) for value in delta)
+        if 2 <= max(map(abs, count)) <= 3 and min(map(abs, count)) == 0:
+            if all(abs(value - cell) <= .14 for value, cell in zip(delta, count)):
+                return count
+        return None
 
     def reset(self):
         if not self.can_reconfigure():

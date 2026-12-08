@@ -94,7 +94,49 @@ class VisionTests(unittest.TestCase):
             for before, after in zip(scenes, scenes[1:]):
                 self.assertEqual(tracker.recording_displacement(before, after), (1, 0))
             self.assertEqual(tracker.recording_displacement(scenes[0], scenes[0]), (0, 0))
-        self.assertIsNone(tracker.recording_displacement(scenes[0], scenes[2]))
+        self.assertEqual(tracker.recording_displacement(scenes[0], scenes[2]), (2, 0))
+
+    def test_route_records_and_replays_skipped_cardinal_frames(self):
+        from threading import Event
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from navigation import TileMap
+        from pokecave import App
+        from sqm_vision import SQMTracker
+        app = App.__new__(App)
+        app.route = []
+        app.tilemap = TileMap()
+        app.render = Mock()
+        app.remember_tile = Mock()
+        app.auto_save = SimpleNamespace(get=lambda: True)
+        app.interval = SimpleNamespace(get=lambda: 5)
+        app.append_waypoint((0, 0))
+        app.record_step((0, 0), (3, 0), self.scene)
+        app.record_step((3, 0), (3, 1), self.scene)
+        app.append_waypoint((3, 1))
+        self.assertEqual([a['position'] for a in app.route], [[0, 0], [3, 0], [3, 1]])
+        self.assertEqual(app.tilemap.edges[(0, 0)], set())
+        self.assertEqual(app.tilemap.path((0, 0), (3, 1)), [(0, 0), (1, 0), (2, 0), (3, 0), (3, 1)])
+        app.tracker = SQMTracker.__new__(SQMTracker)
+        app.tracker.roi = [0, 0, 256, 256]
+        app.tracker.px_tile = 32
+        app.tracker.anchor((0, 0), self.scene)
+        app.tracker.crop = Mock(return_value=self.scene)
+        app.target = SimpleNamespace(isActive=True)
+        app.window_ready = lambda: True
+        app.stop_event, app.pause_event, app.lure_hold = Event(), Event(), Event()
+        app.pause_event.set()
+        app.lure_hold.set()
+        app.run_delay, app.run_repeat, app.run_correct = 0, False, True
+        app.status = Mock()
+        app.root = SimpleNamespace(after=lambda delay, callback: callback())
+        app.send_step = Mock()
+        app.verify_move = Mock(side_effect=[((1, 0), self.scene)] * 3 + [((0, 1), self.scene)])
+        app.play()
+        self.assertEqual([call.args[0] for call in app.send_step.call_args_list], ['right', 'right', 'right', 'down'])
+        self.assertEqual(app.tracker.pos, [3, 1])
+        self.assertIn((1, 0), app.tilemap.edges[(0, 0)])
+        self.assertEqual(app.tilemap.export()['pending'], [])
 
     def test_snapshot_rejects_unrelated_terrain(self):
         from sqm_vision import SQMTracker
