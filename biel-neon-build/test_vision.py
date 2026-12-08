@@ -63,6 +63,30 @@ class VisionTests(unittest.TestCase):
             if dx or dy:anchor=frame
         np.testing.assert_array_equal(detected,(0,0))
 
+    def test_tracker_loop_partial_and_complete(self):
+        from unittest.mock import Mock
+        from sqm_vision import SQMTracker
+        world=self.rng.integers(0,256,(800,1000),dtype=np.uint8)
+        tracker=SQMTracker.__new__(SQMTracker)
+        tracker.last=world[100:540,100:650].copy()
+        tracker.pos=[0,0]
+        tracker.px_tile=54.7
+        tracker.valid=True
+        tracker.background=True
+        tracker.frame_change=0
+        tracker.stop=Mock()
+        tracker.stop.wait.side_effect=[False]*4+[True]
+        tracker.crop=Mock(side_effect=[world[100:540,100+d:650+d].copy() for d in (20,35,55,55)])
+        tracker.root=Mock()
+        tracker.root.after.side_effect=lambda delay,callback:callback()
+        tracker.status=Mock()
+        tracker.on_position=Mock()
+        tracker.loop()
+        self.assertTrue(tracker.valid)
+        self.assertEqual(tracker.pos,[1,0])
+        tracker.on_position.assert_called_once_with((0,0),(1,0))
+        self.assertIsNotNone(tracker.latest_frame)
+
     def test_consensus_partial_then_complete(self):
         world=self.rng.integers(0,256,(800,1000),dtype=np.uint8)
         anchor=world[100:540,100:650].copy()
