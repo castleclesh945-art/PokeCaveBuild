@@ -89,10 +89,8 @@ def same_stationary_scene(previous,current,tile):
     if min(previous.std(),current.std())<8:return False
     if np.array_equal(previous,current):return True
     similarity=float(cv2.matchTemplate(current,previous,cv2.TM_CCOEFF_NORMED)[0,0])
-    if not np.isfinite(similarity) or similarity<.97:return False
-    motion=estimate_scene_shift(previous,current,tile)
-    if motion is None:motion=estimate_feature_shift(previous,current,tile)
-    if motion is None:motion=estimate_grid_shift(previous,current,tile)
+    if not np.isfinite(similarity) or similarity<.90:return False
+    motion=estimate_consensus_shift(previous,current,tile)
     return bool(motion is not None and motion[1]>=.35 and max(map(abs,motion[0]))<=tile*.08)
 
 class SQMTracker:
@@ -238,18 +236,7 @@ class SQMTracker:
                 previous_capture=now
                 if not self.valid:
                     # Only recover the retained anchor, never infer a path across missing frames.
-                    same=False
-                    if self.last is not None and self.last.shape==now.shape:
-                        if np.array_equal(self.last,now):
-                            same=True
-                        elif self.last.std()>=8 and now.std()>=8:
-                            similarity=float(cv2.matchTemplate(now,self.last,cv2.TM_CCOEFF_NORMED)[0,0])
-                            motion=estimate_scene_shift(self.last,now,self.px_tile)
-                            if motion is None:motion=estimate_feature_shift(self.last,now,self.px_tile)
-                            if motion is None:motion=estimate_grid_shift(self.last,now,self.px_tile)
-                            if motion is not None:
-                                delta,confidence=motion
-                                same=bool(np.isfinite(similarity) and similarity>=.97 and confidence>=.35 and max(abs(delta[0]),abs(delta[1]))<=self.px_tile*.08)
+                    same=same_stationary_scene(self.last,now,self.px_tile)
                     candidate=self.recovery_candidate
                     if not same and candidate is not None and candidate[0]==tuple(self.pos) and candidate[1].shape==now.shape:
                         ref=candidate[1]
