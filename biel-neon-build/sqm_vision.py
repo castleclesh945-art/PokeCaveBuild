@@ -192,7 +192,6 @@ class SQMTracker:
         if self.stop.is_set() or not self.valid or sample is None or time.monotonic()-sample[0]>max_age:return None
         return sample[1]
     def start(self, confirmed=False):
-        if getattr(self,'start_pending',False):return
         if not self.roi or not self.px_tile:messagebox.showwarning("SQM","Faça seleção da área e calibração de 1 SQM.",parent=self.win);return
         if self.thread and self.thread.is_alive():
             self.status.set('Leitura contínua já ativa; use Parar para encerrar.');return
@@ -207,16 +206,11 @@ class SQMTracker:
             except Exception as e:
                 self.win.deiconify();self.status.set(str(e));return
         self.latest_frame=None;self.raw_frame=None;self.valid=False
-        self.status.set('Preparando leitura: aguarde 6 segundos com o personagem parado.')
-        self.start_pending=True
-        self.root.after(6000,self.finish_start)
-    def finish_start(self):
-        if not getattr(self,'start_pending',False):return
-        self.start_pending=False
         try:self.last=self.crop()
         except Exception as e:
             self.status.set('Falha na captura inicial: '+str(e));self.win.deiconify();return
         self.latest_frame=(time.monotonic(),self.last);self.raw_frame=self.latest_frame
+        self.grace_until=time.monotonic()+6
         self.stop.clear();self.valid=True;self.requires_relocation=True
         self.status.set(f'Leitura contínua ativa: SQM {tuple(self.pos)} — caminhe quando quiser; use Parar para encerrar.')
         self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
@@ -270,7 +264,7 @@ class SQMTracker:
                 if estimate is None:
                     uncertain+=1;self.latest_frame=None
                     if uncertain_since is None:uncertain_since=time.monotonic()
-                    if time.monotonic()-uncertain_since>=15:self.valid=False
+                    if time.monotonic()>=getattr(self,'grace_until',0) and time.monotonic()-uncertain_since>=15:self.valid=False
                     p=tuple(self.pos)
                     self.root.after(0,lambda p=p,n=uncertain:self.status.set(f'SQM {p}: regiões discordam ({n}); aguardando confirmação.'))
                     continue
@@ -290,7 +284,7 @@ class SQMTracker:
                 if max(abs(sx),abs(sy))>1 or abs(dx-sx)>.18 or abs(dy-sy)>.18:
                     self.latest_frame=None
                     if uncertain_since is None:uncertain_since=time.monotonic()
-                    if time.monotonic()-uncertain_since>=15:self.valid=False
+                    if time.monotonic()>=getattr(self,'grace_until',0) and time.monotonic()-uncertain_since>=15:self.valid=False
                     self.root.after(0,lambda p=tuple(self.pos),x=dx,y=dy:self.status.set(f'SQM {p}: deslocamento parcial {x:.2f},{y:.2f}; aguardando estabilização.'))
                     continue
                 uncertain=0;uncertain_since=None
@@ -309,7 +303,7 @@ class SQMTracker:
                 self.root.after(0,lambda e=str(e):self.status.set("Leitura pausada por erro: "+e))
     def reset(self):
         if not self.can_reconfigure():return
-        self.start_pending=False;self.requires_relocation=False;self.valid=False;self.stop.set();self.pos=[0,0];self.save_profile();self.status.set("Origem relativa redefinida para (0,0).")
+        self.requires_relocation=False;self.valid=False;self.stop.set();self.pos=[0,0];self.save_profile();self.status.set("Origem relativa redefinida para (0,0).")
     def stop_tracking(self):self.start_pending=False;self.valid=False;self.stop.set();self.status.set("Leitura visual parada.")
     def load_profile(self):
         try:
