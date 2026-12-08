@@ -526,9 +526,9 @@ class App:
   return None,None
  def send_step(self,direction):
   if self.target.isActive:
-   pyautogui.keyDown(direction)
+   pyautogui.keyDown(direction,_pause=False)
    try:self.stop_event.wait(.065)
-   finally:pyautogui.keyUp(direction)
+   finally:pyautogui.keyUp(direction,_pause=False)
   else:
    from window_io import press_window
    press_window(self.target,direction)
