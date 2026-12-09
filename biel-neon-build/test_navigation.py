@@ -35,6 +35,19 @@ class NavigationTests(unittest.TestCase):
         m.observe((0,0),step)
         self.assertEqual(m.path((0,0),step),[(0,0),step])
 
+    def test_route_entry_uses_the_nearest_confirmed_connection(self):
+        m = TileMap()
+        route = [(0, 0), (1, 0), (2, 0), (1, 0)]
+        m.observe((0, 0), (1, 0))
+        m.observe((1, 0), (2, 0))
+        m.observe((2, 1), (2, 0))
+        m.suggest((2, 1), (1, 1))
+        m.observe((1, 1), (1, 0))
+        self.assertEqual(m.route_entry((2, 1), route), 2)
+        self.assertEqual(m.route_entry((1, 0), route), 1)
+        m.block((2, 1), (2, 0))
+        self.assertIsNone(m.route_entry((2, 1), route))
+
     def test_attempted_frontier_excluded(self):
         m=TileMap()
         first,_=m.exploration_step((0,0),(3,0),set())
