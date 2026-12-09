@@ -116,7 +116,7 @@ class SQMTracker:
         self.can_reconfigure=can_reconfigure or (lambda: True); self.background=False; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
         self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x450")
         self.roi=None; self.px_tile=None
-        self.pos=[0,0]; self.last=None
+        self.pos=[0,0]; self.last=None; self.recording_candidate=None
         folder=os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"),"BielHazzard")
         os.makedirs(folder,exist_ok=True)
         self.path=os.path.join(folder,"sqm_profile.json")
@@ -194,6 +194,7 @@ class SQMTracker:
     def invalidate(self):
         self.valid = False
         self.last = None
+        self.recording_candidate = None
 
     def confirm_stationary(self, scene):
         return self.valid and same_stationary_scene(self.last, scene, self.px_tile)
