@@ -233,6 +233,23 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(reached, [(0, 1), (1, 0), (2, 0)])
         self.assertEqual(app.tracker.pos, [2, 0])
 
+        # A new execution starts off-route at a mapped point.
+        position[:] = [0, 1]
+        app.tracker.anchor(position, frame())
+        reached.clear()
+        commands = iter([('pageup', (1, 0)), ('right', (2, 0))])
+
+        def resume_move(direction):
+            expected, destination = next(commands)
+            self.assertEqual(direction, expected)
+            position[:] = destination
+            reached.append(destination)
+
+        app.send_step = resume_move
+        app.play()
+        self.assertEqual(reached, [(1, 0), (2, 0)])
+        self.assertEqual(app.tracker.pos, [2, 0])
+
     def test_known_route_point_can_be_confirmed_when_visual_match_fails(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
