@@ -545,13 +545,18 @@ class App:
   deadline=time.monotonic()+1.5
   candidate=None
   tracker.recording_candidate=None
-  while not self.stop_event.wait(.05):
+  while not self.stop_event.is_set():
+   frame_started=time.monotonic()
    scene=tracker.crop()
    delta=tracker.recording_displacement(before,scene,allow_gap=False)
+   now=time.monotonic()
    if delta is not None and candidate==delta:
-    if delta!=(0,0) or time.monotonic()>=deadline:return delta,scene
+    if delta!=(0,0) or now>=deadline:return delta,scene
    candidate=delta
-   if time.monotonic()>=deadline:return None,scene
+   if now>=deadline:return None,scene
+   # Count capture and analysis time toward the interval between observations.
+   if self.stop_event.wait(max(0,min(deadline,frame_started+.025)-now)):
+    break
   return None,None
  def send_step(self,direction):
   if self.target.isActive:
