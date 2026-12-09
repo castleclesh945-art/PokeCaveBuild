@@ -257,8 +257,15 @@ class App:
   canvas.pack(fill='both',expand=True)
   legend=tk.Label(window,text='Azul: trajeto gravado   •   Verde: posição confirmada   •   Amarelo: próximo destino',bg=PANEL,fg=TXT,pady=8)
   legend.pack(fill='x')
+  overlay=tk.BooleanVar(value=False)
+  tk.Checkbutton(window,text='Pintar sobre a leitura (área centrada no +)',variable=overlay,
+                 bg=PANEL,fg=TXT,selectcolor=BG,activebackground=PANEL,activeforeground=TXT).pack(fill='x')
+  preview_source=None
+  preview_size=None
+  preview_image=None
 
   def draw():
+   nonlocal preview_source,preview_size,preview_image
    if not window.winfo_exists():return
    canvas.delete('all')
    route=[tuple(action['position']) for action in list(self.route) if 'position' in action]
@@ -271,13 +278,27 @@ class App:
    if not route:
     canvas.create_text(width/2,height/2,text='Grave ou carregue uma rota para ver o trajeto.',fill=TXT)
    else:
-    min_x,min_y=map(min,zip(*points))
-    max_x,max_y=map(max,zip(*points))
-    scale=min(40,max(1,width-48)/max(1,max_x-min_x),max(1,height-48)/max(1,max_y-min_y))
+    scene=tracker.last if overlay.get() and player is not None else None
+    if scene is not None and tracker.px_tile:
+     from PIL import Image,ImageTk
+     h,w=scene.shape
+     zoom=min(max(1,width)/w,max(1,height)/h)
+     size=(max(1,round(w*zoom)),max(1,round(h*zoom)))
+     if preview_source is not scene or preview_size!=size:
+      preview_image=ImageTk.PhotoImage(Image.fromarray(scene).resize(size,Image.Resampling.NEAREST))
+      preview_source,preview_size=scene,size
+     canvas.create_image(width/2,height/2,image=preview_image)
+     center_x,center_y=player
+     scale=tracker.px_tile*zoom
+    else:
+     min_x,min_y=map(min,zip(*points))
+     max_x,max_y=map(max,zip(*points))
+     center_x,center_y=(min_x+max_x)/2,(min_y+max_y)/2
+     scale=min(40,max(1,width-48)/max(1,max_x-min_x),max(1,height-48)/max(1,max_y-min_y))
 
     def screen(point):
-     return (width/2+(point[0]-(min_x+max_x)/2)*scale,
-             height/2+(point[1]-(min_y+max_y)/2)*scale)
+     return (width/2+(point[0]-center_x)*scale,
+             height/2+(point[1]-center_y)*scale)
 
     for start,end in zip(route,route[1:]):
      if start==end:continue
