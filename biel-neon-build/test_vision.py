@@ -233,6 +233,27 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(reached, [(0, 1), (1, 0), (2, 0)])
         self.assertEqual(app.tracker.pos, [2, 0])
 
+    def test_find_route_origin_with_one_obscured_region(self):
+        from types import SimpleNamespace
+        from pokecave import App
+
+        initial = self.scene.copy()
+        obscured = initial.copy()
+        obscured[:128, :128] = self.rng.integers(0, 256, (128, 128), dtype=np.uint8)
+        self.assertLess(cv2.matchTemplate(initial, obscured, cv2.TM_CCOEFF_NORMED)[0, 0], .90)
+        app = App.__new__(App)
+        app.visual_refs = {}
+        app.origin_reference = None
+        app.remember_tile((0, 0), initial)
+        app.remember_tile((1, 0), np.roll(initial, 32, axis=1))
+        app.tracker = SimpleNamespace(crop=lambda: obscured)
+        score, position = app.match_location()
+        self.assertGreaterEqual(score, .90)
+        self.assertEqual(position, (0, 0))
+        unrelated = self.rng.integers(0, 256, initial.shape, dtype=np.uint8)
+        with self.assertRaisesRegex(ValueError, 'Nenhum SQM'):
+            app.match_location(unrelated)
+
     def test_snapshot_rejects_unrelated_terrain(self):
         from sqm_vision import SQMTracker
         tracker = SQMTracker.__new__(SQMTracker)
