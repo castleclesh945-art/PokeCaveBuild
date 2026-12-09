@@ -356,6 +356,51 @@ class VisionTests(unittest.TestCase):
         self.assertTrue(tracker.minimap)
         self.assertEqual(tracker.px_tile,4)
 
+    def test_action_sequence_accepts_game_hotkeys_and_preserves_the_interval(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from action_window import ActionWindow
+
+        actions = ActionWindow.__new__(ActionWindow)
+        actions.recording = False
+        actions.worker = None
+        target = object()
+        actions.get_target = lambda: target
+        actions.commands = SimpleNamespace(get=lambda:'F1 F2 F3')
+        actions.interval = SimpleNamespace(get=lambda:'0,5')
+        actions.input = SimpleNamespace(KEYBOARD_KEYS=['f1','f2','f3','f9'])
+        actions.status = Mock()
+        actions.use_keys()
+        self.assertEqual(actions.events, [(0,'key','f1'),(.5,'key','f2'),(1,'key','f3')])
+        self.assertEqual(actions.length, 1.5)
+        self.assertIs(actions.target, target)
+        actions.commands.get = lambda:'F1 F9'
+        actions.use_keys()
+        self.assertIn('F9',actions.status.set.call_args.args[0])
+        self.assertEqual(len(actions.events),3)
+
+    def test_actions_replay_keys_and_relative_clicks_without_moving_the_route(self):
+        from threading import Event
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from action_window import ActionWindow
+
+        actions = ActionWindow.__new__(ActionWindow)
+        actions.target = SimpleNamespace(left=100,top=150,width=320,height=240,isActive=True)
+        actions.get_target = lambda:actions.target
+        actions.input = Mock()
+        actions.stop_event = Event()
+        actions.events = [(0,'key','f1'),(.4,'click',(30,50,'left'))]
+        actions.length = 1.2
+        actions.closed = False
+        actions.root = SimpleNamespace(after=lambda delay,callback:callback())
+        actions.status = Mock()
+        actions.wait_active = Mock(side_effect=[True,True,False])
+        actions.replay()
+        actions.input.press.assert_called_once_with('f1',_pause=False)
+        actions.input.click.assert_called_once_with(130,200,button='left',_pause=False)
+        self.assertEqual([call.args[0] for call in actions.wait_active.call_args_list[:2]], [0,.4])
+
     def test_calibration_rejects_stationary(self):
         with self.assertRaises(RuntimeError):
             estimate_calibration(self.scene,self.scene.copy())
