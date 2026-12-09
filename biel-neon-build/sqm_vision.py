@@ -241,9 +241,9 @@ class SQMTracker:
             step = tuple(round(value) for value in delta)
             if max(map(abs, step)) == 1 and all(abs(value - cell) <= .12 for value, cell in zip(delta, step)):
                 # A grid-only reading must survive a second frame at the same position.
+                self.recording_candidate = step
                 if step == candidate:
                     return step
-                self.recording_candidate = step
                 return None
         if not allow_gap:
             return None
