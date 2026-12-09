@@ -104,6 +104,7 @@ class App:
   self.btn(routewin,'Remover',self.remove).pack()
   bar=tk.Frame(auxiliary,bg='#030914',highlightbackground=EDGE,highlightthickness=1);bar.pack(fill='x',padx=2,pady=(2,0))
   self.btn(bar,'Detalhes da rota',routewin.deiconify).pack(side='left')
+  self.btn(bar,'Mapa da rota',self.open_route_map).pack(side='left')
   tk.Checkbutton(bar,text='Repetir rota',variable=self.repeat,bg=BG,fg=TXT,selectcolor=PANEL).pack(side='left')
   self.btn(bar,'Pausa / Retomar',self.pause_toggle).pack(side='left')
   return True
@@ -133,6 +134,7 @@ class App:
   self.mode_button=self.btn(center,'Modo: Normal',self.toggle_background);self.mode_button.pack(fill='x',padx=12,pady=4)
   self.btn(center,'Condições — Lure',self.open_conditions).pack(fill='x',padx=12,pady=4)
   self.btn(center,'▶  Iniciar',self.start,'#18e65c').pack(fill='x',padx=12,pady=(18,7))
+  self.btn(center,'Mapa da rota',self.open_route_map).pack(fill='x',padx=12,pady=5)
   self.btn(center,'⌖ Leitura visual de SQM',self.open_sqm,'#ffd45b').pack(fill='x',padx=12,pady=5);self.btn(center,'■  Parar',self.stop,'#8a9ab5').pack(fill='x',padx=12,pady=5);cr=tk.Frame(center,bg='#030b17');cr.pack(fill='x',padx=8,pady=12);self.btn(cr,'⌖ Gravar rota',self.toggle_record).pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⚑ Stand',self.add_stand,'#ffd45b').pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⌫ Limpar',self.clear,'#ff4565').pack(side='left',fill='x',expand=True,padx=3);tk.Label(center,text='F8 alterna gravação; a visão registra os passos. Stand registra SQM.',bg='#030b17',fg='#8aa9c9',justify='center',wraplength=260).pack(pady=8)
   self.count=tk.StringVar(value='Total de Waypoints: 0');tk.Label(right,textvariable=self.count,bg='#030b17',fg='#19baff',font=('Segoe UI',11,'bold')).pack(anchor='w',padx=10,pady=8);self.tree=ttk.Treeview(right,columns=('n','kind','detail','delay'),show='headings',height=9)
   for col,title,width in [('n','#',30),('kind','Tipo',70),('detail','Passo / duração',120),('delay','Delay',55)]:self.tree.heading(col,text=title);self.tree.column(col,width=width,anchor='center')
@@ -241,6 +243,61 @@ class App:
   except (ValueError,tk.TclError):self.lure_streak=0
   self.lure_display.set('Leitura indisponível — caminhada bloqueada' if count is None else f'Correspondências detectadas: {count}')
   self.refresh_lure()
+ def open_route_map(self):
+  existing=getattr(self,'route_map_window',None)
+  if existing is not None and existing.winfo_exists():
+   existing.deiconify()
+   existing.lift()
+   return
+  window=tk.Toplevel(self.root)
+  self.route_map_window=window
+  window.title('Mapa da rota')
+  window.geometry('660x460')
+  canvas=tk.Canvas(window,bg=BG,highlightthickness=0)
+  canvas.pack(fill='both',expand=True)
+  legend=tk.Label(window,text='Azul: trajeto gravado   •   Verde: posição confirmada   •   Amarelo: próximo destino',bg=PANEL,fg=TXT,pady=8)
+  legend.pack(fill='x')
+
+  def draw():
+   if not window.winfo_exists():return
+   canvas.delete('all')
+   route=[tuple(action['position']) for action in list(self.route) if 'position' in action]
+   tracker=self.tracker
+   player=tuple(tracker.pos) if tracker and tracker.valid else None
+   destination=getattr(self,'route_goal',None)
+   points=set(route)
+   if player is not None:points.add(player)
+   width,height=canvas.winfo_width(),canvas.winfo_height()
+   if not route:
+    canvas.create_text(width/2,height/2,text='Grave ou carregue uma rota para ver o trajeto.',fill=TXT)
+   else:
+    min_x,min_y=map(min,zip(*points))
+    max_x,max_y=map(max,zip(*points))
+    scale=min(40,max(1,width-48)/max(1,max_x-min_x),max(1,height-48)/max(1,max_y-min_y))
+
+    def screen(point):
+     return (width/2+(point[0]-(min_x+max_x)/2)*scale,
+             height/2+(point[1]-(min_y+max_y)/2)*scale)
+
+    for start,end in zip(route,route[1:]):
+     if start==end:continue
+     options={} if end in self.tilemap.edges.get(start,()) else {'dash':(4,3)}
+     canvas.create_line(*screen(start),*screen(end),fill=CYAN,width=3,**options)
+    radius=min(5,max(2,scale*.23))
+    for point in set(route):
+     x,y=screen(point)
+     canvas.create_oval(x-radius,y-radius,x+radius,y+radius,fill=CYAN,outline='')
+    if destination in points:
+     x,y=screen(destination)
+     size=radius+6
+     canvas.create_oval(x-size,y-size,x+size,y+size,outline='#ffd45b',width=2)
+    if player is not None:
+     x,y=screen(player)
+     size=radius+3
+     canvas.create_oval(x-size,y-size,x+size,y+size,fill=GREEN,outline=BG,width=2)
+   window.after(200,draw)
+
+  draw()
  def open_sqm(self):
   try:
    from sqm_vision import SQMTracker
@@ -579,6 +636,7 @@ class App:
    while not self.stop_event.is_set():
     for action in actions:
      goal=tuple(action['position'])
+     self.route_goal=goal
      remaining=float(action.get('wait',0)) if action['type']=='stand' else 0
      explored=set();failures={};retry_until=None
      while not self.stop_event.is_set():
@@ -662,6 +720,7 @@ class App:
   except Exception as e:
    self.root.after(0,lambda m=str(e):self.status.set('Rota interrompida: '+m))
   finally:
+   self.route_goal=None
    self.running=False;self.paused=False;self.pause_event.set()
  def pause_toggle(self):
   if not self.running:return
