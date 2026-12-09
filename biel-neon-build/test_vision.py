@@ -373,6 +373,15 @@ class VisionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Nenhum SQM'):
             app.match_location(unrelated)
 
+    def test_stationary_sqm_tolerates_local_animation_but_rejects_motion(self):
+        world = self.rng.integers(0, 256, (480, 560), dtype=np.uint8)
+        first = world[64:384, 64:384].copy()
+        same_tile = first.copy()
+        same_tile[:160, :160] = self.rng.integers(0, 256, (160, 160), dtype=np.uint8)
+        next_tile = world[64:384, 96:416].copy()
+        self.assertTrue(same_stationary_scene(first, same_tile, 32))
+        self.assertFalse(same_stationary_scene(first, next_tile, 32))
+
     def test_snapshot_rejects_unrelated_terrain(self):
         from sqm_vision import SQMTracker
         tracker = SQMTracker.__new__(SQMTracker)
