@@ -96,6 +96,22 @@ class VisionTests(unittest.TestCase):
             self.assertEqual(tracker.recording_displacement(scenes[0], scenes[0]), (0, 0))
         self.assertEqual(tracker.recording_displacement(scenes[0], scenes[2]), (2, 0))
 
+    def test_recording_confirms_grid_only_step_across_frames(self):
+        from sqm_vision import SQMTracker
+
+        tracker = SQMTracker.__new__(SQMTracker)
+        tracker.px_tile = 32
+        world = self.rng.integers(0, 256, (320, 450), dtype=np.uint8)
+        before = world[:, :320].copy()
+        after = world[:, 32:352].copy()
+        with patch('sqm_vision.estimate_scene_shift', return_value=None), \
+             patch.object(tracker, 'displacement', return_value=None):
+            self.assertIsNone(tracker.recording_displacement(before, after))
+            self.assertEqual(tracker.recording_displacement(before, after), (1, 0))
+            self.assertIsNone(tracker.recording_displacement(before, after))
+            self.assertEqual(tracker.recording_displacement(before, before), (0, 0))
+            self.assertIsNone(tracker.recording_displacement(before, after))
+
     def test_route_records_and_replays_skipped_cardinal_frames(self):
         from threading import Event
         from types import SimpleNamespace
