@@ -271,6 +271,25 @@ class VisionTests(unittest.TestCase):
         app.send_step.assert_not_called()
         self.assertEqual(tracker.pos, [2,0])
 
+    def test_minimap_header_finds_the_panel_after_it_moves(self):
+        from sqm_vision import SQMTracker
+
+        header = self.rng.integers(0,256,(13,40),dtype=np.uint8)
+        tracker = SQMTracker.__new__(SQMTracker)
+        tracker.minimap = True
+        tracker.roi = (11,27,82,84)
+        tracker.map_header,tracker.header_offset = header,(2,17)
+        for x,y in ((9,10),(176,139),(214,7),(21,163)):
+            image = np.zeros((280,320),dtype=np.uint8)
+            image[y:y+13,x:x+40] = header
+            image[y+17:y+101,x+2:x+84] = 102
+            tracker.screen = lambda: image
+            self.assertTrue(np.all(tracker.crop()==102))
+            self.assertEqual(tracker.active_roi,(x+2,y+17,82,84))
+        image[22:35,175:215] = header
+        with self.assertRaisesRegex(RuntimeError,'Cabeçalho'):
+            tracker.crop()
+
     def test_calibration_rejects_stationary(self):
         with self.assertRaises(RuntimeError):
             estimate_calibration(self.scene,self.scene.copy())
