@@ -516,9 +516,10 @@ class App:
   tracker=self.tracker
   deadline=time.monotonic()+1.5
   candidate=None
+  tracker.recording_candidate=None
   while not self.stop_event.wait(.05):
    scene=tracker.crop()
-   delta=tracker.displacement(before,scene)
+   delta=tracker.recording_displacement(before,scene,allow_gap=False)
    if delta is not None and candidate==delta:
     if delta!=(0,0) or time.monotonic()>=deadline:return delta,scene
    candidate=delta
