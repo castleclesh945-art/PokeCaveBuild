@@ -96,6 +96,17 @@ class VisionTests(unittest.TestCase):
             self.assertEqual(tracker.recording_displacement(scenes[0], scenes[0]), (0, 0))
         self.assertEqual(tracker.recording_displacement(scenes[0], scenes[2]), (2, 0))
 
+    def test_playback_rejects_a_multi_tile_jump(self):
+        from sqm_vision import SQMTracker
+
+        tracker = SQMTracker.__new__(SQMTracker)
+        tracker.px_tile = 32
+        world = self.rng.integers(0, 256, (320, 640), dtype=np.uint8)
+        before = world[:, :320].copy()
+        after = world[:, 64:384].copy()
+        self.assertEqual(tracker.recording_displacement(before, after), (2, 0))
+        self.assertIsNone(tracker.recording_displacement(before, after, allow_gap=False))
+
     def test_recording_confirms_grid_only_step_across_frames(self):
         from sqm_vision import SQMTracker
 
