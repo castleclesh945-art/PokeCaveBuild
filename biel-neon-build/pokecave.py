@@ -755,8 +755,10 @@ class App:
     if ref is not None and ref.shape==before.shape:
      yield tracker.primary_frame(ref)
 
-  def same(reference,scene):
-   return location_similarity(reference,scene)>=.94 and minimap_step(reference,scene,tracker.px_tile)==(0,0)
+  def stationary_score(reference,scene):
+   if location_similarity(reference,scene)<.94:
+    return False
+   return minimap_step(reference,scene,tracker.px_tile)
 
   earlier=[primary]
   for index in range(1,distance):
@@ -765,8 +767,8 @@ class App:
    if not variants:return None
    earlier.extend(variants)
   for reference in references(destination):
-   if not any(same(reference,scene) for scene in earlier):
-    return lambda screen:same(reference,tracker.primary_frame(screen))
+   if not any(stationary_score(reference,scene) in (None,(0,0)) for scene in earlier):
+    return lambda screen:stationary_score(reference,tracker.primary_frame(screen))==(0,0)
   return None
  def walk_native_segment(self,source,destination,before):
   tracker=self.tracker
