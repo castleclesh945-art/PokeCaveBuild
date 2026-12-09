@@ -723,7 +723,8 @@ class App:
     first=tuple(b-a for a,b in zip(start,mid))
     step=tuple(b-a for a,b in zip(mid,end))
     length=sum(map(abs,first))
-    if 1<=length<3 and sum(map(abs,step))==1 and first==tuple(d*length for d in step) and end in self.tilemap.edges.get(mid,()):
+    limit=8 if getattr(self,'visual_refs',{}).get(end) else 3
+    if 1<=length<limit and sum(map(abs,step))==1 and first==tuple(d*length for d in step) and end in self.tilemap.edges.get(mid,()):
      if all(tuple(a+(i+1)*d for a,d in zip(start,step)) in self.tilemap.edges.get(tuple(a+i*d for a,d in zip(start,step)),()) for i in range(length)):
       result[-1]=action
       continue
@@ -738,27 +739,59 @@ class App:
   if not (0<=px<w and 0<=py<h):
    return None
   return left+x+px,top+y+py
+ def native_segment_landmark(self,source,destination,before):
+  from sqm_vision import location_similarity,minimap_step
+  tracker=self.tracker
+  expected=tuple(b-a for a,b in zip(source,destination))
+  distance=sum(map(abs,expected))
+  direction=tuple(value//distance for value in expected)
+  primary=tracker.primary_frame(before)
+
+  def references(position):
+   variants=self.visual_refs.get(position,())
+   if isinstance(variants,str):variants=[variants]
+   for encoded in variants:
+    ref=self.decode_reference(encoded)
+    if ref is not None and ref.shape==before.shape:
+     yield tracker.primary_frame(ref)
+
+  def same(reference,scene):
+   return location_similarity(reference,scene)>=.94 and minimap_step(reference,scene,tracker.px_tile)==(0,0)
+
+  earlier=[primary]
+  for index in range(1,distance):
+   position=tuple(value+index*delta for value,delta in zip(source,direction))
+   variants=list(references(position))
+   if not variants:return None
+   earlier.extend(variants)
+  for reference in references(destination):
+   if not any(same(reference,scene) for scene in earlier):
+    return lambda screen:same(reference,tracker.primary_frame(screen))
+  return None
  def walk_native_segment(self,source,destination,before):
   tracker=self.tracker
   point=self.native_click_position(source,destination)
   if point is None or not self.target.isActive:return False
   expected=tuple(b-a for a,b in zip(source,destination))
+  distance=sum(map(abs,expected))
+  landmark=self.native_segment_landmark(source,destination,before) if distance>3 else None
+  if distance>3 and landmark is None:return False
   reached=False
-  previous=None
+  previous_match=False
   pyautogui.click(*point,_pause=False)
   try:
-   deadline=time.monotonic()+3
+   deadline=time.monotonic()+max(3,distance*.65)
    while time.monotonic()<deadline and not self.stop_event.wait(.05):
     if not self.pause_event.is_set() or not self.lure_hold.is_set() or not self.target.isActive:
      break
     scene=tracker.crop()
-    step=self.visual_delta_from_anchor(before,scene)
-    if step==expected and previous==step:
+    matches=landmark(scene) if landmark else self.visual_delta_from_anchor(before,scene)==expected
+    if matches and previous_match:
      tracker.anchor(destination,scene)
      self.remember_tile(destination,scene)
      reached=True
      break
-    previous=step
+    previous_match=matches
    return reached
   finally:
    if not reached:
@@ -813,7 +846,7 @@ class App:
       probing=False
       if path and len(path)>1:
        distance=sum(abs(a-b) for a,b in zip(p,goal))
-       if native and not attempted_native and 2<=distance<=3 and len(path)==distance+1 and (p[0]==goal[0] or p[1]==goal[1]):
+       if native and not attempted_native and 2<=distance<=8 and len(path)==distance+1 and (p[0]==goal[0] or p[1]==goal[1]):
         if all(end in self.tilemap.edges.get(start,()) for start,end in zip(path,path[1:])):
          if self.stop_event.is_set() or not self.pause_event.is_set() or not self.lure_hold.is_set():continue
          attempted_native=True
