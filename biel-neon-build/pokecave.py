@@ -410,23 +410,38 @@ class App:
        tracker.anchor(p,scene)
        return True
      elif anchor is not None:
-      step=tracker.displacement(anchor,scene)
+      step=self.visual_delta_from_anchor(anchor,scene)
       if step is not None:
        if self.stop_event.wait(.15):return False
        if not self.pause_event.is_set() or not self.lure_hold.is_set():continue
        scene=tracker.crop()
-       if tracker.displacement(anchor,scene)==step:
-        position=tuple(value+delta for value,delta in zip(previous,step))
-        if position==previous or self.tilemap.observe(previous,position):
-         tracker.anchor(position,scene)
-         self.remember_tile(position,scene)
-         return True
+       if self.visual_delta_from_anchor(anchor,scene)==step and self.anchor_observed_position(previous,step,scene):
+        return True
     else:
      deadline=time.monotonic()+15
    except Exception:
     pass
    if time.monotonic()>=deadline or self.stop_event.wait(.25):return False
   return False
+ def visual_delta_from_anchor(self,anchor,scene):
+  if getattr(self.tracker,'minimap',False):
+   from sqm_vision import minimap_step
+   return minimap_step(anchor,scene,self.tracker.px_tile,span=3)
+  return self.tracker.displacement(anchor,scene)
+ def anchor_observed_position(self,previous,delta,scene):
+  distance=max(map(abs,delta))
+  position=tuple(value+step for value,step in zip(previous,delta))
+  if distance==1:
+   if not self.tilemap.observe(previous,position):return False
+  elif distance>1:
+   direction=tuple(step//distance for step in delta)
+   for index in range(distance):
+    start=tuple(value+index*step for value,step in zip(previous,direction))
+    end=tuple(value+step for value,step in zip(start,direction))
+    if not self.tilemap.suggest(start,end):return False
+  self.tracker.anchor(position,scene)
+  self.remember_tile(position,scene)
+  return True
  def capture_position(self,manual_index=None):
   tracker=self.tracker
   if not tracker or not tracker.calibrated:
@@ -443,13 +458,9 @@ class App:
    except ValueError:
     previous=tuple(tracker.pos)
     if tracker.valid and previous in self.tilemap.edges:
-     delta=tracker.displacement(tracker.last,scene)
-     if delta and delta!=(0,0):
-      position=tuple(value+step for value,step in zip(previous,delta))
-      if self.tilemap.observe(previous,position):
-       tracker.anchor(position,scene)
-       self.remember_tile(position,scene)
-       return scene
+     delta=self.visual_delta_from_anchor(tracker.last,scene)
+     if delta and delta!=(0,0) and self.anchor_observed_position(previous,delta,scene):
+      return scene
     if manual_index is None:raise
     position=tuple(self.route[manual_index]['position'])
     if position not in self.tilemap.edges:raise
