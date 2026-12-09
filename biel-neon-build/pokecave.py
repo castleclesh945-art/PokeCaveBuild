@@ -733,7 +733,7 @@ class App:
  def native_click_position(self,start,end):
   tracker=self.tracker
   left,top,_,_=tracker.rect()
-  x,y,w,h=tracker.roi
+  x,y,w,h=getattr(tracker,'active_roi',None) or tracker.roi
   dx,dy=(b-a for a,b in zip(start,end))
   px,py=round(w/2+dx*tracker.px_tile),round(h/2+dy*tracker.px_tile)
   if not (0<=px<w and 0<=py<h):
