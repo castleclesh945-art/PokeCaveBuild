@@ -233,6 +233,41 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(reached, [(0, 1), (1, 0), (2, 0)])
         self.assertEqual(app.tracker.pos, [2, 0])
 
+    def test_known_route_point_can_be_confirmed_when_visual_match_fails(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from navigation import TileMap
+        from pokecave import App
+        from sqm_vision import SQMTracker
+
+        app = App.__new__(App)
+        tracker = SQMTracker.__new__(SQMTracker)
+        tracker.roi, tracker.px_tile = [0, 0, 256, 256], 32
+        tracker.invalidate()
+        tracker.crop = Mock(return_value=self.scene)
+        app.tracker = tracker
+        app.route = [{'position': [0, 0]}, {'position': [1, 0]}]
+        app.tilemap = TileMap()
+        app.tilemap.observe((0, 0), (1, 0))
+        app.background = False
+        app.root = None
+        app.target = SimpleNamespace(isActive=True, activate=Mock())
+        app.match_location = Mock(side_effect=ValueError('Nenhum SQM'))
+        app.remember_tile = Mock()
+        with patch('pokecave.time.sleep'), patch('pokecave.messagebox.askyesno', side_effect=[False, True, True]) as confirm:
+            with self.assertRaisesRegex(ValueError, 'Nenhum SQM'):
+                app.capture_position()
+            confirm.assert_not_called()
+            with self.assertRaisesRegex(ValueError, 'Localização não confirmada'):
+                app.capture_position(manual_index=0)
+            self.assertFalse(tracker.valid)
+            app.capture_position(manual_index=0)
+            self.assertEqual(tracker.pos, [0, 0])
+            tracker.invalidate()
+            app.capture_position(manual_index=1)
+            self.assertEqual(tracker.pos, [1, 0])
+            app.remember_tile.assert_called_with((1, 0), self.scene)
+
     def test_find_route_origin_with_one_obscured_region(self):
         from types import SimpleNamespace
         from pokecave import App
