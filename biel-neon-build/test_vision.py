@@ -231,6 +231,25 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(tracker.pos, [4,0])
         self.assertEqual(app.tilemap.route_entry(tracker.pos, (a['position'] for a in app.route)), 2)
 
+        # Replay the recorded straight run through the client-native click entry point.
+        position[:] = [0,0]
+        tracker.anchor(position,frame())
+        tracker.rect = lambda: (100,200,500,400)
+        app.run_native = True
+        app.send_step = Mock(side_effect=AssertionError('Unexpected keyboard move'))
+
+        def native_movement(px,py,**kwargs):
+            self.assertEqual((px,py), (199,290))
+            position[:] = [2,0]
+
+        with patch('pokecave.pyautogui') as client_input:
+            client_input.click.side_effect = native_movement
+            app.play()
+            client_input.click.assert_called_once()
+            client_input.press.assert_not_called()
+        app.send_step.assert_not_called()
+        self.assertEqual(tracker.pos, [2,0])
+
     def test_calibration_rejects_stationary(self):
         with self.assertRaises(RuntimeError):
             estimate_calibration(self.scene,self.scene.copy())
