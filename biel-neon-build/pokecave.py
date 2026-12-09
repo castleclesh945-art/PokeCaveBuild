@@ -276,7 +276,8 @@ class App:
  def reset_reference_cache(self):
   if hasattr(self,'ref_cache'):self.ref_cache.clear();self.ref_cache_bytes=0
  def match_location(self,scene=None):
-  import cv2,numpy as np
+  import numpy as np
+  from sqm_vision import location_similarity
   now=self.tracker.crop() if scene is None else scene
   if np.std(now)<8:raise ValueError('Cenário sem textura suficiente.')
   refs=dict(self.visual_refs)
@@ -289,7 +290,7 @@ class App:
    for encoded in variants[:3]:
     ref=self.decode_reference(encoded)
     if ref is None or ref.shape!=now.shape or np.std(ref)<8:continue
-    score=float(cv2.matchTemplate(now,ref,cv2.TM_CCOEFF_NORMED)[0,0])
+    score=location_similarity(ref,now)
     if np.isfinite(score):best=max(best,score)
    if best>=0:scores.append((best,p))
   scores.sort(reverse=True)
