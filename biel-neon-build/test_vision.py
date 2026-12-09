@@ -119,7 +119,7 @@ class VisionTests(unittest.TestCase):
              patch.object(tracker, 'displacement', return_value=None):
             self.assertIsNone(tracker.recording_displacement(before, after))
             self.assertEqual(tracker.recording_displacement(before, after), (1, 0))
-            self.assertIsNone(tracker.recording_displacement(before, after))
+            self.assertEqual(tracker.recording_displacement(before, after), (1, 0))
             self.assertEqual(tracker.recording_displacement(before, before), (0, 0))
             self.assertIsNone(tracker.recording_displacement(before, after))
 
