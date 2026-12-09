@@ -685,6 +685,8 @@ class App:
   except Exception as e:
    messagebox.showwarning('SQM',str(e));return
   self.recording=False
+  native_option=getattr(self.tracker,'native_walk',None)
+  self.run_native=bool(getattr(self.tracker,'minimap',False) and native_option is not None and native_option.get() and not self.background)
   self.running=True;self.paused=False;self.stop_event.clear();self.pause_event.set();self.status.set('Executando rota… F10 interrompe.');self.run_delay=max(0,self.delay.get())/1000;self.run_repeat=bool(self.repeat.get());self.run_correct=bool(self.correct.get());self.worker=threading.Thread(target=self.play,daemon=True);self.worker.start()
  def verify_move(self,before):
   tracker=self.tracker
@@ -712,6 +714,55 @@ class App:
   else:
    from window_io import press_window
    press_window(self.target,direction)
+ def native_waypoints(self,actions):
+  result=[]
+  for action in actions:
+   if len(result)>=2 and all(item['type']=='waypoint' for item in (*result[-2:],action)):
+    start,mid,end=(tuple(item['position']) for item in (*result[-2:],action))
+    first=tuple(b-a for a,b in zip(start,mid))
+    step=tuple(b-a for a,b in zip(mid,end))
+    length=sum(map(abs,first))
+    if 1<=length<3 and sum(map(abs,step))==1 and first==tuple(d*length for d in step) and end in self.tilemap.edges.get(mid,()):
+     if all(tuple(a+(i+1)*d for a,d in zip(start,step)) in self.tilemap.edges.get(tuple(a+i*d for a,d in zip(start,step)),()) for i in range(length)):
+      result[-1]=action
+      continue
+   result.append(action)
+  return result
+ def native_click_position(self,start,end):
+  tracker=self.tracker
+  left,top,_,_=tracker.rect()
+  x,y,w,h=tracker.roi
+  dx,dy=(b-a for a,b in zip(start,end))
+  px,py=round(w/2+dx*tracker.px_tile),round(h/2+dy*tracker.px_tile)
+  if not (0<=px<w and 0<=py<h):
+   return None
+  return left+x+px,top+y+py
+ def walk_native_segment(self,source,destination,before):
+  tracker=self.tracker
+  point=self.native_click_position(source,destination)
+  if point is None or not self.target.isActive:return False
+  expected=tuple(b-a for a,b in zip(source,destination))
+  reached=False
+  previous=None
+  pyautogui.click(*point,_pause=False)
+  try:
+   deadline=time.monotonic()+3
+   while time.monotonic()<deadline and not self.stop_event.wait(.05):
+    if not self.pause_event.is_set() or not self.lure_hold.is_set() or not self.target.isActive:
+     break
+    scene=tracker.crop()
+    step=self.visual_delta_from_anchor(before,scene)
+    if step==expected and previous==step:
+     tracker.anchor(destination,scene)
+     self.remember_tile(destination,scene)
+     reached=True
+     break
+    previous=step
+   return reached
+  finally:
+   if not reached:
+    if not self.target.isActive:self.target.activate()
+    if self.target.isActive:pyautogui.press('escape',_pause=False)
  def play(self):
   tracker=self.tracker
   try:
@@ -722,12 +773,14 @@ class App:
     if entry is not None:
      actions=self.route[entry:]
      self.root.after(0,lambda i=entry:self.status.set(f'Retomando no ponto {i+1} da rota.'))
+   native=getattr(self,'run_native',False)
    while not self.stop_event.is_set():
-    for action in actions:
+    for action in self.native_waypoints(actions) if native else actions:
      goal=tuple(action['position'])
      self.route_goal=goal
      remaining=float(action.get('wait',0)) if action['type']=='stand' else 0
      explored=set();failures={};retry_until=None
+     attempted_native=False
      while not self.stop_event.is_set():
       if not self.pause_event.is_set() or not self.lure_hold.is_set():
        retry_until=None
@@ -758,6 +811,14 @@ class App:
       path=self.tilemap.path(p,goal)
       probing=False
       if path and len(path)>1:
+       distance=sum(abs(a-b) for a,b in zip(p,goal))
+       if native and not attempted_native and 2<=distance<=3 and len(path)==distance+1 and (p[0]==goal[0] or p[1]==goal[1]):
+        if all(end in self.tilemap.edges.get(start,()) for start,end in zip(path,path[1:])):
+         if self.stop_event.is_set() or not self.pause_event.is_set() or not self.lure_hold.is_set():continue
+         attempted_native=True
+         self.walk_native_segment(p,goal,before)
+         next_move_at=time.monotonic()+self.run_delay
+         continue
        n=path[1]
        retry_until=None
       else:
