@@ -1,4 +1,5 @@
 """Record and repeat actions in the selected foreground client."""
+import re
 import threading
 import time
 import tkinter as tk
@@ -20,11 +21,12 @@ class ActionWindow:
         self.input=input_driver
         self.window=tk.Toplevel(root)
         self.window.title('Ações')
-        self.window.geometry('345x155')
+        self.window.geometry('390x212')
         self.window.resizable(False,False)
         self.window.protocol('WM_DELETE_WINDOW',self.window.withdraw)
         self.status=tk.StringVar(value='Nenhuma sequência gravada.')
         self.recording=False
+        self.closed=False
         self.events=[]
         self.keys_down=set()
         self.worker=None
@@ -35,7 +37,41 @@ class ActionWindow:
         row.pack(fill='x',padx=10)
         tk.Button(row,text='Gravar / encerrar F6',command=self.toggle_record).pack(side='left',expand=True,fill='x')
         tk.Button(row,text='Rodar / parar F5',command=self.toggle_play).pack(side='left',expand=True,fill='x')
-        tk.Label(self.window,text='As ações são repetidas enquanto o jogo está em foco.',wraplength=318).pack(padx=10,pady=8)
+        editor=tk.Frame(self.window)
+        editor.pack(fill='x',padx=10,pady=(8,0))
+        self.commands=tk.StringVar()
+        self.interval=tk.StringVar(value='1')
+        tk.Label(editor,text='Teclas, ex.: F1 F2 F3').grid(row=0,column=0,sticky='w')
+        tk.Label(editor,text='Intervalo (s)').grid(row=0,column=1,sticky='w')
+        tk.Entry(editor,textvariable=self.commands,width=23).grid(row=1,column=0,sticky='ew',padx=(0,6))
+        tk.Entry(editor,textvariable=self.interval,width=9).grid(row=1,column=1,sticky='w')
+        tk.Button(editor,text='Usar teclas',command=self.use_keys).grid(row=1,column=2,padx=(6,0))
+        editor.columnconfigure(0,weight=1)
+        tk.Label(self.window,text='A repetição pausa quando o jogo perde o foco.',wraplength=318).pack(padx=10,pady=8)
+
+    def use_keys(self):
+        if self.recording or (self.worker and self.worker.is_alive()):
+            self.status.set('Pare as ações antes de editar a sequência.')
+            return
+        target=self.get_target()
+        if not target:
+            self.status.set('Selecione o jogo primeiro.')
+            return
+        try:
+            delay=float(self.interval.get().replace(',','.'))
+            keys=[key.lower() for key in re.split(r'[\s,;]+',self.commands.get().strip()) if key]
+            if not keys or len(keys)>100 or not .1<=delay<=60:
+                raise ValueError('Informe as teclas e um intervalo de 0,1 a 60 segundos.')
+            for key in keys:
+                if key in RESERVED or key in MOVEMENT or key not in self.input.KEYBOARD_KEYS:
+                    raise ValueError(f'Tecla indisponível para ações: {key.upper()}')
+        except ValueError as error:
+            self.status.set(str(error))
+            return
+        self.target=target
+        self.events=[(index*delay,'key',key) for index,key in enumerate(keys)]
+        self.length=len(keys)*delay
+        self.status.set(f'{len(keys)} teclas prontas. F5 repete a sequência.')
 
     @staticmethod
     def name(key):
@@ -169,9 +205,11 @@ class ActionWindow:
         except Exception as error:
             message=f'Ações interrompidas: {error}'
         finally:
-            self.root.after(0,lambda: self.status.set(message))
+            if not self.closed:
+                self.root.after(0,lambda: self.status.set(message))
 
     def close(self):
+        self.closed=True
         self.recording=False
         self.stop_event.set()
         if self.listener:
