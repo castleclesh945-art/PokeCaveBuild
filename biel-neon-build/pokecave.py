@@ -278,15 +278,16 @@ class App:
    if not route:
     canvas.create_text(width/2,height/2,text='Grave ou carregue uma rota para ver o trajeto.',fill=TXT)
    else:
-    scene=tracker.last if overlay.get() and player is not None else None
-    if scene is not None and tracker.px_tile:
+    frame=tracker.last if overlay.get() and player is not None else None
+    if frame is not None and tracker.px_tile:
      from PIL import Image,ImageTk
+     scene=tracker.primary_frame(frame)
      h,w=scene.shape
      zoom=min(max(1,width)/w,max(1,height)/h)
      size=(max(1,round(w*zoom)),max(1,round(h*zoom)))
-     if preview_source is not scene or preview_size!=size:
+     if preview_source is not frame or preview_size!=size:
       preview_image=ImageTk.PhotoImage(Image.fromarray(scene).resize(size,Image.Resampling.NEAREST))
-      preview_source,preview_size=scene,size
+      preview_source,preview_size=frame,size
      canvas.create_image(width/2,height/2,image=preview_image)
      center_x,center_y=player
      scale=tracker.px_tile*zoom
@@ -425,8 +426,7 @@ class App:
   return False
  def visual_delta_from_anchor(self,anchor,scene):
   if getattr(self.tracker,'minimap',False):
-   from sqm_vision import minimap_step
-   return minimap_step(anchor,scene,self.tracker.px_tile,span=3)
+   return self.tracker.minimap_displacement(anchor,scene,span=3)
   return self.tracker.displacement(anchor,scene)
  def anchor_observed_position(self,previous,delta,scene):
   distance=max(map(abs,delta))
