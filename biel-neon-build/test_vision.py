@@ -280,6 +280,12 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(reached, [(1, 0), (2, 0)])
         self.assertEqual(app.tracker.pos, [2, 0])
 
+        # An unexpected adjacent location can be recovered during the run too.
+        position[:] = [2, 1]
+        self.assertTrue(app.recover_location())
+        self.assertEqual(app.tracker.pos, [2, 1])
+        self.assertEqual(app.tilemap.route_entry(app.tracker.pos, ((0, 0), (1, 0), (2, 0))), 2)
+
     def test_known_route_point_can_be_confirmed_when_visual_match_fails(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
