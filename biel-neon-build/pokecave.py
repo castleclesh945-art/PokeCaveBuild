@@ -501,7 +501,7 @@ class App:
    self.tracker=SQMTracker(self.root,self.target,lambda:not (self.running or self.recording or self.route))
    self.tracker.background=self.background
    self.tracker.win.withdraw()
-  if self.tracker.calibrated and not (created and not self.route):
+  if self.tracker.calibrated and not created:
    return
   self.target.activate()
   time.sleep(.25)
@@ -636,6 +636,7 @@ class App:
   if len({tuple(a['position']) for a in self.route})<2 and all(a['type']=='waypoint' for a in self.route):
    messagebox.showwarning('Rota','A gravação só tem um SQM. Grave até que a lista mostre pelo menos dois destinos.');return
   try:
+   self.prepare_recording_vision()
    self.capture_position(manual_index=0)
   except Exception as e:
    messagebox.showwarning('SQM',str(e));return
