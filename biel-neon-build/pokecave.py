@@ -555,8 +555,14 @@ class App:
  def play(self):
   tracker=self.tracker
   try:
+   actions=self.route
+   if self.run_correct:
+    entry=self.tilemap.route_entry(tracker.pos,(action['position'] for action in self.route))
+    if entry is not None:
+     actions=self.route[entry:]
+     self.root.after(0,lambda i=entry:self.status.set(f'Retomando no ponto {i+1} da rota.'))
    while not self.stop_event.is_set():
-    for action in self.route:
+    for action in actions:
      goal=tuple(action['position'])
      remaining=float(action.get('wait',0)) if action['type']=='stand' else 0
      explored=set();failures={};retry_until=None
@@ -632,6 +638,7 @@ class App:
        self.tilemap.block(p,n,seconds=120 if failures[edge]>=3 else 15)
      if self.stop_event.is_set():break
     if not self.run_repeat or self.stop_event.wait(.05):break
+    actions=self.route
   except Exception as e:
    self.root.after(0,lambda m=str(e):self.status.set('Rota interrompida: '+m))
   finally:
