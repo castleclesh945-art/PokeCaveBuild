@@ -46,6 +46,8 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(m.route_entry((2, 1), route), 2)
         self.assertEqual(m.route_entry((1, 0), route), 1)
         m.block((2, 1), (2, 0))
+        self.assertEqual(m.route_entry((2, 1), route), 1)
+        m.block((2, 1), (1, 1))
         self.assertIsNone(m.route_entry((2, 1), route))
 
     def test_attempted_frontier_excluded(self):
