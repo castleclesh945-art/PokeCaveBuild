@@ -2,7 +2,7 @@ name: Build Biel Hazzard Neon EXE
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'codex/biel-sqm-route-recovery']
     paths:
       - "biel-neon-build/**"
       - ".github/workflows/biel-hazzard-neon.yml"
