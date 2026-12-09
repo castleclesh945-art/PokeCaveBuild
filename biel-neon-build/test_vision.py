@@ -165,7 +165,7 @@ class VisionTests(unittest.TestCase):
         self.assertIn((1, 0), app.tilemap.edges[(0, 0)])
         self.assertEqual(app.tilemap.export()['pending'], [])
 
-    def test_replay_recovers_from_unexpected_step_without_skipping_destination(self):
+    def test_record_and_replay_recovers_without_skipping_destination(self):
         from threading import Event
         from types import SimpleNamespace
         from unittest.mock import Mock
@@ -187,10 +187,6 @@ class VisionTests(unittest.TestCase):
             x, y = (64 + coordinate * 32 for coordinate in position)
             return world[y:y+320, x:x+320].copy()
 
-        app.append_waypoint((0, 0))
-        app.record_step((0, 0), (1, 0), frame())
-        app.record_step((1, 0), (2, 0), frame())
-        app.tilemap.observe((0, 1), (1, 0))
         app.tracker = SQMTracker.__new__(SQMTracker)
         app.tracker.roi = [0, 0, 320, 320]
         app.tracker.px_tile = 32
@@ -203,7 +199,26 @@ class VisionTests(unittest.TestCase):
         app.lure_hold.set()
         app.run_delay, app.run_repeat, app.run_correct = 0, False, True
         app.status = Mock()
-        app.root = SimpleNamespace(after=lambda delay, callback: callback())
+        scheduled = Mock(return_value='record-job')
+        app.root = SimpleNamespace(after=scheduled, after_cancel=Mock())
+        app.closing = app.running = app.recording = False
+        app.worker = None
+        app.capture_position = frame
+
+        app.toggle_record()
+        self.assertTrue(app.recording)
+        for x in (1, 2):
+            position[0] = x
+            self.assertTrue(app.poll_recording())
+        app.toggle_record()
+        self.assertFalse(app.recording)
+        self.assertEqual(app.record_total_steps, 2)
+        self.assertEqual([point['position'] for point in app.route], [[0, 0], [1, 0], [2, 0]])
+
+        position[:] = [0, 0]
+        app.tracker.anchor(position, frame())
+        app.tilemap.observe((0, 1), (1, 0))
+        app.root.after = lambda delay, callback: callback()
         reached = []
 
         def move(direction):
