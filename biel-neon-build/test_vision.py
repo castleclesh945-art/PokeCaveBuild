@@ -271,6 +271,20 @@ class VisionTests(unittest.TestCase):
         app.send_step.assert_not_called()
         self.assertEqual(tracker.pos, [2,0])
 
+        # Starting a one-shot route at its final point should still walk the route.
+        app.run_native = False
+        directions = []
+
+        def replay_step(direction):
+            self.assertIn(direction, ('left','right'))
+            directions.append(direction)
+            position[0] += -1 if direction == 'left' else 1
+
+        app.send_step = replay_step
+        app.play()
+        self.assertEqual(directions, ['left','left','right','right'])
+        self.assertEqual(tracker.pos, [2,0])
+
     def test_minimap_header_finds_the_panel_after_it_moves(self):
         from sqm_vision import SQMTracker
 
