@@ -31,114 +31,41 @@ class App:
  def panel(self,parent,title):return tk.LabelFrame(parent,text='  '+title+'  ',bg='#030b17',fg='#16baff',bd=1,relief='solid',font=('Segoe UI',12,'bold'),highlightbackground='#00aaff')
  def btn(self,parent,text,cmd,color='#19baff'):return tk.Button(parent,text=text,command=cmd,bg='#07172b',fg=color,activebackground='#073a63',activeforeground='white',relief='solid',bd=1,font=('Segoe UI',10,'bold'),padx=6,pady=3,cursor='hand2')
  def _build(self):
-  if self.build_art_interface():return
-  self.build_fallback()
- def build_art_interface(self):
-  from PIL import Image,ImageTk
-  base=getattr(sys,'_MEIPASS',os.path.dirname(os.path.abspath(__file__)))
-  path=os.path.join(base,'biel_interface.webp')
-  if not os.path.isfile(path):return False
-  scale=min(.80,(self.root.winfo_screenwidth()-60)/1536,(self.root.winfo_screenheight()-190)/1024)
-  W,H=int(1536*scale),int(1024*scale)
-  self.root.minsize(1,1)
-  self.root.geometry(f'{W}x{H}');self.root.minsize(W,H)
-  self.root.resizable(False,False)
-  with Image.open(path) as source:
-   self.art=ImageTk.PhotoImage(source.resize((W,H),Image.Resampling.LANCZOS))
-  canvas=tk.Canvas(self.root,width=W,height=H,highlightthickness=0,bg=BG);canvas.pack()
-  canvas.create_image(0,0,image=self.art,anchor='nw')
-  def hit(rect,cmd):
-   x,y,x2,y2=rect
-   # Single coordinate dispatcher avoids duplicate button activation.
-   # Transparent rectangles only receive events on their outlines; use coordinate dispatch below.
-   regions.append((rect,cmd))
-  regions=[]
-  def click(e):
-   x,y=e.x*1536/W,e.y*1024/H
-   for (a,b,d,g),cmd in regions:
-    if a<=x<=d and b<=y<=g:cmd();break
-  canvas.bind('<Button-1>',click)
-  self.interval=tk.IntVar(value=1);self.manual_stand=tk.BooleanVar(value=True)
-  self.repeat.set(True)
-  self.count=tk.StringVar(value='Total de Waypoints: 0')
-  def dynamic(x,y,w,h,var,fg=TXT):
-   label=tk.Label(canvas,textvariable=var,bg='#030914',fg=fg,font=('Segoe UI',max(8,int(20*scale)),'bold'),wraplength=max(1,int(w*scale)-6))
-   canvas.create_window(x*W/1536,y*H/1024,window=label,anchor='nw',width=max(1,round(w*W/1536)),height=max(1,round(h*H/1024)))
-   label.bind('<Button-1>',lambda e:click(type('Point',(),{'x':x*W/1536+e.x,'y':y*H/1024+e.y})()))
-  dynamic(360,692,50,36,self.interval)
-  dynamic(360,867,50,36,self.delay)
-  dynamic(1069,695,390,35,self.count,CYAN)
-  dynamic(1170,850,305,58,self.status,GREEN)
-  for y,var in [(756,self.auto_save),(797,self.manual_stand),(838,self.correct)]:
-   mark=tk.StringVar(value='✓' if var.get() else ' ')
-   var.trace_add('write',lambda *_,v=var,m=mark:m.set('✓' if v.get() else ' '))
-   dynamic(60,y-13,24,26,mark,CYAN)
-   canvas.bind('<Button-1>',click)
-   hit((55,y-18,510,y+18),lambda v=var:v.set(not v.get()))
-  for rect,cmd in [
-   ((320,690,358,731),lambda:self.interval.set(max(1,self.interval.get()-1))),
-   ((412,690,450,731),lambda:self.interval.set(min(100,self.interval.get()+1))),
-   ((320,866,358,905),lambda:self.delay.set(max(0,self.delay.get()-10))),
-   ((412,866,450,905),lambda:self.delay.set(min(1000,self.delay.get()+10))),
-   ((572,696,774,787),self.start),((797,696,1006,787),self.stop),
-   ((563,817,729,882),self.toggle_record),((743,817,879,882),self.add_stand),
-   ((893,817,1018,882),self.clear),((1071,745,1278,809),self.load),
-   ((1292,745,1480,809),self.save),((1367,32,1423,82),self.root.iconify),
-   ((1436,32,1490,82),self.close)]:hit(rect,cmd)
-  auxiliary=tk.Toplevel(self.root);auxiliary.title('Biel Hazzard — Ferramentas');auxiliary.configure(bg=BG);auxiliary.withdraw();auxiliary.protocol('WM_DELETE_WINDOW',auxiliary.withdraw)
-  def show_tools(event=None):
-   auxiliary.deiconify();auxiliary.lift()
-  canvas.bind('<Button-3>',show_tools)
-  self.root.bind('<F6>',show_tools)
-  extra=tk.Frame(auxiliary,bg='#030914',highlightbackground=EDGE,highlightthickness=1);extra.pack(fill='x',padx=2,pady=(2,0))
-  self.combo=ttk.Combobox(extra,textvariable=self.window_var,state='readonly',width=22);self.combo.pack(side='left',padx=3,fill='x',expand=True)
-  for label,cmd in [('Atualizar',self.refresh_windows),('Game',self.select_window)]:
-   self.btn(extra,label,cmd).pack(side='left',padx=2)
-  tools=tk.Frame(auxiliary,bg='#030914',highlightbackground=EDGE,highlightthickness=1);tools.pack(fill='x',padx=2,pady=(2,0))
-  for label,cmd in [('SQM',self.open_sqm),('Lure',self.open_conditions),('Segundo plano',self.toggle_background),('Localizar',self.restore_origin)]:
-   self.btn(tools,label,cmd).pack(side='left',expand=True,fill='x',padx=2)
-  routewin=tk.Toplevel(self.root);routewin.title('Detalhes da rota');routewin.withdraw();routewin.protocol('WM_DELETE_WINDOW',routewin.withdraw)
-  self.tree=ttk.Treeview(routewin,columns=('n','kind','detail','delay'),show='headings')
-  for col in ('n','kind','detail','delay'):self.tree.heading(col,text=col)
-  self.tree.pack(fill='both',expand=True)
-  self.btn(routewin,'Remover',self.remove).pack()
-  bar=tk.Frame(auxiliary,bg='#030914',highlightbackground=EDGE,highlightthickness=1);bar.pack(fill='x',padx=2,pady=(2,0))
-  self.btn(bar,'Detalhes da rota',routewin.deiconify).pack(side='left')
-  self.btn(bar,'Mapa da rota',self.open_route_map).pack(side='left')
-  tk.Checkbutton(bar,text='Repetir rota',variable=self.repeat,bg=BG,fg=TXT,selectcolor=PANEL).pack(side='left')
-  self.btn(bar,'Pausa / Retomar',self.pause_toggle).pack(side='left')
-  return True
- def build_fallback(self):
-  outer=tk.Frame(self.root,bg='#020711');outer.pack(fill='both',expand=True,padx=12,pady=10);head=tk.Frame(outer,bg='#020711',height=105);head.pack(fill='x');head.pack_propagate(False)
-  self.brand_image=None
-  try:
-   from PIL import Image,ImageTk
-   base=getattr(sys,'_MEIPASS',os.path.dirname(os.path.abspath(__file__)))
-   path=os.path.join(base,'biel_interface.webp')
-   with Image.open(path) as source:
-    art=source.crop((0,0,1536,628))
-    art.thumbnail((1000,410))
-    self.brand_image=ImageTk.PhotoImage(art)
-   head.configure(height=self.brand_image.height())
-   tk.Label(head,image=self.brand_image,bg='#020711',bd=0).pack(fill='both',expand=True)
-  except Exception:
-   brand=tk.Frame(head,bg='#020711');brand.pack(side='left',fill='both',expand=True);tk.Label(brand,text='♛',font=('Segoe UI',16,'bold'),fg='#ffcf28',bg='#020711').pack();tk.Label(brand,text='BIEL',font=('Segoe UI Black',22,'bold'),fg='#eaf6ff',bg='#020711').pack();tk.Label(brand,text='HAZZARD',font=('Segoe UI Black',22,'bold'),fg='#008cff',bg='#020711').pack();tk.Label(brand,text='P O K E C A V E   E X T E R N A L',font=('Segoe UI',11,'bold'),fg='#b8d9ff',bg='#020711').pack()
-   slogan=tk.Frame(head,bg='#020711');slogan.pack(side='right',anchor='ne',padx=18,pady=25);tk.Label(slogan,text='Automatize',font=('Segoe UI',23,'italic'),fg='#dceaff',bg='#020711').pack(anchor='e');tk.Label(slogan,text='suas ROTAS!',font=('Segoe UI',24,'italic','bold'),fg='#18baff',bg='#020711').pack(anchor='e')
-  select=self.panel(outer,'CLIENTE / JANELA DO GAME');select.pack(fill='x',pady=(4,10));self.combo=ttk.Combobox(select,textvariable=self.window_var,state='readonly');self.combo.pack(side='left',fill='x',expand=True,padx=8,pady=7);self.btn(select,'⟳ Atualizar',self.refresh_windows).pack(side='left',padx=4);self.btn(select,'Selecionar game',self.select_window,'#18e65c').pack(side='left',padx=4)
-  cols=tk.Frame(outer,bg='#020711');cols.pack(fill='both',expand=True);left=self.panel(cols,'⚙ Configurações');left.pack(side='left',fill='both',expand=True,padx=(0,8));center=self.panel(cols,'▶ Controle');center.pack(side='left',fill='both',expand=True,padx=(0,8));right=self.panel(cols,'▤ Rota');right.pack(side='left',fill='both',expand=True)
-  self.interval=tk.IntVar(value=1);tk.Label(left,text='Intervalo de Waypoints:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(12,3));ir=tk.Frame(left,bg='#030b17');ir.pack(fill='x',padx=8);self.btn(ir,'−',lambda:self.interval.set(max(1,self.interval.get()-1))).pack(side='left');tk.Label(ir,textvariable=self.interval,bg='#030914',fg='#19baff',width=5,font=('Consolas',14,'bold')).pack(side='left',padx=7);self.btn(ir,'+',lambda:self.interval.set(min(100,self.interval.get()+1))).pack(side='left');tk.Label(ir,text='SQMs',bg='#030b17',fg='#d8edff').pack(side='left',padx=6)
-  self.auto_save=tk.BooleanVar(value=True);self.manual_stand=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.repeat=tk.BooleanVar(value=False)
-  for var,label in [(self.auto_save,'Salvar curvas automaticamente'),(self.manual_stand,'Adicionar ponto manual (Stand)'),(self.correct,'Corrigir desvios da rota'),(self.repeat,'Repetir rota continuamente')]:tk.Checkbutton(left,text=label,variable=var,bg='#030b17',fg='#d8edff',selectcolor='#062b4b',activebackground='#030b17',activeforeground='white',wraplength=230,justify='left').pack(anchor='w',padx=9,pady=5)
-  tk.Label(left,text='Delay entre movimentos:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(9,2));dr=tk.Frame(left,bg='#030b17');dr.pack(fill='x',padx=8);self.delay=tk.IntVar(value=50);self.btn(dr,'−',lambda:self.delay.set(max(0,self.delay.get()-10))).pack(side='left');tk.Label(dr,textvariable=self.delay,bg='#030914',fg='#19baff',width=5,font=('Consolas',13,'bold')).pack(side='left',padx=7);self.btn(dr,'+',lambda:self.delay.set(min(1000,self.delay.get()+10))).pack(side='left');tk.Label(dr,text='ms',bg='#030b17',fg='#d8edff').pack(side='left',padx=6);tk.Label(left,text='F7 Stand • F8 gravar • F9 iniciar • F10 parar • F11 pausa',bg='#030b17',fg='#7399bd',wraplength=245).pack(anchor='w',padx=10,pady=12)
-  self.btn(center,'Reconhecer origem',self.restore_origin).pack(fill='x',padx=12,pady=4)
-  self.mode_button=self.btn(center,'Modo: Normal',self.toggle_background);self.mode_button.pack(fill='x',padx=12,pady=4)
-  self.btn(center,'Condições — Lure',self.open_conditions).pack(fill='x',padx=12,pady=4)
-  self.btn(center,'▶  Iniciar',self.start,'#18e65c').pack(fill='x',padx=12,pady=(18,7))
-  self.btn(center,'Mapa da rota',self.open_route_map).pack(fill='x',padx=12,pady=5)
-  self.btn(center,'⌖ Leitura visual de SQM',self.open_sqm,'#ffd45b').pack(fill='x',padx=12,pady=5);self.btn(center,'■  Parar',self.stop,'#8a9ab5').pack(fill='x',padx=12,pady=5);cr=tk.Frame(center,bg='#030b17');cr.pack(fill='x',padx=8,pady=12);self.btn(cr,'⌖ Gravar rota',self.toggle_record).pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⚑ Stand',self.add_stand,'#ffd45b').pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⌫ Limpar',self.clear,'#ff4565').pack(side='left',fill='x',expand=True,padx=3);tk.Label(center,text='F8 alterna gravação; a visão registra os passos. Stand registra SQM.',bg='#030b17',fg='#8aa9c9',justify='center',wraplength=260).pack(pady=8)
-  self.count=tk.StringVar(value='Total de Waypoints: 0');tk.Label(right,textvariable=self.count,bg='#030b17',fg='#19baff',font=('Segoe UI',11,'bold')).pack(anchor='w',padx=10,pady=8);self.tree=ttk.Treeview(right,columns=('n','kind','detail','delay'),show='headings',height=9)
-  for col,title,width in [('n','#',30),('kind','Tipo',70),('detail','Passo / duração',120),('delay','Delay',55)]:self.tree.heading(col,text=title);self.tree.column(col,width=width,anchor='center')
-  self.tree.pack(fill='both',expand=True,padx=7,pady=3);rr=tk.Frame(right,bg='#030b17');rr.pack(fill='x',padx=5,pady=7);self.btn(rr,'📂 Carregar',self.load).pack(side='left',expand=True,fill='x',padx=2);self.btn(rr,'💾 Salvar',self.save).pack(side='left',expand=True,fill='x',padx=2);self.btn(rr,'Remover',self.remove).pack(side='left',expand=True,fill='x',padx=2);self.status=tk.StringVar(value='✓ Pronto para usar!');tk.Label(right,textvariable=self.status,bg='#04170d',fg='#18e65c',font=('Segoe UI',11,'bold'),pady=10).pack(fill='x',padx=6,pady=(4,6));tk.Label(outer,text='BIEL HAZZARD  •  POKECAVE BOT',bg='#020711',fg='#8aa9c9',font=('Segoe UI',10,'bold')).pack(fill='x',pady=(8,0))
+  self.interval=tk.IntVar(value=1)
+  self.count=tk.StringVar(value='0 pontos')
+  body=tk.Frame(self.root,bg=BG)
+  body.pack(fill='both',expand=True,padx=24,pady=20)
+  game=self.panel(body,'Jogo')
+  game.pack(fill='x',pady=(0,12))
+  self.combo=ttk.Combobox(game,textvariable=self.window_var,state='readonly')
+  self.combo.pack(side='left',fill='x',expand=True,padx=10,pady=8)
+  self.combo.bind('<<ComboboxSelected>>',lambda event:self.select_window())
+  self.btn(game,'Atualizar lista',self.refresh_windows).pack(side='left',padx=(0,10))
+
+  route=self.panel(body,'Cavebot')
+  route.pack(fill='both',expand=True)
+  actions=tk.Frame(route,bg=PANEL)
+  actions.pack(fill='x',padx=10,pady=(10,6))
+  for label,command,color in (
+   ('Gravar / encerrar  F8',self.toggle_record,CYAN),
+   ('Stand  F7',self.add_stand,'#ffd45b'),
+   ('Rodar  F9',self.start,GREEN),
+   ('Parar  F10',self.stop,RED),
+  ):
+   self.btn(actions,label,command,color).pack(side='left',padx=(0,6))
+
+  self.tree=ttk.Treeview(route,columns=('n','kind','detail','delay'),show='headings')
+  for column,label,width in (('n','Ordem',68),('kind','Ação',120),('detail','Posição',160),('delay','Espera (s)',92)):
+   self.tree.heading(column,text=label)
+   self.tree.column(column,width=width,stretch=column=='detail',anchor='center')
+  self.tree.pack(fill='both',expand=True,padx=10,pady=5)
+
+  files=tk.Frame(route,bg=PANEL)
+  files.pack(fill='x',padx=10,pady=(4,10))
+  for label,command in (('Salvar',self.save),('Carregar',self.load),('Mapa',self.open_route_map),('Remover ponto',self.remove),('Limpar rota',self.clear)):
+   self.btn(files,label,command).pack(side='left',padx=(0,5))
+  tk.Label(files,textvariable=self.count,bg=PANEL,fg=MUTED).pack(side='right')
+  tk.Label(body,textvariable=self.status,bg=BG,fg=TXT,anchor='w',justify='left',wraplength=680).pack(fill='x',pady=(10,0))
  def toggle_background(self):
   if self.running or self.recording or not self.tracker:
    messagebox.showwarning('Modo de execução','Pare a rota e configure a leitura SQM primeiro.');return
