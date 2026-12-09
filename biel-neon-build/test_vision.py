@@ -165,6 +165,59 @@ class VisionTests(unittest.TestCase):
         self.assertIn((1, 0), app.tilemap.edges[(0, 0)])
         self.assertEqual(app.tilemap.export()['pending'], [])
 
+    def test_replay_recovers_from_unexpected_step_without_skipping_destination(self):
+        from threading import Event
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from navigation import TileMap
+        from pokecave import App
+        from sqm_vision import SQMTracker
+
+        app = App.__new__(App)
+        app.route = []
+        app.tilemap = TileMap()
+        app.render = Mock()
+        app.remember_tile = Mock()
+        app.auto_save = SimpleNamespace(get=lambda: True)
+        app.interval = SimpleNamespace(get=lambda: 1)
+        world = self.rng.integers(0, 256, (480, 560), dtype=np.uint8)
+        position = [0, 0]
+
+        def frame():
+            x, y = (64 + coordinate * 32 for coordinate in position)
+            return world[y:y+320, x:x+320].copy()
+
+        app.append_waypoint((0, 0))
+        app.record_step((0, 0), (1, 0), frame())
+        app.record_step((1, 0), (2, 0), frame())
+        app.tilemap.observe((0, 1), (1, 0))
+        app.tracker = SQMTracker.__new__(SQMTracker)
+        app.tracker.roi = [0, 0, 320, 320]
+        app.tracker.px_tile = 32
+        app.tracker.anchor(position, frame())
+        app.tracker.crop = frame
+        app.target = SimpleNamespace(isActive=True)
+        app.window_ready = lambda: True
+        app.stop_event, app.pause_event, app.lure_hold = Event(), Event(), Event()
+        app.pause_event.set()
+        app.lure_hold.set()
+        app.run_delay, app.run_repeat, app.run_correct = 0, False, True
+        app.status = Mock()
+        app.root = SimpleNamespace(after=lambda delay, callback: callback())
+        reached = []
+
+        def move(direction):
+            commands = [(0, 'right', (0, 1)), (1, 'pageup', (1, 0)), (2, 'right', (2, 0))]
+            index, expected, destination = commands[len(reached)]
+            self.assertEqual(direction, expected, msg=f'Unexpected command {index}')
+            position[:] = destination
+            reached.append(destination)
+
+        app.send_step = move
+        app.play()
+        self.assertEqual(reached, [(0, 1), (1, 0), (2, 0)])
+        self.assertEqual(app.tracker.pos, [2, 0])
+
     def test_snapshot_rejects_unrelated_terrain(self):
         from sqm_vision import SQMTracker
         tracker = SQMTracker.__new__(SQMTracker)
