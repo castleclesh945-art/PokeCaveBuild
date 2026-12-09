@@ -813,7 +813,7 @@ class App:
    if self.run_correct:
     entry=self.tilemap.route_entry(tracker.pos,(action['position'] for action in self.route))
     if entry is not None:
-     if entry+1<len(self.route) or self.run_repeat:
+     if entry+1<len(self.route) or self.run_repeat or tuple(tracker.pos)!=tuple(self.route[entry]['position']):
       actions=self.route[entry:]
       self.root.after(0,lambda i=entry:self.status.set(f'Retomando no ponto {i+1} da rota.'))
      else:
