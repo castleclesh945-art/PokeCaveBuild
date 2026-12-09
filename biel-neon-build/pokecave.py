@@ -813,8 +813,11 @@ class App:
    if self.run_correct:
     entry=self.tilemap.route_entry(tracker.pos,(action['position'] for action in self.route))
     if entry is not None:
-     actions=self.route[entry:]
-     self.root.after(0,lambda i=entry:self.status.set(f'Retomando no ponto {i+1} da rota.'))
+     if entry+1<len(self.route) or self.run_repeat:
+      actions=self.route[entry:]
+      self.root.after(0,lambda i=entry:self.status.set(f'Retomando no ponto {i+1} da rota.'))
+     else:
+      self.root.after(0,lambda:self.status.set('No último ponto. Voltando ao início para executar a rota.'))
    native=getattr(self,'run_native',False)
    while not self.stop_event.is_set():
     for action in (self.native_waypoints(actions) if native else actions):
