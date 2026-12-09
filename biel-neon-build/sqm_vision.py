@@ -214,7 +214,7 @@ class SQMTracker:
             return None
         return step
 
-    def recording_displacement(self, before, after):
+    def recording_displacement(self, before, after, *, allow_gap=True):
         """Check two independent estimates before running the optical-flow fallback."""
         candidate = getattr(self, "recording_candidate", None)
         self.recording_candidate = None
@@ -245,6 +245,8 @@ class SQMTracker:
                     return step
                 self.recording_candidate = step
                 return None
+        if not allow_gap:
+            return None
         wide = estimate_grid_shift(before, after, tile, span=3)
         if wide is None:
             return None
