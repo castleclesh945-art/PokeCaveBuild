@@ -319,16 +319,18 @@ class VisionTests(unittest.TestCase):
         app.tilemap = TileMap()
         app.render,app.remember_tile,app.status = Mock(),Mock(),Mock()
         app.root = SimpleNamespace(after=Mock())
-        tracker = SimpleNamespace(calibrated=False,pos=[0,0],win=SimpleNamespace(withdraw=Mock()))
+        tracker = SimpleNamespace(calibrated=True,pos=[0,0],win=SimpleNamespace(withdraw=Mock()))
         def auto_setup():
             tracker.calibrated = True
 
         tracker.auto_setup_minimap = Mock(side_effect=auto_setup)
+        tracker.crop = Mock(side_effect=RuntimeError('Cabeçalho antigo'))
         app.capture_position = Mock(return_value=self.scene)
         with patch('sqm_vision.SQMTracker',return_value=tracker), patch('pokecave.time.sleep'):
             app.toggle_record()
         tracker.win.withdraw.assert_called_once()
         tracker.auto_setup_minimap.assert_called_once()
+        tracker.crop.assert_not_called()
         self.assertTrue(app.recording)
         self.assertEqual(app.route[0]['position'],[0,0])
 
