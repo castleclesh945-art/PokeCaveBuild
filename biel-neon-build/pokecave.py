@@ -356,12 +356,14 @@ class App:
   if hasattr(self,'ref_cache'):self.ref_cache.clear();self.ref_cache_bytes=0
  def match_location(self,scene=None):
   import numpy as np
-  from sqm_vision import location_similarity
+  from sqm_vision import location_similarity,minimap_step
   now=self.tracker.crop() if scene is None else scene
   if np.std(now)<8:raise ValueError('Cenário sem textura suficiente.')
   refs=dict(self.visual_refs)
   if self.origin_reference:
    refs.setdefault(tuple(self.origin_reference['position']),self.origin_reference['image'])
+  minimap=getattr(self.tracker,'minimap',False)
+  current=self.tracker.primary_frame(now) if minimap else now
   scores=[]
   for p,variants in refs.items():
    if isinstance(variants,str):variants=[variants]
@@ -369,7 +371,10 @@ class App:
    for encoded in variants[:3]:
     ref=self.decode_reference(encoded)
     if ref is None or ref.shape!=now.shape or np.std(ref)<8:continue
-    score=location_similarity(ref,now)
+    primary=self.tracker.primary_frame(ref) if minimap else ref
+    score=location_similarity(primary,current)
+    if minimap and (score<.90 or minimap_step(primary,current,self.tracker.px_tile)!=(0,0)):
+     continue
     if np.isfinite(score):best=max(best,score)
    if best>=0:scores.append((best,p))
   scores.sort(reverse=True)
