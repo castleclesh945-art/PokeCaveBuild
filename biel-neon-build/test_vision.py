@@ -304,6 +304,56 @@ class VisionTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'Cabeçalho'):
             tracker.crop()
 
+    def test_first_f8_configures_the_selected_client_without_opening_settings(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from navigation import TileMap
+        from pokecave import App
+
+        app = App.__new__(App)
+        app.closing = app.running = app.recording = app.background = False
+        app.worker = None
+        app.target = SimpleNamespace(isActive=True,activate=Mock())
+        app.tracker = None
+        app.route = []
+        app.tilemap = TileMap()
+        app.render,app.remember_tile,app.status = Mock(),Mock(),Mock()
+        app.root = SimpleNamespace(after=Mock())
+        tracker = SimpleNamespace(calibrated=False,pos=[0,0],win=SimpleNamespace(withdraw=Mock()))
+        def auto_setup():
+            tracker.calibrated = True
+
+        tracker.auto_setup_minimap = Mock(side_effect=auto_setup)
+        app.capture_position = Mock(return_value=self.scene)
+        with patch('sqm_vision.SQMTracker',return_value=tracker), patch('pokecave.time.sleep'):
+            app.toggle_record()
+        tracker.win.withdraw.assert_called_once()
+        tracker.auto_setup_minimap.assert_called_once()
+        self.assertTrue(app.recording)
+        self.assertEqual(app.route[0]['position'],[0,0])
+
+    def test_automatic_minimap_setup_recovers_four_pixel_scale(self):
+        from types import SimpleNamespace
+        from sqm_vision import SQMTracker
+
+        tracker = SQMTracker.__new__(SQMTracker)
+        tilemap = self.rng.integers(0,5,(40,48),dtype=np.uint8)*49
+        image = np.repeat(np.repeat(tilemap,4,axis=0),4,axis=1)
+        tracker.target = object()
+        tracker.screen = lambda:image
+        icon = np.zeros((48,16,4),dtype=np.uint8)
+        assets = SimpleNamespace(is_file=lambda:True,read_bytes=lambda:b'icon')
+        class Assets:
+            def __truediv__(self,name):
+                return assets
+        with patch('sqm_vision.client_minimap_assets',return_value=Assets()), \
+             patch('sqm_vision.cv2.imdecode',return_value=icon), \
+             patch('sqm_vision.find_panel',return_value=(12,12,160,144)):
+            tracker.auto_setup_minimap()
+        self.assertTrue(tracker.calibrated)
+        self.assertTrue(tracker.minimap)
+        self.assertEqual(tracker.px_tile,4)
+
     def test_calibration_rejects_stationary(self):
         with self.assertRaises(RuntimeError):
             estimate_calibration(self.scene,self.scene.copy())
