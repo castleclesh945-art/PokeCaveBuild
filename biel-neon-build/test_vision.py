@@ -35,6 +35,34 @@ class VisionTests(unittest.TestCase):
                     dist,_=estimate_calibration(a,b)
                     self.assertAlmostEqual(dist,scale,delta=2)
 
+    def test_centered_minimap_tracks_terrain_around_the_fixed_crosshair(self):
+        from sqm_vision import match_minimap_offset, minimap_step
+
+        world = np.zeros((260, 300), dtype=np.uint8)
+        for x, y, width, height, brightness in (
+            (32, 36, 73, 52, 110), (130, 31, 58, 41, 180),
+            (60, 125, 36, 72, 240), (155, 132, 65, 53, 95),
+            (103, 61, 28, 10, 220), (96, 142, 59, 15, 185),
+        ):
+            world[y:y+height,x:x+width] = brightness
+
+        def frame(dx,dy):
+            scene = world[25+dy:205+dy,28+dx:218+dx].copy()
+            scene[86:95,94:97] = 255
+            scene[89:92,91:100] = 255
+            return scene
+
+        before = frame(0,0)
+        after = frame(2,0)
+        self.assertEqual(match_minimap_offset(before,after,[(x,0) for x in range(12)])[0], (2,0))
+        self.assertEqual(minimap_step(before,after,2), (1,0))
+        self.assertEqual(minimap_step(before,frame(-2,2),2), (-1,1))
+        self.assertEqual(minimap_step(before,before.copy(),2), (0,0))
+        self.assertEqual(minimap_step(before,frame(6,0),2,span=3), (3,0))
+        self.assertIsNone(minimap_step(before,frame(6,0),2))
+        flat = np.zeros_like(before)
+        self.assertIsNone(minimap_step(flat,flat,2))
+
     def test_calibration_rejects_stationary(self):
         with self.assertRaises(RuntimeError):
             estimate_calibration(self.scene,self.scene.copy())
