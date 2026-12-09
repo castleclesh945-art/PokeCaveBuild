@@ -233,11 +233,16 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(reached, [(0, 1), (1, 0), (2, 0)])
         self.assertEqual(app.tracker.pos, [2, 0])
 
-        # A new execution starts off-route at a mapped point.
-        position[:] = [0, 1]
+        # Resume after moving one SQM off the map from the last trusted position.
+        position[:] = [1, 0]
         app.tracker.anchor(position, frame())
+        position[:] = [1, -1]
+        app.background = False
+        app.match_location = Mock(side_effect=ValueError('Nenhum SQM'))
+        app.capture_position(manual_index=0)
+        self.assertEqual(app.tracker.pos, [1, -1])
         reached.clear()
-        commands = iter([('pageup', (1, 0)), ('right', (2, 0))])
+        commands = iter([('down', (1, 0)), ('right', (2, 0))])
 
         def resume_move(direction):
             expected, destination = next(commands)
