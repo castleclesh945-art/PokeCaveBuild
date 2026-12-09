@@ -265,7 +265,14 @@ class SQMTracker:
             return delta
         h=self.roi[3]
         w=self.support_roi[2]
-        secondary=self.world_displacement(before[h:,:w],after[h:,:w],self.support_scale)
+        terrain_before,terrain_after=before[h:,:w],after[h:,:w]
+        if delta is None or delta==(0,0):
+            secondary=self.world_displacement(terrain_before,terrain_after,self.support_scale)
+        else:
+            step=round(self.support_scale)
+            choices={(x*step,y*step):(x,y) for x in (-1,0,1) for y in (-1,0,1)}
+            match=match_minimap_offset(terrain_before,terrain_after,list(choices))
+            secondary=choices[match[0]] if match is not None else None
         if delta is None or delta==(0,0):
             return secondary if secondary is not None else delta
         if secondary is None or secondary==(0,0) or secondary==delta:
