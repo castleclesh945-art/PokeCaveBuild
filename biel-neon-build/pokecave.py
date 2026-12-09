@@ -608,6 +608,7 @@ class App:
   except Exception as e:
    problem=str(e)
   if problem is None:
+   self.record_confirmed_frame=scene
    self.record_uncertain=None
    message=f'Gravando rota • {self.record_total_steps} passos • SQM {tuple(tracker.pos)}'
   else:
@@ -629,20 +630,23 @@ class App:
   if confirmed:self.status.set(f'Gravação finalizada — {len(self.route)} ações.')
   else:self.status.set('Gravação finalizada no último SQM confirmado.')
  def add_stand(self,hotkey=False):
-  if self.running or not self.route:return
+  if self.running:return
   try:
    if self.recording:
-    if not self.poll_recording(reschedule=False):return
-    scene=self.tracker.crop()
-    if not self.tracker.confirm_stationary(scene):return
-   else:
+    if not self.poll_recording(reschedule=False):
+     self.status.set('Stand não registrado. Pare no SQM até a gravação confirmar a posição.')
+     return
+    scene=self.record_confirmed_frame
+   elif self.route:
     selected=self.tree.selection()
     index=self.tree.index(selected[0]) if selected else len(self.route)-1
     scene=self.capture_position(manual_index=index)
+   else:
+    scene=self.capture_position()
   except Exception as e:
    self.status.set('Stand não registrado: '+str(e));return
   p=tuple(self.tracker.pos)
-  if p not in self.tilemap.edges:
+  if self.route and p not in self.tilemap.edges:
    messagebox.showwarning('Stand','Caminhe para registrar conexões do mapa primeiro.');return
   if self.origin_reference is None:
    try:
@@ -652,6 +656,8 @@ class App:
    except Exception as e:messagebox.showwarning('Referência',str(e));return
   wait=0 if hotkey else simpledialog.askfloat('Stand','Tempo de espera neste SQM (segundos):',initialvalue=0,minvalue=0,maxvalue=3600,parent=self.root)
   if wait is None:return
+  self.tilemap.edges.setdefault(p,set())
+  self.remember_tile(p,scene)
   self.route.append({'type':'stand','position':list(p),'wait':wait})
   self.render();self.status.set(f'Stand registrado no SQM {p}.')
  def on_key(self,key):
