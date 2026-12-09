@@ -685,8 +685,9 @@ class App:
   except Exception as e:
    messagebox.showwarning('SQM',str(e));return
   self.recording=False
-  native_option=getattr(self.tracker,'native_walk',None)
-  self.run_native=bool(getattr(self.tracker,'minimap',False) and native_option is not None and native_option.get() and not self.background)
+  tracker=getattr(self,'tracker',None)
+  native_option=getattr(tracker,'native_walk',None)
+  self.run_native=bool(getattr(tracker,'minimap',False) and native_option is not None and native_option.get() and not self.background)
   self.running=True;self.paused=False;self.stop_event.clear();self.pause_event.set();self.status.set('Executando rota… F10 interrompe.');self.run_delay=max(0,self.delay.get())/1000;self.run_repeat=bool(self.repeat.get());self.run_correct=bool(self.correct.get());self.worker=threading.Thread(target=self.play,daemon=True);self.worker.start()
  def verify_move(self,before):
   tracker=self.tracker
@@ -775,7 +776,7 @@ class App:
      self.root.after(0,lambda i=entry:self.status.set(f'Retomando no ponto {i+1} da rota.'))
    native=getattr(self,'run_native',False)
    while not self.stop_event.is_set():
-    for action in self.native_waypoints(actions) if native else actions:
+    for action in (self.native_waypoints(actions) if native else actions):
      goal=tuple(action['position'])
      self.route_goal=goal
      remaining=float(action.get('wait',0)) if action['type']=='stand' else 0
