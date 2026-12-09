@@ -45,8 +45,13 @@ class TileMap:
         self.blocked[(tuple(origin),tuple(destination))]=time.monotonic()+seconds
 
     def path(self, origin, destination):
-        a,b = tuple(origin),tuple(destination)
+        a, b = tuple(origin), tuple(destination)
         now=time.monotonic()
+        return self._search_path(a, b, now, allow_pending=False) or self._search_path(
+            a, b, now, allow_pending=True
+        )
+
+    def _search_path(self, a, b, now, allow_pending):
         queue = deque([a])
         parent = {a:None}
         while queue:
@@ -57,7 +62,10 @@ class TileMap:
                     result.append(p)
                     p = parent[p]
                 return result[::-1]
-            for n in sorted(self.edges.get(p,set()) | self.pending.get(p,set())):
+            neighbors = self.edges.get(p, set())
+            if allow_pending:
+                neighbors = neighbors | self.pending.get(p, set())
+            for n in sorted(neighbors):
                 if n not in parent and self.blocked.get((p,n),0)<=now:
                     parent[n] = p
                     queue.append(n)
