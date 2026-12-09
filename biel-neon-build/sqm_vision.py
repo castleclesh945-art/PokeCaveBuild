@@ -172,12 +172,16 @@ def match_minimap_offset(previous, current, offsets):
 
 
 def minimap_step(previous,current,tile,span=1):
+    # Compare larger cardinal shifts as well so a missed frame cannot look like a one-tile move.
     steps = [(0,0),(0,1),(0,-1),(1,0),(-1,0),(1,1),(1,-1),(-1,1),(-1,-1)]
-    for size in range(2,span+1):
+    for size in (2,3):
         steps.extend([(0,size),(0,-size),(size,0),(-size,0)])
     offsets = {(round(x*tile),round(y*tile)):(x,y) for x,y in steps}
     result = match_minimap_offset(previous,current,list(offsets))
-    return offsets[result[0]] if result is not None else None
+    if result is None:
+        return None
+    step = offsets[result[0]]
+    return step if max(map(abs,step)) <= span else None
 
 
 class SQMTracker:
