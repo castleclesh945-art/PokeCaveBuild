@@ -442,6 +442,35 @@ class App:
   self.tracker.anchor(position,scene)
   self.remember_tile(position,scene)
   return True
+ def find_minimap_return(self,scene):
+  from sqm_vision import location_similarity,minimap_step
+  tracker=self.tracker
+  current=tracker.primary_frame(scene)
+  candidates=[]
+  for position,variants in self.visual_refs.items():
+   if position not in self.tilemap.edges:continue
+   if isinstance(variants,str):variants=[variants]
+   best=None
+   for encoded in variants:
+    ref=self.decode_reference(encoded)
+    if ref is None or ref.shape!=scene.shape:continue
+    primary=tracker.primary_frame(ref)
+    score=location_similarity(primary,current)
+    if score>=.72 and (best is None or score>best[0]):
+     best=(score,primary)
+   if best is not None:candidates.append((best[0],position,best[1]))
+  candidates.sort(key=lambda candidate:candidate[0],reverse=True)
+  readings={}
+  for _,position,ref in candidates[:12]:
+   step=minimap_step(ref,current,tracker.px_tile,span=3)
+   if step is None:continue
+   destination=tuple(value+offset for value,offset in zip(position,step))
+   readings.setdefault(destination,[]).append((position,step))
+  ranked=sorted(readings.values(),key=len,reverse=True)
+  if not ranked or len(ranked[0])<2 or (len(ranked)>1 and len(ranked[0])==len(ranked[1])):
+   return False
+  previous,delta=min(ranked[0],key=lambda reading:max(map(abs,reading[1])))
+  return self.anchor_observed_position(previous,delta,scene)
  def capture_position(self,manual_index=None):
   tracker=self.tracker
   if not tracker or not tracker.calibrated:
@@ -461,6 +490,8 @@ class App:
      delta=self.visual_delta_from_anchor(tracker.last,scene)
      if delta and delta!=(0,0) and self.anchor_observed_position(previous,delta,scene):
       return scene
+    if getattr(tracker,'minimap',False) and self.find_minimap_return(scene):
+     return scene
     if manual_index is None:raise
     position=tuple(self.route[manual_index]['position'])
     if position not in self.tilemap.edges:raise
