@@ -155,6 +155,13 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(tracker.pos, [2,0])
         self.assertEqual(app.tilemap.export()['pending'], [])
 
+        # A loaded route has saved terrain, but no current anchor.
+        position[:] = [4,0]
+        tracker.invalidate()
+        app.capture_position(manual_index=0)
+        self.assertEqual(tracker.pos, [4,0])
+        self.assertEqual(app.tilemap.route_entry(tracker.pos, (a['position'] for a in app.route)), 2)
+
     def test_calibration_rejects_stationary(self):
         with self.assertRaises(RuntimeError):
             estimate_calibration(self.scene,self.scene.copy())
