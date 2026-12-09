@@ -439,16 +439,19 @@ class App:
   if distance==1:
    if not self.tilemap.observe(previous,position):return False
   elif distance>1:
-   direction=tuple(step//distance for step in delta)
-   for index in range(distance):
-    start=tuple(value+index*step for value,step in zip(previous,direction))
-    end=tuple(value+step for value,step in zip(start,direction))
-    if not self.tilemap.suggest(start,end):return False
+   for axes in ((0,1),(1,0)):
+    start=previous
+    for axis in axes:
+     direction=1 if delta[axis]>0 else -1
+     for _ in range(abs(delta[axis])):
+      end=tuple(value+direction if index==axis else value for index,value in enumerate(start))
+      if not self.tilemap.suggest(start,end):return False
+      start=end
   self.tracker.anchor(position,scene)
   self.remember_tile(position,scene)
   return True
  def find_minimap_return(self,scene):
-  from sqm_vision import location_similarity,minimap_step
+  from sqm_vision import location_similarity,minimap_location_delta
   tracker=self.tracker
   current=tracker.primary_frame(scene)
   candidates=[]
@@ -467,7 +470,7 @@ class App:
   candidates.sort(key=lambda candidate:candidate[0],reverse=True)
   readings={}
   for _,position,ref in candidates[:12]:
-   step=minimap_step(ref,current,tracker.px_tile,span=3)
+   step=minimap_location_delta(ref,current,tracker.px_tile)
    if step is None:continue
    destination=tuple(value+offset for value,offset in zip(position,step))
    readings.setdefault(destination,[]).append((position,step))
