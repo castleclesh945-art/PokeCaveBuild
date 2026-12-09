@@ -63,6 +63,38 @@ class VisionTests(unittest.TestCase):
         flat = np.zeros_like(before)
         self.assertIsNone(minimap_step(flat,flat,2))
 
+    def test_map_paints_route_over_a_copy_of_the_confirmed_capture(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from navigation import TileMap
+        from pokecave import App, CYAN, GREEN
+
+        app = App.__new__(App)
+        app.root = object()
+        app.route = [{'position':[0,0]}, {'position':[1,0]}]
+        app.route_goal = (1,0)
+        app.tilemap = TileMap()
+        app.tilemap.observe((0,0),(1,0))
+        original = self.scene.copy()
+        app.tracker = SimpleNamespace(valid=True, pos=[0,0], last=self.scene,
+                                      px_tile=2, primary_frame=lambda frame: frame)
+        window, canvas = Mock(), Mock()
+        window.winfo_exists.return_value = True
+        canvas.winfo_width.return_value = canvas.winfo_height.return_value = 256
+
+        with patch('pokecave.tk.Toplevel', return_value=window), \
+             patch('pokecave.tk.Canvas', return_value=canvas), \
+             patch('pokecave.tk.Label'), patch('pokecave.tk.Checkbutton'), \
+             patch('pokecave.tk.BooleanVar', return_value=SimpleNamespace(get=lambda: True)), \
+             patch('PIL.ImageTk.PhotoImage', return_value='preview'):
+            app.open_route_map()
+
+        canvas.create_image.assert_called_once_with(128,128,image='preview')
+        canvas.create_line.assert_called_once_with(128,128,130,128,fill=CYAN,width=3)
+        self.assertTrue(any(call.kwargs.get('fill')==GREEN for call in canvas.create_oval.call_args_list))
+        np.testing.assert_array_equal(self.scene,original)
+        window.after.assert_called_once()
+
     def test_minimap_uses_terrain_view_when_the_map_does_not_change(self):
         from sqm_vision import SQMTracker
 
