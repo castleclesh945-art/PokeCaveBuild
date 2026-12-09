@@ -190,8 +190,9 @@ class SQMTracker:
     """Relative visual odometry: screen-scene translation calibrated against one SQM."""
     def __init__(self, root, target, can_reconfigure=None):
         self.can_reconfigure=can_reconfigure or (lambda: True); self.background=False; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
-        self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x450")
+        self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x510")
         self.roi=None; self.px_tile=None; self.minimap=False
+        self.support_roi=None; self.support_scale=None
         self.pos=[0,0]; self.last=None; self.recording_candidate=None
         folder=os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"),"BielHazzard")
         os.makedirs(folder,exist_ok=True)
@@ -201,6 +202,7 @@ class SQMTracker:
         ttk.Label(self.win,text="Selecione somente a área do mapa/jogo, sem barras estáticas.").pack()
         ttk.Button(self.win,text="1 • Selecionar área visual",command=self.select_roi).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Selecionar minimapa centrado no +",command=lambda:self.select_roi(minimap=True)).pack(fill="x",padx=18,pady=5)
+        ttk.Button(self.win,text="Área de apoio no cenário (opcional)",command=lambda:self.select_roi(support=True)).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="2 • Calibrar escala (mover exatamente 1 SQM)",command=self.calibrate).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Ajustar escala manualmente (px/SQM)",command=self.manual_scale).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Zerar coordenada relativa",command=self.reset).pack(fill="x",padx=18,pady=5)
@@ -221,20 +223,72 @@ class SQMTracker:
         if w<100 or h<100:raise RuntimeError("Janela do game inválida/minimizada.")
         im=np.array(pyautogui.screenshot(region=(x,y,w,h)))
         return cv2.cvtColor(im,cv2.COLOR_RGB2GRAY)
+    @staticmethod
+    def region(image, roi):
+        x,y,w,h=roi
+        if min(x,y)<0 or x+w>image.shape[1] or y+h>image.shape[0]:
+            raise RuntimeError("Área visual fora da janela. Selecione a área novamente.")
+        return image[y:y+h,x:x+w]
+
     def crop(self):
-        if not self.roi:raise RuntimeError("Selecione a área visual primeiro.")
-        x,y,w,h=self.roi; im=self.screen()
-        if x+w>im.shape[1] or y+h>im.shape[0]:raise RuntimeError("ROI saiu dos limites da janela; selecione novamente.")
-        return im[y:y+h,x:x+w]
-    def select_roi(self,minimap=False):
+        if not self.roi:
+            raise RuntimeError("Selecione a área visual primeiro.")
+        image=self.screen()
+        primary=self.region(image,self.roi)
+        if not self.has_support():
+            return primary
+        support=self.region(image,self.support_roi)
+        h,w=primary.shape
+        sh,sw=support.shape
+        result=np.zeros((h+sh,max(w,sw)),dtype=primary.dtype)
+        result[:h,:w]=primary
+        result[h:,:sw]=support
+        return result
+
+    def has_support(self):
+        return bool(getattr(self,'minimap',False) and getattr(self,'support_roi',None) and getattr(self,'support_scale',None))
+
+    def primary_frame(self, frame):
+        if not self.has_support():
+            return frame
+        return frame[:self.roi[3],:self.roi[2]]
+
+    def minimap_displacement(self, before, after, *, span=1):
+        if before.shape!=after.shape:
+            return None
+        delta=minimap_step(self.primary_frame(before),self.primary_frame(after),self.px_tile,span=span)
+        if not self.has_support():
+            return delta
+        h=self.roi[3]
+        w=self.support_roi[2]
+        secondary=self.world_displacement(before[h:,:w],after[h:,:w],self.support_scale)
+        if delta is None or delta==(0,0):
+            return secondary if secondary is not None else delta
+        if secondary is None or secondary==(0,0) or secondary==delta:
+            return delta
+        return None
+
+    def select_roi(self,minimap=False,support=False):
         if not self.can_reconfigure():return
+        if support and not self.minimap:
+            self.status.set('Selecione o minimapa antes da área de apoio.')
+            return
         try:
             self.target.activate();time.sleep(.3)
             im=self.screen(); cv2.namedWindow("Selecione viewport do jogo — ENTER confirma",cv2.WINDOW_NORMAL)
             r=cv2.selectROI("Selecione viewport do jogo — ENTER confirma",im,False,False);cv2.destroyAllWindows()
             x,y,w,h=map(int,r)
             if w<80 or h<80:return
-            self.roi=[x,y,w,h];self.px_tile=None;self.minimap=minimap;self.invalidate();self.save_profile()
+            if support:
+                self.support_roi=[x,y,w,h]
+                self.support_scale=None
+            else:
+                self.roi=[x,y,w,h]
+                self.px_tile=None
+                self.minimap=minimap
+                self.support_roi=None
+                self.support_scale=None
+            self.invalidate();self.save_profile()
             self.status.set(f"Área visual selecionada {w}×{h}. Agora calibre 1 SQM.")
         except Exception as e:messagebox.showerror("ROI",str(e),parent=self.win)
     def calibrate(self):
@@ -243,7 +297,8 @@ class SQMTracker:
             if not self.roi:raise RuntimeError("Selecione a área visual primeiro.")
             direction="para a direita" if self.minimap else "em linha reta"
             messagebox.showinfo("Calibrar",f"Deixe o personagem parado e confirme. Depois mova exatamente um SQM {direction} durante os próximos quatro segundos e aguarde a captura.",parent=self.win)
-            self.target.activate();time.sleep(.3);a=self.crop();time.sleep(4.0);b=self.crop()
+            self.target.activate();time.sleep(.3);before=self.screen();time.sleep(4.0);after=self.screen()
+            a,b=self.region(before,self.roi),self.region(after,self.roi)
             if self.minimap:
                 limit=min(24,max(1,a.shape[1]//2-a.shape[1]//16-10))
                 match=match_minimap_offset(a,b,[(x,0) for x in range(limit+1)])
@@ -252,7 +307,10 @@ class SQMTracker:
                 dist,response=float(match[0][0]),match[1]
             else:
                 dist,response=estimate_calibration(a,b,self.px_tile)
-            self.px_tile=dist;self.invalidate();self.save_profile()
+            support_scale=None
+            if self.minimap and self.support_roi:
+                support_scale,_=estimate_calibration(self.region(before,self.support_roi),self.region(after,self.support_roi),self.support_scale)
+            self.px_tile=dist;self.support_scale=support_scale;self.invalidate();self.save_profile()
             self.status.set(f"Calibrado: {dist:.1f}px/SQM (correlação {response:.2f}). Leitura relativa pronta.")
         except Exception as e:messagebox.showerror("Calibração SQM",str(e),parent=self.win)
     def manual_scale(self):
@@ -285,30 +343,34 @@ class SQMTracker:
         if not self.valid:
             return False
         if getattr(self,'minimap',False):
-            return minimap_step(self.last,scene,self.px_tile)==(0,0)
+            return self.minimap_displacement(self.last,scene)==(0,0)
         return same_stationary_scene(self.last, scene, self.px_tile)
 
     def displacement(self, before, after):
         """Return a confirmed step, zero for a stationary scene, or None."""
         if getattr(self,'minimap',False):
-            return minimap_step(before,after,self.px_tile)
-        if same_stationary_scene(before, after, self.px_tile):
+            return self.minimap_displacement(before,after)
+        return self.world_displacement(before,after,self.px_tile)
+
+    @staticmethod
+    def world_displacement(before,after,tile):
+        if same_stationary_scene(before, after, tile):
             return (0, 0)
         if before.shape != after.shape:
             return None
-        estimate = estimate_consensus_shift(before, after, self.px_tile)
+        estimate = estimate_consensus_shift(before, after, tile)
         if estimate is None or estimate[1] < .35:
             return None
-        delta = tuple(-value / self.px_tile for value in estimate[0])
+        delta = tuple(-value / tile for value in estimate[0])
         step = tuple(round(value) for value in delta)
-        if max(map(abs, step)) != 1 or any(abs(value - tile) > .18 for value, tile in zip(delta, step)):
+        if max(map(abs, step)) != 1 or any(abs(value - cell) > .18 for value, cell in zip(delta, step)):
             return None
         return step
 
     def recording_displacement(self, before, after, *, allow_gap=True):
         """Check two independent estimates before running the optical-flow fallback."""
         if getattr(self,'minimap',False):
-            return minimap_step(before,after,self.px_tile,span=3 if allow_gap else 1)
+            return self.minimap_displacement(before,after,span=3 if allow_gap else 1)
         candidate = getattr(self, "recording_candidate", None)
         self.recording_candidate = None
         if before.shape != after.shape:
@@ -360,10 +422,10 @@ class SQMTracker:
 
     def load_profile(self):
         try:
-            d=json.load(open(self.path,encoding="utf8"));self.roi=d.get("roi");self.px_tile=d.get("pixels_per_sqm");self.minimap=bool(d.get("minimap"));self.pos=[0,0]
+            d=json.load(open(self.path,encoding="utf8"));self.roi=d.get("roi");self.px_tile=d.get("pixels_per_sqm");self.minimap=bool(d.get("minimap"));self.support_roi=d.get("support_roi");self.support_scale=d.get("support_scale");self.pos=[0,0]
         except:pass
     def save_profile(self):
-        try:json.dump({"roi":self.roi,"pixels_per_sqm":self.px_tile,"minimap":self.minimap,"relative_position":self.pos,"updated":time.time()},open(self.path,"w",encoding="utf8"),indent=2)
+        try:json.dump({"roi":self.roi,"pixels_per_sqm":self.px_tile,"minimap":self.minimap,"support_roi":self.support_roi,"support_scale":self.support_scale,"relative_position":self.pos,"updated":time.time()},open(self.path,"w",encoding="utf8"),indent=2)
         except:pass
     def close(self):
         self.win.withdraw()
