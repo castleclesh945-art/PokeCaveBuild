@@ -148,7 +148,7 @@ def match_minimap_offset(previous, current, offsets):
             patch = previous[top:bottom,left:right]
             if patch.std() >= 5:
                 patches.append((top,bottom,left,right,patch))
-    if len(patches) < 2:
+    if not patches:
         return None
     ranked = []
     for dx,dy in offsets:
@@ -163,10 +163,12 @@ def match_minimap_offset(previous, current, offsets):
         if len(scores) == len(patches):
             ranked.append((float(np.median(scores)),dx,dy))
     ranked.sort(reverse=True)
-    if not ranked or ranked[0][0] < .90:
+    minimum_score = .98 if len(patches) == 1 else .90
+    minimum_gap = .025 if len(patches) == 1 else .008
+    if not ranked or ranked[0][0] < minimum_score:
         return None
     score,dx,dy = ranked[0]
-    if len(ranked) > 1 and score-ranked[1][0] < .008:
+    if len(ranked) > 1 and score-ranked[1][0] < minimum_gap:
         return None
     return (dx,dy),score
 
