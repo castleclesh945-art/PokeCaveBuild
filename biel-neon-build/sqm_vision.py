@@ -197,6 +197,91 @@ def minimap_location_delta(previous,current,tile):
     return offsets[result[0]]
 
 
+def match_positions(screen, icon, minimum=.97):
+    gray = cv2.cvtColor(icon, cv2.COLOR_BGRA2GRAY)
+    mask = (icon[:, :, 3] >= 192).astype(np.uint8) * 255
+    scores = cv2.matchTemplate(screen, gray, cv2.TM_SQDIFF_NORMED, mask=mask)
+    scores[~np.isfinite(scores)] = 1
+    height, width = gray.shape
+    for _ in range(8):
+        error, _, (left, top), _ = cv2.minMaxLoc(scores)
+        if error > 1-minimum:
+            return
+        yield left+width//2, top+height//2, error
+        scores[max(0,top-height):top+height+1,max(0,left-width):left+width+1] = 1
+
+
+def find_panel(screen,cross,floor_down,floor_up):
+    height,width = screen.shape
+    possibilities = []
+    ups = list(match_positions(screen,floor_up))
+    for bx,by,button_error in match_positions(screen,floor_down):
+        if not any(abs(x-bx)<=1 and abs(y-(by-24))<=1 for x,y,_ in ups):
+            continue
+        right,bottom = bx+38,by+14
+        for cx,cy,cross_error in match_positions(screen,cross):
+            left,top = 2*cx-right,2*cy-bottom
+            panel_width,panel_height = right-left,bottom-top
+            if (0<=left<right<=width and 0<=top<bottom<=height
+                    and 85<=panel_width<=520 and 85<=panel_height<=520):
+                possibilities.append((button_error+cross_error,(left,top,panel_width,panel_height)))
+    possibilities.sort()
+    if not possibilities or (len(possibilities)>1 and possibilities[1][0]-possibilities[0][0]<.01):
+        return None
+    return possibilities[0][1]
+
+
+def infer_pixels_per_tile(terrain):
+    """Find the grid spacing from static map boundaries, excluding the UI."""
+    values = terrain.astype(np.int16)
+    h,w = values.shape
+    mask = np.ones((h,w),dtype=bool)
+    mask[:27,:52] = False
+    mask[-48:,-52:] = False
+    mask[h//2-9:h//2+9,w//2-9:w//2+9] = False
+    xs = np.nonzero((np.abs(np.diff(values,axis=1))>=12) & mask[:,1:] & mask[:,:-1])[1]+1
+    ys = np.nonzero((np.abs(np.diff(values,axis=0))>=12) & mask[1:] & mask[:-1])[0]+1
+    grids = []
+    for coordinates in (xs,ys):
+        positions = np.unique(coordinates)
+        if len(positions)<6:
+            return None
+        for spacing in (16,8,4,2):
+            counts = np.bincount(positions % spacing,minlength=spacing)
+            if counts.max()>=.88*len(positions):
+                grids.append(spacing)
+                break
+        else:
+            grids.append(1)
+    return grids[0] if grids[0]==grids[1] else None
+
+
+def client_minimap_assets(window):
+    """Find the UI assets next to the selected client executable."""
+    import ctypes
+    from ctypes import wintypes
+    from pathlib import Path
+    import win32process
+
+    _,pid=win32process.GetWindowThreadProcessId(window._hWnd)
+    kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+    kernel.OpenProcess.argtypes=(wintypes.DWORD,wintypes.BOOL,wintypes.DWORD)
+    kernel.OpenProcess.restype=wintypes.HANDLE
+    kernel.QueryFullProcessImageNameW.argtypes=(wintypes.HANDLE,wintypes.DWORD,wintypes.LPWSTR,ctypes.POINTER(wintypes.DWORD))
+    kernel.CloseHandle.argtypes=(wintypes.HANDLE,)
+    handle=kernel.OpenProcess(0x1000,False,pid)
+    if not handle:
+        raise OSError("Não consegui identificar o cliente selecionado.")
+    try:
+        path=ctypes.create_unicode_buffer(32768)
+        size=wintypes.DWORD(len(path))
+        if not kernel.QueryFullProcessImageNameW(handle,0,path,ctypes.byref(size)):
+            raise OSError("Não consegui identificar a pasta do cliente.")
+    finally:
+        kernel.CloseHandle(handle)
+    return Path(path.value).parent/"data"/"images"/"game"/"minimap"
+
+
 class SQMTracker:
     """Relative visual odometry: screen-scene translation calibrated against one SQM."""
     def __init__(self, root, target, can_reconfigure=None):
@@ -245,6 +330,33 @@ class SQMTracker:
             raise RuntimeError("Área visual fora da janela. Selecione a área novamente.")
         return image[y:y+h,x:x+w]
 
+    def auto_setup_minimap(self):
+        asset_dir=client_minimap_assets(self.target)
+        icons=[]
+        for filename in ("cross.png","floor_down.png","floor_up.png"):
+            path=asset_dir/filename
+            if not path.is_file():
+                raise RuntimeError("O cliente selecionado não expõe os controles do minimapa reconhecidos pelo modo automático.")
+            icon=cv2.imdecode(np.frombuffer(path.read_bytes(),dtype=np.uint8),cv2.IMREAD_UNCHANGED)
+            if icon is None or icon.ndim!=3 or icon.shape[2]!=4:
+                raise RuntimeError("O cliente usa um formato de minimapa diferente.")
+            icons.append(icon if filename=="cross.png" else icon[32:48,:16])
+        image=self.screen()
+        roi=find_panel(image,*icons)
+        if roi is None:
+            raise RuntimeError("Abra o minimapa e mantenha o marcador + no centro para o bot localizar o painel.")
+        scale=infer_pixels_per_tile(self.region(image,roi))
+        if scale is None:
+            raise RuntimeError("O minimapa está sem detalhes suficientes. Abra a área do mapa com terreno visível.")
+        self.roi=roi
+        self.active_roi=roi
+        self.px_tile=scale
+        self.minimap=True
+        self.auto_icons=icons
+        self.map_header=self.header_offset=None
+        self.support_roi=self.support_scale=None
+        self.invalidate()
+
     def select_map_header(self):
         if not self.can_reconfigure():
             return
@@ -272,6 +384,20 @@ class SQMTracker:
             cv2.destroyAllWindows()
 
     def locate_minimap(self,image):
+        icons=getattr(self,'auto_icons',None)
+        if icons is not None:
+            x,y,w,h=self.active_roi
+            cross=icons[0]
+            ih,iw=cross.shape[:2]
+            cx,cy=x+w//2,y+h//2
+            sample=image[max(0,cy-ih//2-2):cy+ih//2+2,max(0,cx-iw//2-2):cx+iw//2+2]
+            found=list(match_positions(sample,cross)) if sample.shape[0]>=ih and sample.shape[1]>=iw else []
+            if not found or found[0][:2]!=(sample.shape[1]//2,sample.shape[0]//2):
+                self.active_roi=find_panel(image,*icons)
+                if self.active_roi is None:
+                    self.active_roi=(x,y,w,h)
+                    raise RuntimeError("Minimapa não localizado. Deixe o painel aberto e centralizado.")
+            return self.active_roi
         header=getattr(self,'map_header',None)
         offset=getattr(self,'header_offset',None)
         if header is None or offset is None:
@@ -353,6 +479,7 @@ class SQMTracker:
                 self.roi=[x,y,w,h]
                 self.px_tile=None
                 self.minimap=minimap
+                self.auto_icons=None
                 self.map_header=None
                 self.header_offset=None
                 self.active_roi=None
