@@ -216,7 +216,7 @@ class SQMTracker:
 
     def recording_displacement(self, before, after):
         """Check two independent estimates before running the optical-flow fallback."""
-        candidate = self.recording_candidate
+        candidate = getattr(self, "recording_candidate", None)
         self.recording_candidate = None
         if before.shape != after.shape:
             return None
