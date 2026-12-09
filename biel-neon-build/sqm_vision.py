@@ -216,6 +216,8 @@ class SQMTracker:
         ttk.Button(self.win,text="Área de apoio no cenário (opcional)",command=lambda:self.select_roi(support=True)).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="2 • Calibrar escala (mover exatamente 1 SQM)",command=self.calibrate).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Ajustar escala manualmente (px/SQM)",command=self.manual_scale).pack(fill="x",padx=18,pady=5)
+        self.native_walk=tk.BooleanVar(value=False)
+        ttk.Checkbutton(self.win,text="Usar caminhada nativa pelo minimapa (experimental)",variable=self.native_walk).pack(pady=3)
         ttk.Button(self.win,text="Zerar coordenada relativa",command=self.reset).pack(fill="x",padx=18,pady=5)
         self.status=tk.StringVar(value="Perfil não calibrado — selecione ROI e calibre.")
         ttk.Label(self.win,textvariable=self.status,wraplength=520).pack(padx=15,pady=12)
