@@ -570,6 +570,7 @@ class App:
   tracker=self.tracker
   try:
    actions=self.route
+   next_move_at=0.0
    if self.run_correct:
     entry=self.tilemap.route_entry(tracker.pos,(action['position'] for action in self.route))
     if entry is not None:
@@ -584,6 +585,10 @@ class App:
       if not self.pause_event.is_set() or not self.lure_hold.is_set():
        retry_until=None
        self.stop_event.wait(.1);continue
+      remaining_delay=next_move_at-time.monotonic()
+      if remaining_delay>0:
+       if self.stop_event.wait(remaining_delay):break
+       continue
       before=None
       if self.window_ready():
        try:before=tracker.crop()
@@ -622,7 +627,7 @@ class App:
       if probing:explored.add((p,n))
       sent_in_background=not self.target.isActive
       self.send_step(direction)
-      if self.stop_event.wait(self.run_delay):break
+      next_move_at=time.monotonic()+self.run_delay
       try:actual,after=self.verify_move(before)
       except Exception:actual,after=None,None
       if actual==(0,0) and sent_in_background and not self.stop_event.is_set() and self.pause_event.is_set() and self.lure_hold.is_set():
@@ -634,6 +639,7 @@ class App:
          if tracker.confirm_stationary(retry_frame):
           self.root.after(0,lambda:self.status.set('Comando em segundo plano sem resposta. Tentando com o jogo em foco.'))
           self.send_step(direction)
+          next_move_at=time.monotonic()+self.run_delay
           actual,after=self.verify_move(retry_frame)
          else:actual=None
         except Exception:actual=None
