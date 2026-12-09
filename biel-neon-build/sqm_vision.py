@@ -111,7 +111,7 @@ def same_stationary_scene(previous,current,tile):
     if previous is None or previous.shape!=current.shape:return False
     if min(previous.std(),current.std())<8:return False
     if np.array_equal(previous,current):return True
-    similarity=float(cv2.matchTemplate(current,previous,cv2.TM_CCOEFF_NORMED)[0,0])
+    similarity=location_similarity(previous,current)
     if not np.isfinite(similarity) or similarity<.90:return False
     motion=estimate_consensus_shift(previous,current,tile)
     return bool(motion is not None and motion[1]>=.35 and max(map(abs,motion[0]))<=tile*.08)
