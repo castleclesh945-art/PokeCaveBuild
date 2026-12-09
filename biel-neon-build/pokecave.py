@@ -567,6 +567,16 @@ class App:
   if not found:messagebox.showwarning('Game','Escolha uma janela válida e atualize a lista.');return
   if self.tracker:self.tracker.win.destroy();self.tracker=None
   self.target=found[0];self.status.set('Game selecionado: '+title)
+ def prepare_recording_vision(self):
+  if self.tracker is None:
+   from sqm_vision import SQMTracker
+   self.tracker=SQMTracker(self.root,self.target,lambda:not (self.running or self.recording or self.route))
+   self.tracker.background=self.background
+   self.tracker.win.withdraw()
+  if not self.tracker.calibrated:
+   self.target.activate()
+   time.sleep(.25)
+   self.tracker.auto_setup_minimap()
  def toggle_record(self):
   if self.closing or self.running or (self.worker and self.worker.is_alive()):return
   if self.recording:
@@ -579,6 +589,7 @@ class App:
      self.target.activate()
     except Exception:
      if not self.background:raise
+   self.prepare_recording_vision()
    scene=self.capture_position()
   except Exception as e:
    messagebox.showwarning('SQM',str(e));return
@@ -642,6 +653,7 @@ class App:
     index=self.tree.index(selected[0]) if selected else len(self.route)-1
     scene=self.capture_position(manual_index=index)
    else:
+    self.prepare_recording_vision()
     scene=self.capture_position()
   except Exception as e:
    self.status.set('Stand não registrado: '+str(e));return
