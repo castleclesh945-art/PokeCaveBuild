@@ -78,6 +78,12 @@ class TileMap:
             indices.setdefault(tuple(position), index)
         origin = tuple(origin)
         now = time.monotonic()
+        confirmed = self._route_entry(origin, indices, now, allow_pending=False)
+        if confirmed is not None:
+            return confirmed
+        return self._route_entry(origin, indices, now, allow_pending=True)
+
+    def _route_entry(self, origin, indices, now, allow_pending):
         queue = deque([(origin, 0)])
         visited = {origin}
         best = None
@@ -89,7 +95,10 @@ class TileMap:
                 candidate = distance, indices[position]
                 best = candidate if best is None else min(best, candidate)
                 continue
-            for neighbor in self.edges.get(position, ()):
+            neighbors = self.edges.get(position, set())
+            if allow_pending:
+                neighbors = neighbors | self.pending.get(position, set())
+            for neighbor in neighbors:
                 if neighbor not in visited and self.blocked.get((position, neighbor), 0) <= now:
                     visited.add(neighbor)
                     queue.append((neighbor, distance + 1))
