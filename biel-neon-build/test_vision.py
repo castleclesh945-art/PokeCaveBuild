@@ -577,6 +577,30 @@ class VisionTests(unittest.TestCase):
             self.assertEqual(tracker.pos, [1, 0])
             app.remember_tile.assert_called_with((1, 0), self.scene)
 
+    def test_stand_uses_the_confirmed_frame_without_a_second_capture(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from navigation import TileMap
+        from pokecave import App
+
+        app = App.__new__(App)
+        app.running, app.recording = False, True
+        app.route = [{'type':'waypoint','position':[0,0]}]
+        app.tilemap = TileMap()
+        app.tilemap.observe((0,0),(1,0))
+        app.tracker = SimpleNamespace(pos=[1,0], crop=Mock(side_effect=AssertionError('extra capture')))
+        app.record_confirmed_frame = self.scene
+        app.poll_recording = Mock(side_effect=[True,True,False])
+        app.origin_reference = {'position':[0,0]}
+        app.render,app.status,app.remember_tile = Mock(),Mock(),Mock()
+        app.add_stand(hotkey=True)
+        app.tracker.pos = [0,0]
+        app.add_stand(hotkey=True)
+        app.add_stand(hotkey=True)
+        self.assertEqual([p['position'] for p in app.route], [[0,0],[1,0],[0,0]])
+        app.tracker.crop.assert_not_called()
+        self.assertIn('Stand não registrado',app.status.set.call_args.args[0])
+
     def test_f9_and_stand_select_the_correct_manual_reference(self):
         from threading import Event
         from types import SimpleNamespace
@@ -608,6 +632,7 @@ class VisionTests(unittest.TestCase):
         app.tilemap = SimpleNamespace(edges={(1, 0): set()})
         app.origin_reference = {'position': [0, 0]}
         app.render = Mock()
+        app.remember_tile = Mock()
         app.capture_position.reset_mock()
         app.add_stand(hotkey=True)
         app.capture_position.assert_called_once_with(manual_index=1)
