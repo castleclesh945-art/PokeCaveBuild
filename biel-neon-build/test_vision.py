@@ -63,6 +63,43 @@ class VisionTests(unittest.TestCase):
         flat = np.zeros_like(before)
         self.assertIsNone(minimap_step(flat,flat,2))
 
+    def test_native_minimap_navigation_checks_arrival_and_cancels_on_stop(self):
+        from threading import Event
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from navigation import TileMap
+        from pokecave import App
+
+        app = App.__new__(App)
+        app.tilemap = TileMap()
+        route = [{'type':'waypoint','position': [x,0]} for x in range(5)]
+        for x in range(4):
+            app.tilemap.observe((x,0),(x+1,0))
+        stand = {'type':'stand','position':[2,0]}
+        self.assertEqual(app.native_waypoints(route), [route[0],route[3],route[4]])
+        self.assertIn(stand, app.native_waypoints(route[:2]+[stand]+route[3:]))
+
+        app.target = SimpleNamespace(isActive=True)
+        app.tracker = SimpleNamespace(
+            rect=lambda: (100,200,400,400), roi=[20,30,180,160], px_tile=2,
+            crop=Mock(return_value=self.scene), anchor=Mock(),
+        )
+        app.stop_event = SimpleNamespace(wait=Mock(return_value=False))
+        app.pause_event, app.lure_hold = Event(), Event()
+        app.pause_event.set()
+        app.lure_hold.set()
+        app.remember_tile = Mock()
+        app.visual_delta_from_anchor = Mock(side_effect=[(1,0),(3,0),(3,0)])
+        with patch('pokecave.pyautogui') as input:
+            self.assertTrue(app.walk_native_segment((0,0),(3,0),self.scene))
+            input.click.assert_called_once_with(216,310,_pause=False)
+            input.press.assert_not_called()
+            app.tracker.anchor.assert_called_once_with((3,0),self.scene)
+
+            app.stop_event.wait.return_value = True
+            self.assertFalse(app.walk_native_segment((0,0),(3,0),self.scene))
+            input.press.assert_called_once_with('escape',_pause=False)
+
     def test_map_paints_route_over_a_copy_of_the_confirmed_capture(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
