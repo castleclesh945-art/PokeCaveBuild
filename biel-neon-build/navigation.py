@@ -71,6 +71,30 @@ class TileMap:
                     queue.append(n)
         return None
 
+    def route_entry(self, origin, positions):
+        """Find the closest route point reachable over confirmed map connections."""
+        indices = {}
+        for index, position in enumerate(positions):
+            indices.setdefault(tuple(position), index)
+        origin = tuple(origin)
+        now = time.monotonic()
+        queue = deque([(origin, 0)])
+        visited = {origin}
+        best = None
+        while queue:
+            position, distance = queue.popleft()
+            if best is not None and distance > best[0]:
+                break
+            if position in indices:
+                candidate = distance, indices[position]
+                best = candidate if best is None else min(best, candidate)
+                continue
+            for neighbor in self.edges.get(position, ()):
+                if neighbor not in visited and self.blocked.get((position, neighbor), 0) <= now:
+                    visited.add(neighbor)
+                    queue.append((neighbor, distance + 1))
+        return best[1] if best is not None else None
+
     def exploration_step(self, origin, destination, attempted, radius=4):
         a,b=tuple(origin),tuple(destination)
         now=time.monotonic()
