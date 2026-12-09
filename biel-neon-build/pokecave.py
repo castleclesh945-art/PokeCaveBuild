@@ -568,15 +568,25 @@ class App:
   if self.tracker:self.tracker.win.destroy();self.tracker=None
   self.target=found[0];self.status.set('Game selecionado: '+title)
  def prepare_recording_vision(self):
-  if self.tracker is None:
+  created=self.tracker is None
+  if created:
    from sqm_vision import SQMTracker
    self.tracker=SQMTracker(self.root,self.target,lambda:not (self.running or self.recording or self.route))
    self.tracker.background=self.background
    self.tracker.win.withdraw()
-  if not self.tracker.calibrated:
-   self.target.activate()
-   time.sleep(.25)
+  if self.tracker.calibrated and not (created and not self.route):
+   return
+  self.target.activate()
+  time.sleep(.25)
+  try:
    self.tracker.auto_setup_minimap()
+  except (RuntimeError,OSError) as automatic_error:
+   if not self.tracker.calibrated:
+    raise
+   try:
+    self.tracker.crop()
+   except (RuntimeError,ValueError):
+    raise automatic_error from None
  def toggle_record(self):
   if self.closing or self.running or (self.worker and self.worker.is_alive()):return
   if self.recording:
