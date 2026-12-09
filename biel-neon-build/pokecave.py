@@ -369,12 +369,18 @@ class App:
   except Exception as e:messagebox.showwarning('Origem',str(e))
  def recover_location(self):
   tracker=self.tracker
+  anchor=tracker.last if tracker.valid else None
+  previous=tuple(tracker.pos)
   tracker.invalidate()
   deadline=time.monotonic()+15
   while not self.stop_event.is_set():
    try:
     if self.pause_event.is_set() and self.lure_hold.is_set() and self.window_ready():
-     score,p=self.match_location()
+     scene=tracker.crop()
+     try:
+      score,p=self.match_location(scene)
+     except ValueError:
+      score,p=0,None
      if score>=.96 and p in self.tilemap.edges:
       if self.stop_event.wait(.3):return False
       scene=tracker.crop()
@@ -382,6 +388,18 @@ class App:
       if p2==p and score2>=.96:
        tracker.anchor(p,scene)
        return True
+     elif anchor is not None:
+      step=tracker.displacement(anchor,scene)
+      if step is not None:
+       if self.stop_event.wait(.15):return False
+       if not self.pause_event.is_set() or not self.lure_hold.is_set():continue
+       scene=tracker.crop()
+       if tracker.displacement(anchor,scene)==step:
+        position=tuple(value+delta for value,delta in zip(previous,step))
+        if position==previous or self.tilemap.observe(previous,position):
+         tracker.anchor(position,scene)
+         self.remember_tile(position,scene)
+         return True
     else:
      deadline=time.monotonic()+15
    except Exception:
@@ -702,7 +720,9 @@ class App:
          else:actual=None
         except Exception:actual=None
       if actual is None:
-       tracker.invalidate()
+       if not self.recover_location():
+        if self.stop_event.is_set():break
+        raise RuntimeError('Não localizei o personagem perto da rota. Destino pendente: '+str(goal))
        continue
       if actual!=(0,0):
        position=(p[0]+actual[0],p[1]+actual[1])
