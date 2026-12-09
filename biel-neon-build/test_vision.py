@@ -63,6 +63,27 @@ class VisionTests(unittest.TestCase):
         flat = np.zeros_like(before)
         self.assertIsNone(minimap_step(flat,flat,2))
 
+    def test_long_native_route_requires_a_distinct_destination_landmark(self):
+        from types import SimpleNamespace
+        from pokecave import App
+
+        app = App.__new__(App)
+        world = self.rng.integers(0, 256, (256,300), dtype=np.uint8)
+        def frame(x):
+            return world[:,x*2:x*2+256].copy()
+        app.tracker = SimpleNamespace(px_tile=2, primary_frame=lambda frame:frame)
+        app.visual_refs = {(x,0):[x] for x in range(1,6)}
+        app.decode_reference = frame
+        check = app.native_segment_landmark((0,0),(5,0),frame(0))
+        self.assertIsNotNone(check)
+        self.assertFalse(check(frame(4)))
+        self.assertTrue(check(frame(5)))
+
+        app.visual_refs[(5,0)] = [2]
+        self.assertIsNone(app.native_segment_landmark((0,0),(5,0),frame(0)))
+        del app.visual_refs[(3,0)]
+        self.assertIsNone(app.native_segment_landmark((0,0),(5,0),frame(0)))
+
     def test_native_minimap_navigation_checks_arrival_and_cancels_on_stop(self):
         from threading import Event
         from types import SimpleNamespace
