@@ -331,7 +331,7 @@ class App:
     pass
    if time.monotonic()>=deadline or self.stop_event.wait(.25):return False
   return False
- def capture_position(self):
+ def capture_position(self,manual_index=None):
   tracker=self.tracker
   if not tracker or not tracker.calibrated:
    raise ValueError('Selecione a área visual e calibre 1 SQM.')
@@ -342,7 +342,23 @@ class App:
   if not self.route:
    tracker.anchor((0,0),scene)
   elif not tracker.confirm_stationary(scene):
-   _,position=self.match_location(scene)
+   try:
+    _,position=self.match_location(scene)
+   except ValueError:
+    if manual_index is None:raise
+    position=tuple(self.route[manual_index]['position'])
+    if position not in self.tilemap.edges:raise
+    if not messagebox.askyesno(
+     'Confirmar SQM manualmente',
+     f'O bot não identificou o ponto pela imagem. O personagem está exatamente no ponto {manual_index+1} da rota (SQM {position})? Confirme apenas se estiver nesse ponto.',
+     parent=self.root):
+     raise ValueError('Localização não confirmada.') from None
+    self.target.activate()
+    time.sleep(.25)
+    scene=tracker.crop()
+    tracker.anchor(position,scene)
+    self.remember_tile(position,scene)
+    return scene
    tracker.anchor(position,scene)
   return scene
  def remember_tile(self,p,scene):
@@ -465,7 +481,9 @@ class App:
     scene=self.tracker.crop()
     if not self.tracker.confirm_stationary(scene):return
    else:
-    scene=self.capture_position()
+    selected=self.tree.selection()
+    index=self.tree.index(selected[0]) if selected else len(self.route)-1
+    scene=self.capture_position(manual_index=index)
   except Exception as e:
    self.status.set('Stand não registrado: '+str(e));return
   p=tuple(self.tracker.pos)
@@ -508,7 +526,7 @@ class App:
   if len({tuple(a['position']) for a in self.route})<2 and all(a['type']=='waypoint' for a in self.route):
    messagebox.showwarning('Rota','A gravação só tem um SQM. Grave até que a lista mostre pelo menos dois destinos.');return
   try:
-   self.capture_position()
+   self.capture_position(manual_index=0)
   except Exception as e:
    messagebox.showwarning('SQM',str(e));return
   self.recording=False
