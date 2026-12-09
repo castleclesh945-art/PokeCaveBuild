@@ -268,6 +268,42 @@ class VisionTests(unittest.TestCase):
             self.assertEqual(tracker.pos, [1, 0])
             app.remember_tile.assert_called_with((1, 0), self.scene)
 
+    def test_f9_and_stand_select_the_correct_manual_reference(self):
+        from threading import Event
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from pokecave import App
+
+        app = App.__new__(App)
+        app.target = object()
+        app.route = [
+            {'type': 'waypoint', 'position': [0, 0]},
+            {'type': 'waypoint', 'position': [1, 0]},
+        ]
+        app.recording = app.running = app.closing = False
+        app.worker = None
+        app.stop_event, app.pause_event = Event(), Event()
+        app.delay = SimpleNamespace(get=lambda: 50)
+        app.repeat = SimpleNamespace(get=lambda: False)
+        app.correct = SimpleNamespace(get=lambda: True)
+        app.status = Mock()
+        app.capture_position = Mock(return_value=self.scene)
+        with patch('pokecave.pyautogui', object()), patch('pokecave.threading.Thread') as thread:
+            app.start()
+        app.capture_position.assert_called_once_with(manual_index=0)
+        thread.return_value.start.assert_called_once()
+
+        app.running = False
+        app.tree = SimpleNamespace(selection=lambda: ('second-row',), index=lambda row: 1)
+        app.tracker = SimpleNamespace(pos=[1, 0])
+        app.tilemap = SimpleNamespace(edges={(1, 0): set()})
+        app.origin_reference = {'position': [0, 0]}
+        app.render = Mock()
+        app.capture_position.reset_mock()
+        app.add_stand(hotkey=True)
+        app.capture_position.assert_called_once_with(manual_index=1)
+        self.assertEqual(app.route[-1], {'type': 'stand', 'position': [1, 0], 'wait': 0})
+
     def test_find_route_origin_with_one_obscured_region(self):
         from types import SimpleNamespace
         from pokecave import App
