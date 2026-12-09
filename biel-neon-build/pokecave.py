@@ -2,6 +2,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog
 import json, threading, time, os, sys
 from navigation import TileMap
+from action_window import ActionWindow
 
 try:
  import pygetwindow as gw
@@ -22,6 +23,7 @@ class App:
   self.load_lure_profile()
   self.lure_limit.trace_add('write',lambda *_:self.refresh_lure())
   self.root.after(500,self.poll_lure)
+  self.action_window=None
   self.tilemap=TileMap();self.tracker=None;self.origin_reference=None;self.visual_refs={}
   self._style();self._build();self.refresh_windows();root.protocol('WM_DELETE_WINDOW',self.close)
   if keyboard:self.listener=keyboard.Listener(on_press=self.on_key,on_release=self.on_release);self.listener.daemon=True;self.listener.start()
@@ -51,6 +53,7 @@ class App:
    ('Stand  F7',self.add_stand,'#ffd45b'),
    ('Rodar  F9',self.start,GREEN),
    ('Parar  F10',self.stop,RED),
+   ('Ações',self.open_actions,CYAN),
   ):
    self.btn(actions,label,command,color).pack(side='left',padx=(0,6))
 
@@ -66,6 +69,14 @@ class App:
    self.btn(files,label,command).pack(side='left',padx=(0,5))
   tk.Label(files,textvariable=self.count,bg=PANEL,fg=MUTED).pack(side='right')
   tk.Label(body,textvariable=self.status,bg=BG,fg=TXT,anchor='w',justify='left',wraplength=680).pack(fill='x',pady=(10,0))
+ def open_actions(self):
+  if not pyautogui or not keyboard:
+   messagebox.showwarning('Ações','Dependências de teclado e mouse indisponíveis.')
+   return
+  if self.action_window is None:
+   self.action_window=ActionWindow(self.root,lambda:self.target,pyautogui)
+  else:
+   self.action_window.show()
  def toggle_background(self):
   if self.running or self.recording or not self.tracker:
    messagebox.showwarning('Modo de execução','Pare a rota e configure a leitura SQM primeiro.');return
@@ -610,6 +621,15 @@ class App:
   self.route.append({'type':'stand','position':list(p),'wait':wait})
   self.render();self.status.set(f'Stand registrado no SQM {p}.')
  def on_key(self,key):
+  actions=getattr(self,'action_window',None)
+  if actions:
+   actions.record_key(key,True)
+   if key in (keyboard.Key.f5,keyboard.Key.f6):
+    if not hasattr(self,'hotkeys_down'):self.hotkeys_down=set()
+    if key not in self.hotkeys_down:
+     self.hotkeys_down.add(key)
+     self.root.after(0,actions.toggle_play if key==keyboard.Key.f5 else actions.toggle_record)
+    return
   try:
    if key in (keyboard.Key.f7,keyboard.Key.f8):
     if not hasattr(self,'hotkeys_down'):self.hotkeys_down=set()
@@ -621,6 +641,8 @@ class App:
    if key==keyboard.Key.f11:self.root.after(0,self.pause_toggle);return
   except Exception:pass
  def on_release(self,key):
+  actions=getattr(self,'action_window',None)
+  if actions:actions.record_key(key,False)
   if hasattr(self,'hotkeys_down'):self.hotkeys_down.discard(key)
  def render(self):
   self.tree.delete(*self.tree.get_children())
@@ -928,6 +950,7 @@ class App:
  def close(self):
   if self.closing:return
   self.closing=True
+  if self.action_window:self.action_window.close()
   try:self.save_lure_profile()
   except Exception:pass
   if self.recording:self.root.after_cancel(self.record_job)
