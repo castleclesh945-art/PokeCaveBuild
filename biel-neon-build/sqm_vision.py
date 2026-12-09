@@ -189,6 +189,13 @@ def minimap_step(previous,current,tile,span=1):
     step = offsets[result[0]]
     return step if max(map(abs,step)) <= span else None
 
+def minimap_location_delta(previous,current,tile):
+    offsets={(round(x*tile),round(y*tile)):(x,y) for x in range(-3,4) for y in range(-3,4)}
+    result=match_minimap_offset(previous,current,list(offsets))
+    if result is None or result[1]<.97:
+        return None
+    return offsets[result[0]]
+
 
 class SQMTracker:
     """Relative visual odometry: screen-scene translation calibrated against one SQM."""
