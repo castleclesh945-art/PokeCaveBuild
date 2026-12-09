@@ -204,6 +204,7 @@ class SQMTracker:
         self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x510")
         self.roi=None; self.px_tile=None; self.minimap=False
         self.support_roi=None; self.support_scale=None
+        self.map_header=None; self.header_offset=None; self.active_roi=None
         self.pos=[0,0]; self.last=None; self.recording_candidate=None
         folder=os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"),"BielHazzard")
         os.makedirs(folder,exist_ok=True)
@@ -213,6 +214,7 @@ class SQMTracker:
         ttk.Label(self.win,text="Selecione somente a área do mapa/jogo, sem barras estáticas.").pack()
         ttk.Button(self.win,text="1 • Selecionar área visual",command=self.select_roi).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Selecionar minimapa centrado no +",command=lambda:self.select_roi(minimap=True)).pack(fill="x",padx=18,pady=5)
+        ttk.Button(self.win,text="Fixar referência do cabeçalho do minimapa",command=self.select_map_header).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Área de apoio no cenário (opcional)",command=lambda:self.select_roi(support=True)).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="2 • Calibrar escala (mover exatamente 1 SQM)",command=self.calibrate).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Ajustar escala manualmente (px/SQM)",command=self.manual_scale).pack(fill="x",padx=18,pady=5)
@@ -243,11 +245,56 @@ class SQMTracker:
             raise RuntimeError("Área visual fora da janela. Selecione a área novamente.")
         return image[y:y+h,x:x+w]
 
+    def select_map_header(self):
+        if not self.can_reconfigure():
+            return
+        if not self.minimap or not self.roi:
+            self.status.set("Selecione a área do minimapa antes do cabeçalho.")
+            return
+        try:
+            self.target.activate()
+            time.sleep(.3)
+            image=self.screen()
+            x,y,w,h=map(int,cv2.selectROI("Selecione só o ícone e o título do minimapa",image,False,False))
+            if w<20 or h<8:
+                return
+            header=image[y:y+h,x:x+w].copy()
+            if header.std()<10:
+                raise ValueError("Selecione um cabeçalho com ícone e texto legíveis.")
+            self.map_header=header
+            self.header_offset=(self.roi[0]-x,self.roi[1]-y)
+            self.active_roi=None
+            self.save_profile()
+            self.status.set("Cabeçalho salvo. O bot pode localizar o painel se ele mudar de lugar.")
+        except Exception as error:
+            messagebox.showerror("Cabeçalho do minimapa",str(error),parent=self.win)
+        finally:
+            cv2.destroyAllWindows()
+
+    def locate_minimap(self,image):
+        header=getattr(self,'map_header',None)
+        offset=getattr(self,'header_offset',None)
+        if header is None or offset is None:
+            self.active_roi=self.roi
+            return self.roi
+        if header.shape[0]>image.shape[0] or header.shape[1]>image.shape[1]:
+            raise RuntimeError("O cabeçalho salvo não cabe na janela selecionada.")
+        scores=cv2.matchTemplate(image,header,cv2.TM_CCOEFF_NORMED)
+        _,score,_,(x,y)=cv2.minMaxLoc(scores)
+        h,w=header.shape
+        scores[max(0,y-h):y+h+1,max(0,x-w):x+w+1]=-1
+        if not np.isfinite(score) or score<.88 or score-float(scores.max())<.07:
+            raise RuntimeError("Cabeçalho do minimapa não localizado. Confira se o painel está visível.")
+        roi=(x+offset[0],y+offset[1],self.roi[2],self.roi[3])
+        self.region(image,roi)
+        self.active_roi=roi
+        return roi
+
     def crop(self):
         if not self.roi:
             raise RuntimeError("Selecione a área visual primeiro.")
         image=self.screen()
-        primary=self.region(image,self.roi)
+        primary=self.region(image,self.locate_minimap(image))
         if not self.has_support():
             return primary
         support=self.region(image,self.support_roi)
@@ -306,6 +353,9 @@ class SQMTracker:
                 self.roi=[x,y,w,h]
                 self.px_tile=None
                 self.minimap=minimap
+                self.map_header=None
+                self.header_offset=None
+                self.active_roi=None
                 self.support_roi=None
                 self.support_scale=None
             self.invalidate();self.save_profile()
@@ -318,7 +368,7 @@ class SQMTracker:
             direction="para a direita" if self.minimap else "em linha reta"
             messagebox.showinfo("Calibrar",f"Deixe o personagem parado e confirme. Depois mova exatamente um SQM {direction} durante os próximos quatro segundos e aguarde a captura.",parent=self.win)
             self.target.activate();time.sleep(.3);before=self.screen();time.sleep(4.0);after=self.screen()
-            a,b=self.region(before,self.roi),self.region(after,self.roi)
+            a,b=self.region(before,self.locate_minimap(before)),self.region(after,self.locate_minimap(after))
             if self.minimap:
                 limit=min(24,max(1,a.shape[1]//2-a.shape[1]//16-10))
                 match=match_minimap_offset(a,b,[(x,0) for x in range(limit+1)])
@@ -441,11 +491,22 @@ class SQMTracker:
         self.status.set("Origem relativa redefinida para (0,0).")
 
     def load_profile(self):
+        import base64
         try:
             d=json.load(open(self.path,encoding="utf8"));self.roi=d.get("roi");self.px_tile=d.get("pixels_per_sqm");self.minimap=bool(d.get("minimap"));self.support_roi=d.get("support_roi");self.support_scale=d.get("support_scale");self.pos=[0,0]
+            if d.get("map_header") and d.get("header_offset"):
+                raw=base64.b64decode(d["map_header"],validate=True)
+                self.map_header=cv2.imdecode(np.frombuffer(raw,dtype=np.uint8),cv2.IMREAD_GRAYSCALE)
+                self.header_offset=tuple(d["header_offset"])
         except:pass
     def save_profile(self):
-        try:json.dump({"roi":self.roi,"pixels_per_sqm":self.px_tile,"minimap":self.minimap,"support_roi":self.support_roi,"support_scale":self.support_scale,"relative_position":self.pos,"updated":time.time()},open(self.path,"w",encoding="utf8"),indent=2)
+        import base64
+        encoded=None
+        if self.map_header is not None:
+            ok,data=cv2.imencode(".png",self.map_header)
+            if ok:
+                encoded=base64.b64encode(data.tobytes()).decode("ascii")
+        try:json.dump({"roi":self.roi,"pixels_per_sqm":self.px_tile,"minimap":self.minimap,"support_roi":self.support_roi,"support_scale":self.support_scale,"map_header":encoded,"header_offset":self.header_offset,"relative_position":self.pos,"updated":time.time()},open(self.path,"w",encoding="utf8"),indent=2)
         except:pass
     def close(self):
         self.win.withdraw()
