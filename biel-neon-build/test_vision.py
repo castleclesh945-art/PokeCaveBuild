@@ -63,6 +63,29 @@ class VisionTests(unittest.TestCase):
         flat = np.zeros_like(before)
         self.assertIsNone(minimap_step(flat,flat,2))
 
+    def test_minimap_uses_terrain_view_when_the_map_does_not_change(self):
+        from sqm_vision import SQMTracker
+
+        tracker = SQMTracker.__new__(SQMTracker)
+        tracker.roi, tracker.px_tile, tracker.minimap = [0, 0, 160, 144], 2, True
+        tracker.support_roi, tracker.support_scale = [0, 144, 320, 320], 32
+        minimap = np.zeros((144,160), dtype=np.uint8)
+        world = self.rng.integers(0, 256, (400,450), dtype=np.uint8)
+
+        def frame(x):
+            pixels = np.zeros((464,320), dtype=np.uint8)
+            pixels[:144,:160] = minimap
+            pixels[144:] = world[:320,x:x+320]
+            return pixels
+
+        before, after = frame(0), frame(32)
+        tracker.anchor((0,0), before)
+        self.assertTrue(tracker.confirm_stationary(before.copy()))
+        self.assertFalse(tracker.confirm_stationary(after))
+        self.assertEqual(tracker.recording_displacement(before,after,allow_gap=False), (1,0))
+        with patch('sqm_vision.minimap_step', return_value=(0,1)):
+            self.assertIsNone(tracker.minimap_displacement(before,after))
+
     def test_minimap_route_records_and_returns_from_three_tiles_away(self):
         from threading import Event
         from types import SimpleNamespace
