@@ -86,6 +86,27 @@ def estimate_consensus_shift(previous,current,tile):
     if len(best)<2 or any(np.linalg.norm(np.subtract(a[0],b[0]))>max(2,tile*.12) for a in best for b in best):return None
     return tuple(np.median([v[0] for v in best],axis=0)),float(np.median([v[1] for v in best]))
 
+def location_similarity(reference, frame):
+    """Score fixed-position terrain while allowing a moving foreground region."""
+    if reference.shape != frame.shape or min(reference.shape) < 80:
+        return -1.0
+    height, width = frame.shape
+    scores = []
+    for top, bottom in ((0, height // 2), (height // 2, height)):
+        for left, right in ((0, width // 2), (width // 2, width)):
+            a = reference[top:bottom, left:right]
+            b = frame[top:bottom, left:right]
+            if min(a.std(), b.std()) < 8:
+                continue
+            score = float(cv2.matchTemplate(b, a, cv2.TM_CCOEFF_NORMED)[0, 0])
+            if np.isfinite(score):
+                scores.append(score)
+    whole = float(cv2.matchTemplate(frame, reference, cv2.TM_CCOEFF_NORMED)[0, 0])
+    if len(scores) == 4:
+        return max(whole, sorted(scores)[1])
+    return whole
+
+
 def same_stationary_scene(previous,current,tile):
     if previous is None or previous.shape!=current.shape:return False
     if min(previous.std(),current.std())<8:return False
