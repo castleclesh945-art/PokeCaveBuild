@@ -687,8 +687,10 @@ class VisionTests(unittest.TestCase):
         app.correct = SimpleNamespace(get=lambda: True)
         app.status = Mock()
         app.capture_position = Mock(return_value=self.scene)
+        app.prepare_recording_vision = Mock()
         with patch('pokecave.pyautogui', object()), patch('pokecave.threading.Thread') as thread:
             app.start()
+        app.prepare_recording_vision.assert_called_once()
         app.capture_position.assert_called_once_with(manual_index=0)
         thread.return_value.start.assert_called_once()
 
