@@ -345,6 +345,15 @@ class App:
    try:
     _,position=self.match_location(scene)
    except ValueError:
+    previous=tuple(tracker.pos)
+    if tracker.valid and previous in self.tilemap.edges:
+     delta=tracker.displacement(tracker.last,scene)
+     if delta and delta!=(0,0):
+      position=tuple(value+step for value,step in zip(previous,delta))
+      if self.tilemap.observe(previous,position):
+       tracker.anchor(position,scene)
+       self.remember_tile(position,scene)
+       return scene
     if manual_index is None:raise
     position=tuple(self.route[manual_index]['position'])
     if position not in self.tilemap.edges:raise
