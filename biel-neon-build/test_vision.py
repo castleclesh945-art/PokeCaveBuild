@@ -239,6 +239,7 @@ class VisionTests(unittest.TestCase):
         position[:] = [1, -1]
         app.background = False
         app.match_location = Mock(side_effect=ValueError('Nenhum SQM'))
+        del app.capture_position
         app.capture_position(manual_index=0)
         self.assertEqual(app.tracker.pos, [1, -1])
         reached.clear()
@@ -265,6 +266,7 @@ class VisionTests(unittest.TestCase):
         app = App.__new__(App)
         tracker = SQMTracker.__new__(SQMTracker)
         tracker.roi, tracker.px_tile = [0, 0, 256, 256], 32
+        tracker.pos = [0, 0]
         tracker.invalidate()
         tracker.crop = Mock(return_value=self.scene)
         app.tracker = tracker
