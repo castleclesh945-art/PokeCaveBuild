@@ -63,6 +63,75 @@ class VisionTests(unittest.TestCase):
         flat = np.zeros_like(before)
         self.assertIsNone(minimap_step(flat,flat,2))
 
+    def test_minimap_route_records_and_returns_from_three_tiles_away(self):
+        from threading import Event
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from navigation import TileMap
+        from pokecave import App
+        from sqm_vision import SQMTracker
+
+        world = np.zeros((280, 320), dtype=np.uint8)
+        for x, y, width, height, brightness in (
+            (38,34,78,59,110), (139,34,61,42,180), (57,116,48,65,240),
+            (141,129,71,66,95), (110,67,34,11,220), (101,151,53,17,185),
+        ):
+            world[y:y+height,x:x+width] = brightness
+        position = [0, 0]
+
+        def frame():
+            x,y = (32 + value*2 for value in position)
+            scene = world[y:y+180,x:x+190].copy()
+            scene[86:95,94:97] = 255
+            scene[89:92,91:100] = 255
+            return scene
+
+        tracker = SQMTracker.__new__(SQMTracker)
+        tracker.roi, tracker.px_tile, tracker.minimap = [0, 0, 190, 180], 2, True
+        tracker.pos = [0, 0]
+        tracker.invalidate()
+        tracker.crop = frame
+
+        app = App.__new__(App)
+        app.tracker, app.tilemap, app.route = tracker, TileMap(), []
+        app.visual_refs, app.origin_reference = {}, None
+        app.background = app.recording = app.running = app.closing = False
+        app.worker = None
+        app.render = Mock()
+        app.status = Mock()
+        app.target = SimpleNamespace(isActive=True)
+        app.auto_save = SimpleNamespace(get=lambda: True)
+        app.interval = SimpleNamespace(get=lambda: 1)
+        app.root = SimpleNamespace(after=Mock(return_value='record-job'), after_cancel=Mock())
+        app.toggle_record()
+        for x in (1, 2):
+            position[0] = x
+            self.assertTrue(app.poll_recording())
+        app.toggle_record()
+        self.assertEqual(app.record_total_steps, 2)
+        self.assertEqual([action['position'] for action in app.route], [[0,0],[1,0],[2,0]])
+
+        position[1] = 3
+        app.capture_position(manual_index=0)
+        self.assertEqual(tracker.pos, [2,3])
+        self.assertEqual(app.tilemap.route_entry(tracker.pos, (a['position'] for a in app.route)), 2)
+        commands = []
+        def move(direction):
+            self.assertEqual(direction, 'up')
+            commands.append(direction)
+            position[1] -= 1
+
+        app.send_step = move
+        app.window_ready = lambda: True
+        app.stop_event, app.pause_event, app.lure_hold = Event(), Event(), Event()
+        app.pause_event.set()
+        app.lure_hold.set()
+        app.run_delay, app.run_repeat, app.run_correct = 0, False, True
+        app.play()
+        self.assertEqual(commands, ['up','up','up'])
+        self.assertEqual(tracker.pos, [2,0])
+        self.assertEqual(app.tilemap.export()['pending'], [])
+
     def test_calibration_rejects_stationary(self):
         with self.assertRaises(RuntimeError):
             estimate_calibration(self.scene,self.scene.copy())
