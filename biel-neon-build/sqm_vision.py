@@ -189,6 +189,7 @@ class SQMTracker:
         self.pos = list(position)
         self.last = scene
         self.valid = True
+        self.recording_candidate = None
 
     def invalidate(self):
         self.valid = False
@@ -214,6 +215,8 @@ class SQMTracker:
 
     def recording_displacement(self, before, after):
         """Check two independent estimates before running the optical-flow fallback."""
+        candidate = self.recording_candidate
+        self.recording_candidate = None
         if before.shape != after.shape:
             return None
         tile = self.px_tile
@@ -232,6 +235,15 @@ class SQMTracker:
         adjacent = self.displacement(before, after)
         if adjacent is not None:
             return adjacent
+        if grid is not None and grid[1] >= .90:
+            delta = tuple(-value / tile for value in grid[0])
+            step = tuple(round(value) for value in delta)
+            if max(map(abs, step)) == 1 and all(abs(value - cell) <= .12 for value, cell in zip(delta, step)):
+                # A grid-only reading must survive a second frame at the same position.
+                if step == candidate:
+                    return step
+                self.recording_candidate = step
+                return None
         wide = estimate_grid_shift(before, after, tile, span=3)
         if wide is None:
             return None
