@@ -96,6 +96,30 @@ class VisionTests(unittest.TestCase):
             self.assertEqual(tracker.recording_displacement(scenes[0], scenes[0]), (0, 0))
         self.assertEqual(tracker.recording_displacement(scenes[0], scenes[2]), (2, 0))
 
+    def test_playback_confirms_two_frames_without_an_extra_capture_delay(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from pokecave import App
+
+        app = App.__new__(App)
+        before, first, second = object(), object(), object()
+        app.tracker = SimpleNamespace(
+            crop=Mock(side_effect=[first, second]),
+            recording_displacement=Mock(return_value=(1, 0)),
+        )
+        app.stop_event = SimpleNamespace(is_set=lambda: False, wait=Mock(return_value=False))
+        with patch('pokecave.time.monotonic', side_effect=[0, 0, .040, .040, .080]):
+            self.assertEqual(app.verify_move(before), ((1, 0), second))
+        self.assertEqual(app.tracker.crop.call_count, 2)
+        app.stop_event.wait.assert_called_once_with(0)
+
+        app.tracker.crop.reset_mock(side_effect=True)
+        app.tracker.crop.return_value = first
+        app.stop_event.wait.return_value = True
+        with patch('pokecave.time.monotonic', side_effect=[0, 0, .010]):
+            self.assertEqual(app.verify_move(before), (None, None))
+        app.tracker.crop.assert_called_once()
+
     def test_playback_rejects_a_multi_tile_jump(self):
         from sqm_vision import SQMTracker
 
