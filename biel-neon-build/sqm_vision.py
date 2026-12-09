@@ -77,9 +77,13 @@ def estimate_grid_shift(previous,current,tile,span=1):
     return tuple(np.median([v[:2] for v in best],axis=0)),confidence
 
 def estimate_consensus_shift(previous,current,tile):
-    votes=[v for v in (estimate_scene_shift(previous,current,tile),
-                       estimate_feature_shift(previous,current,tile),
-                       estimate_grid_shift(previous,current,tile))
+    phase=estimate_scene_shift(previous,current,tile)
+    grid=estimate_grid_shift(previous,current,tile)
+    if phase is not None and grid is not None:
+        if min(phase[1],grid[1])>=.45 and np.linalg.norm(np.subtract(phase[0],grid[0]))<=max(2,tile*.10):
+            return tuple(np.mean([phase[0],grid[0]],axis=0)),min(phase[1],grid[1])
+    feature=estimate_feature_shift(previous,current,tile)
+    votes=[v for v in (phase,feature,grid)
            if v is not None and np.all(np.isfinite(v[0])) and np.isfinite(v[1]) and v[1]>=.18]
     if len(votes)<2:return None
     best=max(([v for v in votes if np.linalg.norm(np.subtract(v[0],u[0]))<=max(2,tile*.12)] for u in votes),key=len)
