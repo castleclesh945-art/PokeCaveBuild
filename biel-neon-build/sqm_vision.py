@@ -131,12 +131,61 @@ def estimate_calibration(a,b,guess=None):
     dist=float(max(map(abs,shift)))
     return dist,response
 
+def match_minimap_offset(previous, current, offsets):
+    """Find a unique terrain translation using regions outside the fixed crosshair."""
+    if previous.shape != current.shape or min(previous.shape) < 80:
+        return None
+    height, width = previous.shape
+    margin_x = max(abs(dx) for dx, _ in offsets)
+    margin_y = max(abs(dy) for _, dy in offsets)
+    center_x, center_y = width // 2, height // 2
+    gap_x, gap_y = max(6, width // 16), max(6, height // 16)
+    patches = []
+    for left, right in ((margin_x, center_x-gap_x), (center_x+gap_x, width-margin_x)):
+        for top, bottom in ((margin_y, center_y-gap_y), (center_y+gap_y, height-margin_y)):
+            if min(right-left, bottom-top) < 10:
+                continue
+            patch = previous[top:bottom,left:right]
+            if patch.std() >= 5:
+                patches.append((top,bottom,left,right,patch))
+    if len(patches) < 2:
+        return None
+    ranked = []
+    for dx,dy in offsets:
+        scores = []
+        for top,bottom,left,right,patch in patches:
+            sample = current[top-dy:bottom-dy,left-dx:right-dx]
+            if sample.std() < 5:
+                continue
+            score = float(cv2.matchTemplate(sample, patch, cv2.TM_CCOEFF_NORMED)[0,0])
+            if np.isfinite(score):
+                scores.append(score)
+        if len(scores) == len(patches):
+            ranked.append((float(np.median(scores)),dx,dy))
+    ranked.sort(reverse=True)
+    if not ranked or ranked[0][0] < .90:
+        return None
+    score,dx,dy = ranked[0]
+    if len(ranked) > 1 and score-ranked[1][0] < .008:
+        return None
+    return (dx,dy),score
+
+
+def minimap_step(previous,current,tile,span=1):
+    steps = [(0,0),(0,1),(0,-1),(1,0),(-1,0),(1,1),(1,-1),(-1,1),(-1,-1)]
+    for size in range(2,span+1):
+        steps.extend([(0,size),(0,-size),(size,0),(-size,0)])
+    offsets = {(round(x*tile),round(y*tile)):(x,y) for x,y in steps}
+    result = match_minimap_offset(previous,current,list(offsets))
+    return offsets[result[0]] if result is not None else None
+
+
 class SQMTracker:
     """Relative visual odometry: screen-scene translation calibrated against one SQM."""
     def __init__(self, root, target, can_reconfigure=None):
         self.can_reconfigure=can_reconfigure or (lambda: True); self.background=False; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
         self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x450")
-        self.roi=None; self.px_tile=None
+        self.roi=None; self.px_tile=None; self.minimap=False
         self.pos=[0,0]; self.last=None; self.recording_candidate=None
         folder=os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"),"BielHazzard")
         os.makedirs(folder,exist_ok=True)
@@ -145,6 +194,7 @@ class SQMTracker:
         ttk.Label(self.win,text="LOCALIZAÇÃO RELATIVA POR VISÃO (experimental)",font=("Segoe UI",11,"bold")).pack(pady=10)
         ttk.Label(self.win,text="Selecione somente a área do mapa/jogo, sem barras estáticas.").pack()
         ttk.Button(self.win,text="1 • Selecionar área visual",command=self.select_roi).pack(fill="x",padx=18,pady=5)
+        ttk.Button(self.win,text="Selecionar minimapa centrado no +",command=lambda:self.select_roi(minimap=True)).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="2 • Calibrar escala (mover exatamente 1 SQM)",command=self.calibrate).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Ajustar escala manualmente (px/SQM)",command=self.manual_scale).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Zerar coordenada relativa",command=self.reset).pack(fill="x",padx=18,pady=5)
@@ -170,7 +220,7 @@ class SQMTracker:
         x,y,w,h=self.roi; im=self.screen()
         if x+w>im.shape[1] or y+h>im.shape[0]:raise RuntimeError("ROI saiu dos limites da janela; selecione novamente.")
         return im[y:y+h,x:x+w]
-    def select_roi(self):
+    def select_roi(self,minimap=False):
         if not self.can_reconfigure():return
         try:
             self.target.activate();time.sleep(.3)
@@ -178,16 +228,24 @@ class SQMTracker:
             r=cv2.selectROI("Selecione viewport do jogo — ENTER confirma",im,False,False);cv2.destroyAllWindows()
             x,y,w,h=map(int,r)
             if w<80 or h<80:return
-            self.roi=[x,y,w,h];self.px_tile=None;self.last=None;self.valid=False;self.save_profile()
+            self.roi=[x,y,w,h];self.px_tile=None;self.minimap=minimap;self.invalidate();self.save_profile()
             self.status.set(f"Área visual selecionada {w}×{h}. Agora calibre 1 SQM.")
         except Exception as e:messagebox.showerror("ROI",str(e),parent=self.win)
     def calibrate(self):
         if not self.can_reconfigure():return
         try:
             if not self.roi:raise RuntimeError("Selecione a área visual primeiro.")
-            messagebox.showinfo("Calibrar","Deixe o personagem parado e confirme. Depois mova manualmente EXATAMENTE um SQM em linha reta durante os próximos quatro segundos e aguarde a captura.",parent=self.win)
+            direction="para a direita" if self.minimap else "em linha reta"
+            messagebox.showinfo("Calibrar",f"Deixe o personagem parado e confirme. Depois mova exatamente um SQM {direction} durante os próximos quatro segundos e aguarde a captura.",parent=self.win)
             self.target.activate();time.sleep(.3);a=self.crop();time.sleep(4.0);b=self.crop()
-            dist,response=estimate_calibration(a,b,self.px_tile)
+            if self.minimap:
+                limit=min(24,max(1,a.shape[1]//2-a.shape[1]//16-10))
+                match=match_minimap_offset(a,b,[(x,0) for x in range(limit+1)])
+                if match is None or match[0][0]==0:
+                    raise RuntimeError("Na calibração do minimapa, mova exatamente um SQM para a direita.")
+                dist,response=float(match[0][0]),match[1]
+            else:
+                dist,response=estimate_calibration(a,b,self.px_tile)
             self.px_tile=dist;self.invalidate();self.save_profile()
             self.status.set(f"Calibrado: {dist:.1f}px/SQM (correlação {response:.2f}). Leitura relativa pronta.")
         except Exception as e:messagebox.showerror("Calibração SQM",str(e),parent=self.win)
@@ -195,7 +253,7 @@ class SQMTracker:
         if not self.can_reconfigure():return
         if not self.roi:
             self.status.set("Selecione a área visual primeiro.");return
-        value=simpledialog.askfloat("Escala SQM","Pixels por SQM medidos na mesma resolução e área visual:",initialvalue=self.px_tile or 54.7,minvalue=4,maxvalue=300,parent=self.win)
+        value=simpledialog.askfloat("Escala SQM","Pixels por SQM medidos na mesma resolução e área visual:",initialvalue=self.px_tile or (4 if self.minimap else 54.7),minvalue=1 if self.minimap else 4,maxvalue=300,parent=self.win)
         if value is None or not np.isfinite(value):return
         self.px_tile=float(value);self.invalidate()
         self.save_profile()
@@ -218,10 +276,16 @@ class SQMTracker:
         self.recording_candidate = None
 
     def confirm_stationary(self, scene):
-        return self.valid and same_stationary_scene(self.last, scene, self.px_tile)
+        if not self.valid:
+            return False
+        if getattr(self,'minimap',False):
+            return minimap_step(self.last,scene,self.px_tile)==(0,0)
+        return same_stationary_scene(self.last, scene, self.px_tile)
 
     def displacement(self, before, after):
         """Return a confirmed step, zero for a stationary scene, or None."""
+        if getattr(self,'minimap',False):
+            return minimap_step(before,after,self.px_tile)
         if same_stationary_scene(before, after, self.px_tile):
             return (0, 0)
         if before.shape != after.shape:
@@ -237,6 +301,8 @@ class SQMTracker:
 
     def recording_displacement(self, before, after, *, allow_gap=True):
         """Check two independent estimates before running the optical-flow fallback."""
+        if getattr(self,'minimap',False):
+            return minimap_step(before,after,self.px_tile,span=3 if allow_gap else 1)
         candidate = getattr(self, "recording_candidate", None)
         self.recording_candidate = None
         if before.shape != after.shape:
@@ -288,10 +354,10 @@ class SQMTracker:
 
     def load_profile(self):
         try:
-            d=json.load(open(self.path,encoding="utf8"));self.roi=d.get("roi");self.px_tile=d.get("pixels_per_sqm");self.pos=[0,0]
+            d=json.load(open(self.path,encoding="utf8"));self.roi=d.get("roi");self.px_tile=d.get("pixels_per_sqm");self.minimap=bool(d.get("minimap"));self.pos=[0,0]
         except:pass
     def save_profile(self):
-        try:json.dump({"roi":self.roi,"pixels_per_sqm":self.px_tile,"relative_position":self.pos,"updated":time.time()},open(self.path,"w",encoding="utf8"),indent=2)
+        try:json.dump({"roi":self.roi,"pixels_per_sqm":self.px_tile,"minimap":self.minimap,"relative_position":self.pos,"updated":time.time()},open(self.path,"w",encoding="utf8"),indent=2)
         except:pass
     def close(self):
         self.win.withdraw()
