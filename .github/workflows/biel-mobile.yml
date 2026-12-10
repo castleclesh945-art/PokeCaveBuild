@@ -1,4 +1,5 @@
 name: Biel Hazzard Android
+# Rebuild branch runs navigation regression simulations before packaging.
 on:
   push:
     branches: [codex/biel-hazzard-mobile, biel-mobile-navigation-rebuild]
