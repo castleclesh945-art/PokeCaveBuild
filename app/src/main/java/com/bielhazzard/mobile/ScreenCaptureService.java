@@ -101,9 +101,9 @@ public final class ScreenCaptureService extends Service {
                     latestFrame = frame;
                     if (previousFrame != null && previousFrame.width == frame.width
                             && previousFrame.height == frame.height
-                            && frame.timestampNanos - lastMotionAt >= 250_000_000L) {
+                            && frame.timestampNanos - lastMotionAt >= 500_000_000L) {
                         BlockMotionEstimator.Estimate estimate = BlockMotionEstimator.estimate(
-                                previousFrame.grayscale, frame.grayscale, frame.width, frame.height, 16, 6);
+                                previousFrame.grayscale, frame.grayscale, frame.width, frame.height, 16, 4);
                         latestMotion = new MotionSnapshot(estimate, frame.timestampNanos);
                         lastMotionAt = frame.timestampNanos;
                     }
