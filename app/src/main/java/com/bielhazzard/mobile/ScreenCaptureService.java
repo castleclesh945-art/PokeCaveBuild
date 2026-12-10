@@ -19,6 +19,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.util.DisplayMetrics;
+import android.util.Log;
 import android.view.WindowManager;
 
 import java.nio.ByteBuffer;
@@ -34,6 +35,7 @@ public final class ScreenCaptureService extends Service {
     private static final int NOTIFICATION_ID = 7402;
     public static volatile Frame latestFrame;
     public static volatile MotionSnapshot latestMotion;
+    public static volatile String captureStatus = "Captura desligada";
     private Frame previousFrame;
     private long lastMotionAt;
     private HandlerThread worker;
@@ -61,6 +63,7 @@ public final class ScreenCaptureService extends Service {
         } else {
             startForeground(NOTIFICATION_ID, notification);
         }
+        captureStatus = "Iniciando captura...";
         try {
             int resultCode = intent.getIntExtra("resultCode", 0);
             Intent data = intent.getParcelableExtra("projectionData");
@@ -71,7 +74,10 @@ public final class ScreenCaptureService extends Service {
                 @Override public void onStop() { stopSelf(); }
             }, handler);
             startReader();
+            captureStatus = "Captura ativa";
         } catch (Throwable error) {
+            captureStatus = "Falha: " + error.getClass().getSimpleName();
+            Log.e("BielScreenCapture", "Não foi possível iniciar a captura visual", error);
             stopSelf();
         }
         return START_NOT_STICKY;
@@ -91,7 +97,18 @@ public final class ScreenCaptureService extends Service {
                 image = source.acquireLatestImage();
                 if (image == null) return;
                 Frame frame = convert(image);
-                if (frame != null) latestFrame = frame;
+                if (frame != null) {
+                    latestFrame = frame;
+                    if (previousFrame != null && previousFrame.width == frame.width
+                            && previousFrame.height == frame.height
+                            && frame.timestampNanos - lastMotionAt >= 250_000_000L) {
+                        BlockMotionEstimator.Estimate estimate = BlockMotionEstimator.estimate(
+                                previousFrame.grayscale, frame.grayscale, frame.width, frame.height, 16, 6);
+                        latestMotion = new MotionSnapshot(estimate, frame.timestampNanos);
+                        lastMotionAt = frame.timestampNanos;
+                    }
+                    previousFrame = frame;
+                }
             } catch (RuntimeException ignored) {
                 // A frame can be dropped during display resize or rotation.
             } finally {
@@ -146,6 +163,7 @@ public final class ScreenCaptureService extends Service {
     @Override public void onDestroy() {
         latestFrame = null;
         latestMotion = null;
+        captureStatus = "Captura desligada";
         previousFrame = null;
         if (reader != null) { reader.setOnImageAvailableListener(null, null); reader.close(); reader = null; }
         if (display != null) { display.release(); display = null; }
