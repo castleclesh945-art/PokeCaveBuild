@@ -1,0 +1,46 @@
+package com.bielhazzard.mobile.nav;
+
+/**
+ * Converts minimap artwork displacement to player SQMs only after a controlled
+ * in-game calibration. Map scroll is opposite to player travel.
+ */
+public final class MinimapScaleCalibration {
+    private double pixelsPerSqmX;
+    private double pixelsPerSqmY;
+
+    public boolean addSample(int mapDxPixels, int mapDyPixels,
+                             int playerSqmDx, int playerSqmDy,
+                             double confidence, int matchedBlocks) {
+        if (confidence < 0.70 || matchedBlocks < 3
+                || (playerSqmDx == 0 && playerSqmDy == 0)) return false;
+        if (playerSqmDx != 0) {
+            double scale = Math.abs(mapDxPixels / (double) playerSqmDx);
+            if (scale < 0.5 || scale > 40.0) return false;
+            pixelsPerSqmX = pixelsPerSqmX == 0 ? scale : blend(pixelsPerSqmX, scale);
+        } else if (Math.abs(mapDxPixels) > 2) return false;
+        if (playerSqmDy != 0) {
+            double scale = Math.abs(mapDyPixels / (double) playerSqmDy);
+            if (scale < 0.5 || scale > 40.0) return false;
+            pixelsPerSqmY = pixelsPerSqmY == 0 ? scale : blend(pixelsPerSqmY, scale);
+        } else if (Math.abs(mapDyPixels) > 2) return false;
+        return true;
+    }
+
+    private static double blend(double oldValue, double sample) {
+        if (Math.abs(oldValue - sample) / oldValue > 0.35) return oldValue;
+        return oldValue * 0.75 + sample * 0.25;
+    }
+
+    public boolean isReady() { return pixelsPerSqmX > 0 && pixelsPerSqmY > 0; }
+    public double pixelsPerSqmX() { return pixelsPerSqmX; }
+    public double pixelsPerSqmY() { return pixelsPerSqmY; }
+
+    /** Returns null until both axes have been calibrated and the estimate is reliable. */
+    public int[] toPlayerSqm(int mapDxPixels, int mapDyPixels,
+                             double confidence, int matchedBlocks) {
+        if (!isReady() || confidence < 0.70 || matchedBlocks < 3) return null;
+        int dx = (int) Math.round(-mapDxPixels / pixelsPerSqmX);
+        int dy = (int) Math.round(-mapDyPixels / pixelsPerSqmY);
+        return new int[] { dx, dy };
+    }
+}
