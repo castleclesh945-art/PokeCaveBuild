@@ -1,5 +1,6 @@
 package com.bielhazzard.mobile.nav;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -16,6 +17,8 @@ public final class GridMap {
         this.width = width;
         this.height = height;
         this.terrain = new byte[width * height];
+        // Unknown is the safe default: unseen cells must never be treated as traversable.
+        Arrays.fill(this.terrain, (byte) UNKNOWN);
     }
     public int width() { return width; }
     public int height() { return height; }
