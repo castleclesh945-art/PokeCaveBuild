@@ -29,7 +29,7 @@ public final class MinimapMapBuilder {
     public synchronized boolean observe(int relativeX, int relativeY, int terrain,
                                          double confidence) {
         if ((terrain != GridMap.FREE && terrain != GridMap.WALL)
-                || Double.isNaN(confidence) || confidence < MIN_TERRAIN_CONFIDENCE) {
+                || !Double.isFinite(confidence) || confidence < MIN_TERRAIN_CONFIDENCE || confidence > 1.0) {
             rejectedObservations++;
             return false;
         }
