@@ -84,6 +84,43 @@ class VisionTests(unittest.TestCase):
         del app.visual_refs[(3,0)]
         self.assertIsNone(app.native_segment_landmark((0,0),(5,0),frame(0)))
 
+    def test_movement_trace_only_keeps_holds_with_every_checkpoint_confirmed(self):
+        from movement_trace import confirmed_holds
+        from navigation import TileMap
+
+        tilemap=TileMap()
+        tilemap.observe((0,0),(1,0))
+        tilemap.observe((1,0),(2,0))
+        events=[(.05,'right',True),(.70,'right',False)]
+        points=[(0,(0,0)),(.35,(1,0)),(.75,(2,0))]
+        hold=confirmed_holds(events,points,tilemap)
+        self.assertAlmostEqual(hold[((0,0),(2,0))],.65)
+        self.assertEqual(confirmed_holds(events,[points[0],points[2]],tilemap),{})
+
+    def test_recorded_hold_releases_when_the_destination_is_seen(self):
+        from threading import Event
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from pokecave import App
+
+        app=App.__new__(App)
+        app.target=SimpleNamespace(isActive=True)
+        app.tracker=SimpleNamespace(
+            rect=lambda:(100,200,400,400),roi=[20,30,180,160],px_tile=2,
+            crop=Mock(return_value=self.scene),anchor=Mock(),
+        )
+        app.stop_event=SimpleNamespace(wait=Mock(return_value=False))
+        app.pause_event,app.lure_hold=Event(),Event()
+        app.pause_event.set()
+        app.lure_hold.set()
+        app.remember_tile=Mock()
+        app.visual_delta_from_anchor=Mock(side_effect=[(1,0),(2,0),(2,0)])
+        with patch('pokecave.pyautogui') as driver:
+            self.assertTrue(app.walk_native_segment((0,0),(2,0),self.scene,hold=.7))
+        driver.keyDown.assert_called_once_with('right',_pause=False)
+        driver.keyUp.assert_called_once_with('right',_pause=False)
+        driver.click.assert_not_called()
+
     def test_native_minimap_navigation_checks_arrival_and_cancels_on_stop(self):
         from threading import Event
         from types import SimpleNamespace
