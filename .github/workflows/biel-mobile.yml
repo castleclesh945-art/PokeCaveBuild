@@ -33,7 +33,7 @@ jobs:
             --min-sdk-version 24 --target-sdk-version 34 --version-code 1 --version-name 0.1.0 \
             -o "$out/package.apk" "$out/resources.zip"
           mapfile -t java_files < <(find "$src/java" -name '*.java' -print)
-          javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$platform" -d "$out/classes" "${java_files[@]}"
+          javac -encoding UTF-8 -source 8 -target 8 -classpath "$platform" -d "$out/classes" "${java_files[@]}"
           jar cf "$out/classes.jar" -C "$out/classes" .
           "$tools/d8" --lib "$platform" --min-api 24 --output "$out/dex" "$out/classes.jar"
           zip -j -q "$out/package.apk" "$out/dex/classes.dex"
