@@ -158,6 +158,11 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == CAPTURE_SCREEN) {
+            if (result == RESULT_OK && data != null) startScreenCapture(result, data);
+            else notice("Permissão de captura cancelada.");
+            return;
+        }
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         try {
             if (request == IMPORT_HUNT) {
