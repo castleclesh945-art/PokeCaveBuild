@@ -8,7 +8,7 @@ public final class NavigationEngineTest {
     private static int assertions;
     public static void main(String[] args) {
         recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); movingObstacleExpiry();
-        fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt();
+        fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
     private static GridMap map(int w,int h) {
@@ -86,6 +86,22 @@ public final class NavigationEngineTest {
             NavigationEngine fresh=new NavigationEngine(route());
             check(fresh.originalRoute().size()==5,"hunt repeat cycle "+cycle);
         }
+    }
+    private static void visualMotionEstimation() {
+        int w=128,h=96; byte[] a=new byte[w*h], b=new byte[w*h];
+        int seed=17;
+        for(int i=0;i<a.length;i++) {
+            seed=(seed*1103515245+12345)&0x7fffffff;
+            a[i]=(byte)(seed>>>16);
+        }
+        for(int y=1;y<h;y++) for(int x=2;x<w;x++)
+            b[y*w+x]=a[(y-1)*w+x-2];
+        BlockMotionEstimator.Estimate motion=BlockMotionEstimator.estimate(a,b,w,h,16,4);
+        check(motion.valid,"textured frames produce a valid motion estimate");
+        check(motion.dx==2 && motion.dy==1,"block matching recovers synthetic frame translation");
+        byte[] flat=new byte[w*h];
+        BlockMotionEstimator.Estimate noTexture=BlockMotionEstimator.estimate(flat,flat,w,h,16,4);
+        check(!noTexture.valid,"flat frames do not invent a motion vector");
     }
     private static void check(boolean value,String message) {
         assertions++; if(!value) throw new AssertionError(message);
