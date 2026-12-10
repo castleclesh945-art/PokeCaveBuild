@@ -41,6 +41,11 @@ public final class BlockMotionEstimator {
         }
         if(dxs.size()<3) return Estimate.invalid(dxs.size());
         int dx=median(dxs), dy=median(dys), inliers=0;
+        // A best match pinned to the search-window edge is ambiguous: the
+        // real displacement may be larger than the search radius. Fail closed
+        // instead of treating a clipped vector as a trustworthy movement.
+        if(Math.abs(dx)>=searchRadius || Math.abs(dy)>=searchRadius)
+            return Estimate.invalid(dxs.size());
         double errorSum=0;
         for(int i=0;i<dxs.size();i++) {
             if(Math.abs(dxs.get(i)-dx)<=1 && Math.abs(dys.get(i)-dy)<=1) {
