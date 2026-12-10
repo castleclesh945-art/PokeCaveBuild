@@ -114,9 +114,11 @@ public final class NavigationEngineTest {
         for(int y=0;y<h;y++) for(int x=0;x<w;x++) pixels[y*w+x]=(byte)((x+y)&255);
         MinimapRegion.Crop crop=MinimapRegion.isolate(pixels,w,h);
         check(crop!=null,"landscape frame produces a minimap candidate crop");
-        check(crop.left==660 && crop.top==0,"candidate crop starts at expected top-right region");
-        check(crop.width==108 && crop.height==109,"candidate crop dimensions are stable for reference aspect ratio");
-        check(crop.grayscale[0]==pixels[crop.left],"candidate crop copies source pixels");
+        check(crop.left==666 && crop.top==7,"candidate crop starts at expected top-right region");
+        check(crop.width==96 && crop.height==95,"candidate crop dimensions are stable for reference aspect ratio");
+        check(crop.grayscale[0]==pixels[crop.top*w+crop.left],"interior crop copies source pixels");
+        check(crop.grayscale[(crop.height/2)*crop.width+crop.width/2]==0,
+                "fixed center marker is neutralized before map matching");
         check(MinimapRegion.isolate(pixels,h,w)==null,"portrait frame does not assume a top-right minimap layout");
         check(MinimapRegion.isolate(new byte[10],10,1)==null,"invalid frame dimensions are rejected");
     }
