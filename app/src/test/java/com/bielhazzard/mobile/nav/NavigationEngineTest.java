@@ -7,7 +7,7 @@ import java.util.List;
 public final class NavigationEngineTest {
     private static int assertions;
     public static void main(String[] args) {
-        recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); movingObstacleExpiry();
+        unknownTerrainIsBlocked(); recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); movingObstacleExpiry();
         fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
@@ -19,6 +19,12 @@ public final class NavigationEngineTest {
     private static List<AStarPlanner.Cell> route() {
         return Arrays.asList(new AStarPlanner.Cell(0,2),new AStarPlanner.Cell(1,2),
                 new AStarPlanner.Cell(2,2),new AStarPlanner.Cell(3,2),new AStarPlanner.Cell(4,2));
+    }
+    private static void unknownTerrainIsBlocked() {
+        GridMap m=new GridMap(3,3);
+        check(m.terrain(1,1)==GridMap.UNKNOWN,"unobserved terrain starts unknown");
+        check(!m.isWalkable(1,1,0),"unknown terrain is never walkable");
+        check(m.terrain(-1,0)==GridMap.WALL,"outside map is treated as blocked");
     }
     private static void recordingAndFollowing() {
         GridMap m=map(6,5); NavigationEngine e=new NavigationEngine(route());
