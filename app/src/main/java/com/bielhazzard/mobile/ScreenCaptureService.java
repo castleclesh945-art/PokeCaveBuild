@@ -49,6 +49,12 @@ public final class ScreenCaptureService extends Service {
     private MediaProjection.Callback projectionCallback;
     private VirtualDisplay display;
     private ImageReader reader;
+    private final Runnable firstFrameTimeout = () -> {
+        if (latestFrame == null && projection != null) {
+            captureStatus = "Captura sem frames: confira se o Android manteve a autorização.";
+            Log.w("BielScreenCapture", "Nenhum frame válido recebido após iniciar a captura.");
+        }
+    };
 
     @Override public void onCreate() {
         super.onCreate();
@@ -101,6 +107,8 @@ public final class ScreenCaptureService extends Service {
             projection.registerCallback(projectionCallback, handler);
             startReader();
             captureStatus = "Captura ativa; aguardando primeiro frame";
+            handler.removeCallbacks(firstFrameTimeout);
+            handler.postDelayed(firstFrameTimeout, 8000L);
         } catch (Throwable error) {
             captureStatus = "Falha: " + error.getClass().getSimpleName();
             Log.e("BielScreenCapture", "Não foi possível iniciar a captura visual", error);
@@ -129,6 +137,7 @@ public final class ScreenCaptureService extends Service {
                 if (frame != null) {
                     latestFrame = frame;
                     latestFrameAtMillis = android.os.SystemClock.elapsedRealtime();
+                    handler.removeCallbacks(firstFrameTimeout);
                     captureStatus = "Captura ativa";
                     boolean sameGeometry = previousMotionFrame != null
                             && previousMotionFrame.width == frame.width
@@ -216,6 +225,7 @@ public final class ScreenCaptureService extends Service {
     }
 
     private void releaseProjectionSession() {
+        if (handler != null) handler.removeCallbacks(firstFrameTimeout);
         // Stop the virtual display producer before closing its ImageReader surface.
         if (display != null) {
             display.release();
