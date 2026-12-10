@@ -5,6 +5,7 @@ from math import isfinite
 DIRECTIONS={
     'left':(-1,0), 'right':(1,0), 'up':(0,-1), 'down':(0,1),
     'home':(-1,-1), 'page_up':(1,-1), 'end':(-1,1), 'page_down':(1,1),
+    'a':(-1,0), 'd':(1,0), 'w':(0,-1), 's':(0,1),
 }
 
 
