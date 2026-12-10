@@ -45,6 +45,7 @@ jobs:
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapRegion.java \
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapMotionEstimator.java \
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapScaleCalibration.java \
+            app/src/main/java/com/bielhazzard/mobile/nav/MinimapPositionTracker.java \
             app/src/test/java/com/bielhazzard/mobile/nav/NavigationEngineTest.java
           java -cp "$out/test-classes" com.bielhazzard.mobile.nav.NavigationEngineTest
           jar cf "$out/classes.jar" -C "$out/classes" .
