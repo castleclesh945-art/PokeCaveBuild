@@ -2,6 +2,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog
 import json, threading, time, os, sys
 from navigation import TileMap
+from movement_trace import DIRECTIONS, confirmed_holds, load_holds
 from action_window import ActionWindow
 
 try:
@@ -24,6 +25,7 @@ class App:
   self.lure_limit.trace_add('write',lambda *_:self.refresh_lure())
   self.root.after(500,self.poll_lure)
   self.action_window=None
+  self.route_holds={}
   self.tilemap=TileMap();self.tracker=None;self.origin_reference=None;self.visual_refs={}
   self._style();self._build();self.refresh_windows();root.protocol('WM_DELETE_WINDOW',self.close)
   if keyboard:self.listener=keyboard.Listener(on_press=self.on_key,on_release=self.on_release);self.listener.daemon=True;self.listener.start()
@@ -547,6 +549,8 @@ class App:
   self.tilemap.edges.setdefault(p,set())
   self.record_steps=0;self.record_total_steps=0;self.record_direction=None
   self.record_uncertain=None
+  self.motion_events=[]
+  self.motion_positions=[(time.monotonic(),p)]
   self.recording=True
   self.append_waypoint(p);self.remember_tile(p,scene)
   self.status.set('Gravando rota • 0 passos confirmados • F8 encerra')
@@ -565,6 +569,7 @@ class App:
     current=tuple(a+b for a,b in zip(previous,delta))
     self.record_step(previous,current,scene)
     tracker.anchor(current,scene)
+    self.motion_positions.append((started,current))
     self.record_total_steps+=max(map(abs,delta))
   except Exception as e:
    problem=str(e)
@@ -587,6 +592,9 @@ class App:
   self.root.after_cancel(self.record_job)
   confirmed=self.poll_recording(reschedule=False)
   self.recording=False
+  if not hasattr(self,'route_holds'):
+   self.route_holds={}
+  self.route_holds.update(confirmed_holds(self.motion_events,self.motion_positions,self.tilemap))
   self.append_waypoint(tuple(self.tracker.pos))
   if confirmed:self.status.set(f'Gravação finalizada — {len(self.route)} ações.')
   else:self.status.set('Gravação finalizada no último SQM confirmado.')
@@ -622,7 +630,12 @@ class App:
   self.remember_tile(p,scene)
   self.route.append({'type':'stand','position':list(p),'wait':wait})
   self.render();self.status.set(f'Stand registrado no SQM {p}.')
+ def capture_motion_key(self,key,pressed):
+  name=getattr(key,'name','')
+  if self.recording and name in DIRECTIONS and (not pressed or (self.target and self.target.isActive)):
+   self.motion_events.append((time.monotonic(),name,pressed))
  def on_key(self,key):
+  self.capture_motion_key(key,True)
   actions=getattr(self,'action_window',None)
   if actions:
    actions.record_key(key,True)
@@ -643,6 +656,7 @@ class App:
    if key==keyboard.Key.f11:self.root.after(0,self.pause_toggle);return
   except Exception:pass
  def on_release(self,key):
+  self.capture_motion_key(key,False)
   actions=getattr(self,'action_window',None)
   if actions:actions.record_key(key,False)
   if hasattr(self,'hotkeys_down'):self.hotkeys_down.discard(key)
@@ -752,10 +766,10 @@ class App:
    if not any(stationary_score(reference,scene) in (None,(0,0)) for scene in earlier):
     return lambda screen:stationary_score(reference,tracker.primary_frame(screen))==(0,0)
   return None
- def walk_native_segment(self,source,destination,before):
+ def walk_native_segment(self,source,destination,before,hold=None):
   tracker=self.tracker
   point=self.native_click_position(source,destination)
-  if point is None or not self.target.isActive:return False
+  if (point is None and hold is None) or not self.target.isActive:return False
   expected=tuple(b-a for a,b in zip(source,destination))
   distance=sum(map(abs,expected))
   landmark=self.native_segment_landmark(source,destination,before) if distance>3 else None
@@ -764,12 +778,20 @@ class App:
   previous_match=False
   previous_deviation=None
   axis=0 if expected[0] else 1
-  pyautogui.click(*point,_pause=False)
+  key=('right' if expected[0]>0 else 'left') if axis==0 else ('down' if expected[1]>0 else 'up')
+  key_held=hold is not None
+  if key_held:pyautogui.keyDown(key,_pause=False)
+  else:pyautogui.click(*point,_pause=False)
   try:
-   deadline=time.monotonic()+max(3,distance*.65)
+   started=time.monotonic()
+   deadline=started+max(3,distance*.65, (hold or 0)+1)
+   release_at=started+(hold or 0)
    while time.monotonic()<deadline and not self.stop_event.wait(.05):
     if not self.pause_event.is_set() or not self.lure_hold.is_set() or not self.target.isActive:
      break
+    if key_held and time.monotonic()>=release_at:
+     pyautogui.keyUp(key,_pause=False)
+     key_held=False
     scene=tracker.crop()
     step=self.visual_delta_from_anchor(before,scene)
     matches=landmark(scene) if landmark else step==expected
@@ -789,7 +811,8 @@ class App:
     previous_match=matches
    return reached
   finally:
-   if not reached:
+   if key_held:pyautogui.keyUp(key,_pause=False)
+   if not reached and hold is None:
     if not self.target.isActive:self.target.activate()
     if self.target.isActive:pyautogui.press('escape',_pause=False)
  def play(self):
@@ -806,8 +829,9 @@ class App:
      else:
       self.root.after(0,lambda:self.status.set('No último ponto. Voltando ao início para executar a rota.'))
    native=getattr(self,'run_native',False)
+   holds=getattr(self,'route_holds',{})
    while not self.stop_event.is_set():
-    for action in (self.native_waypoints(actions) if native else actions):
+    for action in (self.native_waypoints(actions) if native or holds else actions):
      goal=tuple(action['position'])
      self.route_goal=goal
      remaining=float(action.get('wait',0)) if action['type']=='stand' else 0
@@ -843,11 +867,12 @@ class App:
       path=self.tilemap.path(p,goal)
       if path and len(path)>1:
        distance=sum(abs(a-b) for a,b in zip(p,goal))
-       if native and not attempted_native and 2<=distance<=8 and len(path)==distance+1 and (p[0]==goal[0] or p[1]==goal[1]):
+       hold=holds.get((p,goal))
+       if (native or hold is not None) and not attempted_native and 2<=distance<=8 and len(path)==distance+1 and (p[0]==goal[0] or p[1]==goal[1]):
         if all(end in self.tilemap.edges.get(start,()) for start,end in zip(path,path[1:])):
          if self.stop_event.is_set() or not self.pause_event.is_set() or not self.lure_hold.is_set():continue
          attempted_native=True
-         self.walk_native_segment(p,goal,before)
+         self.walk_native_segment(p,goal,before,hold=hold)
          next_move_at=time.monotonic()+self.run_delay
          continue
        n=path[1]
@@ -928,7 +953,7 @@ class App:
   p=filedialog.asksaveasfilename(defaultextension='.bielroute',filetypes=[('Rota Biel Hazzard','*.bielroute')])
   if not p:return
   try:
-   with open(p+'.tmp','w',encoding='utf8') as f:json.dump({'format':'BielHazzardRoute','version':5,'actions':self.route,'map':self.tilemap.export(),'origin_reference':self.origin_reference,'visual_refs':[[list(p),img] for p,img in self.visual_refs.items()]},f,indent=2)
+   with open(p+'.tmp','w',encoding='utf8') as f:json.dump({'format':'BielHazzardRoute','version':5,'actions':self.route,'holds':[[list(a),list(b),duration] for (a,b),duration in self.route_holds.items()],'map':self.tilemap.export(),'origin_reference':self.origin_reference,'visual_refs':[[list(p),img] for p,img in self.visual_refs.items()]},f,indent=2)
    os.replace(p+'.tmp',p)
    self.status.set('Rota e mapa salvos: '+os.path.basename(p))
   except Exception as e:messagebox.showerror('Salvar',str(e))
@@ -955,6 +980,8 @@ class App:
     wait=float(a.get('wait',0))
     if not math.isfinite(wait) or not 0<=wait<=3600:raise ValueError('Tempo de espera inválido')
     checked.append({'type':a['type'],'position':list(pos),'wait':wait})
+   raw_holds=d.get('holds',[])
+   self.route_holds=load_holds(raw_holds,graph) if isinstance(raw_holds,list) else {}
    self.reset_reference_cache();self.route=checked;self.tilemap=graph;self.origin_reference=d.get('origin_reference');self.visual_refs={tuple(p):([img] if isinstance(img,str) else img[:3]) for p,img in d.get('visual_refs',[])[:500] if tuple(p) in graph.edges and isinstance(img,(str,list))}
    if self.tracker:self.tracker.invalidate()
    self.render();self.status.set('Mapa carregado. Confirme a origem física antes de iniciar.')
