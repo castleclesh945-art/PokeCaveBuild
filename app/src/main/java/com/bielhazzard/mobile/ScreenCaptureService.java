@@ -69,6 +69,14 @@ public final class ScreenCaptureService extends Service {
             startForeground(NOTIFICATION_ID, notification);
         }
         captureStatus = "Iniciando captura...";
+        // A new MediaProjection session must never reuse a previous frame pair.
+        latestFrame = null;
+        latestMotion = null;
+        latestMinimapMotion = null;
+        latestFrameAtMillis = 0L;
+        previousFrame = null;
+        previousMotionFrame = null;
+        lastMotionAt = 0L;
         try {
             int resultCode = intent.getIntExtra("resultCode", 0);
             Intent data;
@@ -114,9 +122,16 @@ public final class ScreenCaptureService extends Service {
                 if (frame != null) {
                     latestFrame = frame;
                     latestFrameAtMillis = android.os.SystemClock.elapsedRealtime();
-                    if (previousMotionFrame != null
+                    boolean sameGeometry = previousMotionFrame != null
                             && previousMotionFrame.width == frame.width
-                            && previousMotionFrame.height == frame.height
+                            && previousMotionFrame.height == frame.height;
+                    if (previousMotionFrame != null && !sameGeometry) {
+                        // Rotation/resolution changes invalidate the old matching baseline.
+                        latestMotion = null;
+                        latestMinimapMotion = null;
+                        previousMotionFrame = frame;
+                        lastMotionAt = frame.timestampNanos;
+                    } else if (sameGeometry
                             && frame.timestampNanos - lastMotionAt >= 500_000_000L) {
                         BlockMotionEstimator.Estimate estimate = BlockMotionEstimator.estimate(
                                 previousMotionFrame.grayscale, frame.grayscale,
