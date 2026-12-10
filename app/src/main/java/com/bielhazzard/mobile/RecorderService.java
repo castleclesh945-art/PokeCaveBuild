@@ -141,18 +141,27 @@ public final class RecorderService extends AccessibilityService {
         ScreenCaptureService.MinimapMotionSnapshot minimap = ScreenCaptureService.latestMinimapMotion;
         String visual = ScreenCaptureService.captureStatus;
         if (frame != null) visual += " · tela " + frame.width + "x" + frame.height;
+        if (frame != null && !captureIsFresh()) visual += " · frames desatualizados";
         if (frame != null && frame.minimapCandidate != null) visual += " · minimapa isolado";
         if (motion != null) {
-            visual += motion.valid ? " · tela " + motion.dx + "," + motion.dy
-                    + " (" + Math.round(motion.confidence * 100) + "%)"
-                    : " · movimento geral sem confiança";
+            if (!snapshotIsFresh(motion.timestampNanos)) {
+                visual += " · movimento geral desatualizado";
+            } else {
+                visual += motion.valid ? " · tela " + motion.dx + "," + motion.dy
+                        + " (" + Math.round(motion.confidence * 100) + "%)"
+                        : " · movimento geral sem confiança";
+            }
         }
         if (minimap != null) {
-            visual += minimap.valid
-                    ? " · mapa " + minimap.mapDxPixels + "," + minimap.mapDyPixels
-                        + " px (" + Math.round(minimap.confidence * 100) + "%, "
-                        + minimap.matchedBlocks + " blocos)"
-                    : " · minimapa sem correspondência confiável";
+            if (!snapshotIsFresh(minimap.timestampNanos)) {
+                visual += " · leitura do minimapa desatualizada";
+            } else {
+                visual += minimap.valid
+                        ? " · mapa " + minimap.mapDxPixels + "," + minimap.mapDyPixels
+                            + " px (" + Math.round(minimap.confidence * 100) + "%, "
+                            + minimap.matchedBlocks + " blocos)"
+                        : " · minimapa sem correspondência confiável";
+            }
         } else if (frame != null && frame.minimapCandidate == null) {
             visual += " · layout do minimapa não reconhecido";
         }
@@ -302,6 +311,11 @@ public final class RecorderService extends AccessibilityService {
         long frameAt = ScreenCaptureService.latestFrameAtMillis;
         return "Captura ativa".equals(ScreenCaptureService.captureStatus)
                 && frameAt > 0L && SystemClock.elapsedRealtime() - frameAt <= 2000L;
+    }
+
+    private boolean snapshotIsFresh(long timestampNanos) {
+        long age = System.nanoTime() - timestampNanos;
+        return timestampNanos > 0L && age >= 0L && age <= 1_500_000_000L;
     }
 
     private boolean automationReady() {
