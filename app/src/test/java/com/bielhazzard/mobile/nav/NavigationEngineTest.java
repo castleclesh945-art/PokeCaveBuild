@@ -107,6 +107,11 @@ public final class NavigationEngineTest {
         BlockMotionEstimator.Estimate motion=BlockMotionEstimator.estimate(a,b,w,h,16,4);
         check(motion.valid,"textured frames produce a valid motion estimate");
         check(motion.dx==2 && motion.dy==1,"block matching recovers synthetic frame translation");
+        byte[] beyondSearch=new byte[w*h];
+        for(int y=1;y<h;y++) for(int x=6;x<w;x++)
+            beyondSearch[y*w+x]=a[(y-1)*w+x-6];
+        BlockMotionEstimator.Estimate clipped=BlockMotionEstimator.estimate(a,beyondSearch,w,h,16,4);
+        check(!clipped.valid,"motion pinned to search boundary is rejected instead of clipped");
         byte[] flat=new byte[w*h];
         BlockMotionEstimator.Estimate noTexture=BlockMotionEstimator.estimate(flat,flat,w,h,16,4);
         check(!noTexture.valid,"flat frames do not invent a motion vector");
