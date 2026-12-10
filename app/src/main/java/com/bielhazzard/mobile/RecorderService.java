@@ -136,8 +136,8 @@ public final class RecorderService extends AccessibilityService {
         if (status == null) return;
         ScreenCaptureService.Frame frame = ScreenCaptureService.latestFrame;
         ScreenCaptureService.MotionSnapshot motion = ScreenCaptureService.latestMotion;
-        String visual = frame == null ? "Captura visual: aguardando autorização"
-                : "Tela: " + frame.width + "x" + frame.height;
+        String visual = ScreenCaptureService.captureStatus;
+        if (frame != null) visual += " · tela " + frame.width + "x" + frame.height;
         if (motion != null) {
             visual += motion.valid ? " · movimento " + motion.dx + "," + motion.dy
                     + " (conf. " + Math.round(motion.confidence * 100) + "%)"
