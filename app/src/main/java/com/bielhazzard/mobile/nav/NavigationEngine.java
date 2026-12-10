@@ -27,7 +27,6 @@ public final class NavigationEngine {
         if(map==null) throw new IllegalArgumentException("Map is required");
         if(confidence<MIN_CONFIDENCE || observedPosition==null) {
             state=State.WAITING_FOR_LOCALIZATION;
-            activePath=Collections.emptyList();
             return new Decision(state,null,"Localização incerta: movimento bloqueado.");
         }
         if(!map.contains(observedPosition.x,observedPosition.y)
@@ -41,7 +40,8 @@ public final class NavigationEngine {
         if(exact>=0) {
             if(exact>waypointIndex) waypointIndex=exact;
             if(rejoinIndex>=0 && exact>=rejoinIndex) rejoinIndex=-1;
-        } else if(rejoinIndex<0 && nearestRouteDistanceSquared(observedPosition)>4) {
+        } else if((rejoinIndex<0 && nearestRouteDistanceSquared(observedPosition)>4)
+                || (rejoinIndex>=0 && nearestActivePathDistanceSquared(observedPosition)>4)) {
             state=State.RECOVERING;
             activePath=Collections.emptyList();
             return new Decision(state,null,"Fora da rota conhecida; aguardando relocalização segura.");
@@ -87,6 +87,15 @@ public final class NavigationEngine {
     private int exactRouteIndex(AStarPlanner.Cell p) {
         for(int i=0;i<originalRoute.size();i++) if(originalRoute.get(i).equals(p)) return i;
         return -1;
+    }
+    private long nearestActivePathDistanceSquared(AStarPlanner.Cell p) {
+        if(activePath.isEmpty()) return Long.MAX_VALUE;
+        long best=Long.MAX_VALUE;
+        for(AStarPlanner.Cell c:activePath) {
+            long dx=c.x-p.x,dy=c.y-p.y;
+            best=Math.min(best,dx*dx+dy*dy);
+        }
+        return best;
     }
     private long nearestRouteDistanceSquared(AStarPlanner.Cell p) {
         long best=Long.MAX_VALUE;
