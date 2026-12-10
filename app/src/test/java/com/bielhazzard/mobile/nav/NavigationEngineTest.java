@@ -7,7 +7,7 @@ import java.util.List;
 public final class NavigationEngineTest {
     private static int assertions;
     public static void main(String[] args) {
-        recordingAndFollowing(); temporaryObstacleAndReturn(); movingObstacleExpiry();
+        recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); movingObstacleExpiry();
         fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
@@ -35,6 +35,23 @@ public final class NavigationEngineTest {
         m.clearTemporary(1,2);
         d=e.update(m,new AStarPlanner.Cell(0,2),.99,2);
         check(d.state==NavigationEngine.State.FOLLOWING_ROUTE,"return to original route");
+    }
+    private static void detourTraversalAndRejoin() {
+        GridMap m=map(6,5); NavigationEngine e=new NavigationEngine(route());
+        m.blockTemporarily(1,2,10000);
+        AStarPlanner.Cell position=new AStarPlanner.Cell(0,2);
+        NavigationEngine.Decision d=e.update(m,position,.99,1);
+        check(d.state==NavigationEngine.State.DETOUR && d.mayMove(),"detour begins");
+        int guard=0;
+        while(d.state==NavigationEngine.State.DETOUR && guard++<10) {
+            position=d.nextCell;
+            d=e.update(m,position,.99,guard+1);
+        }
+        check(guard<10,"detour traversal terminates");
+        check(position.equals(new AStarPlanner.Cell(2,2)),"detour rejoins a later original waypoint");
+        check(d.state==NavigationEngine.State.FOLLOWING_ROUTE,"normal route resumes after rejoin");
+        check(e.originalRoute().get(1).equals(new AStarPlanner.Cell(1,2)),"recorded route remains unchanged after traversal");
+        check(d.nextCell.equals(new AStarPlanner.Cell(3,2)),"next step follows original route");
     }
     private static void movingObstacleExpiry() {
         GridMap m=map(5,5); m.blockTemporarily(1,2,10);
