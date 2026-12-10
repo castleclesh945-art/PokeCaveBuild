@@ -25,6 +25,7 @@ import android.view.WindowManager;
 import java.nio.ByteBuffer;
 import com.bielhazzard.mobile.nav.BlockMotionEstimator;
 import com.bielhazzard.mobile.nav.MinimapRegion;
+import com.bielhazzard.mobile.nav.MinimapMotionEstimator;
 
 /**
  * User-consented, on-device screen capture. Frames are downsampled to grayscale
@@ -36,6 +37,7 @@ public final class ScreenCaptureService extends Service {
     private static final int NOTIFICATION_ID = 7402;
     public static volatile Frame latestFrame;
     public static volatile MotionSnapshot latestMotion;
+    public static volatile MinimapMotionSnapshot latestMinimapMotion;
     public static volatile String captureStatus = "Captura desligada";
     public static volatile long latestFrameAtMillis;
     private Frame previousFrame;
@@ -117,6 +119,10 @@ public final class ScreenCaptureService extends Service {
                         BlockMotionEstimator.Estimate estimate = BlockMotionEstimator.estimate(
                                 previousFrame.grayscale, frame.grayscale, frame.width, frame.height, 16, 4);
                         latestMotion = new MotionSnapshot(estimate, frame.timestampNanos);
+                        MinimapMotionEstimator.Estimate minimapEstimate =
+                                MinimapMotionEstimator.estimate(previousFrame.minimapCandidate,
+                                        frame.minimapCandidate);
+                        latestMinimapMotion = new MinimapMotionSnapshot(minimapEstimate, frame.timestampNanos);
                         lastMotionAt = frame.timestampNanos;
                     }
                     previousFrame = frame;
@@ -182,6 +188,7 @@ public final class ScreenCaptureService extends Service {
     @Override public void onDestroy() {
         latestFrame = null;
         latestMotion = null;
+        latestMinimapMotion = null;
         latestFrameAtMillis = 0L;
         captureStatus = "Captura desligada";
         previousFrame = null;
@@ -202,6 +209,18 @@ public final class ScreenCaptureService extends Service {
         MotionSnapshot(BlockMotionEstimator.Estimate e, long timestamp) {
             valid=e.valid; dx=e.dx; dy=e.dy; matchedBlocks=e.matchedBlocks;
             confidence=e.confidence; meanError=e.meanError; timestampNanos=timestamp;
+        }
+    }
+
+    public static final class MinimapMotionSnapshot {
+        public final boolean valid;
+        public final int mapDxPixels, mapDyPixels, matchedBlocks;
+        public final double confidence, meanError;
+        public final long timestampNanos;
+        MinimapMotionSnapshot(MinimapMotionEstimator.Estimate e, long timestamp) {
+            valid=e.valid; mapDxPixels=e.mapDxPixels; mapDyPixels=e.mapDyPixels;
+            matchedBlocks=e.matchedBlocks; confidence=e.confidence;
+            meanError=e.meanError; timestampNanos=timestamp;
         }
     }
 
