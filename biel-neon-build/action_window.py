@@ -15,7 +15,7 @@ MOVEMENT = {'up','down','left','right','home','end','pageup','pagedown'}
 
 
 class ActionWindow:
-    def __init__(self,root,get_target,input_driver):
+    def __init__(self,root,get_target,input_driver,status=None):
         self.root=root
         self.get_target=get_target
         self.input=input_driver
@@ -24,7 +24,7 @@ class ActionWindow:
         self.window.geometry('390x212')
         self.window.resizable(False,False)
         self.window.protocol('WM_DELETE_WINDOW',self.window.withdraw)
-        self.status=tk.StringVar(value='Nenhuma sequência gravada.')
+        self.status=status or tk.StringVar(value='Nenhuma sequência gravada.')
         self.recording=False
         self.closed=False
         self.events=[]
@@ -162,6 +162,8 @@ class ActionWindow:
             self.status.set('Não foi possível ativar a janela do jogo.')
             return
         self.window.withdraw()
+        self.status.set('Ações: iniciando…')
+        self.focus_notice=None
         self.stop_event.clear()
         self.worker=threading.Thread(target=self.replay,daemon=True)
         self.worker.start()
@@ -170,7 +172,13 @@ class ActionWindow:
         # Pause the recording clock while another window has keyboard focus.
         remaining=max(0,seconds)
         while not self.stop_event.is_set():
-            if not self.active():
+            focused=self.active()
+            if focused!=self.focus_notice:
+                self.focus_notice=focused
+                status='Ações em execução.' if focused else 'Ações aguardando o foco do jogo.'
+                if not self.closed:
+                    self.root.after(0,lambda text=status:self.status.set(text))
+            if not focused:
                 if self.stop_event.wait(.05):
                     break
                 continue
@@ -194,7 +202,12 @@ class ActionWindow:
                         if not self.wait_active(0):
                             return
                     if kind=='key':
-                        self.input.press(data,_pause=False)
+                        self.input.keyDown(data,_pause=False)
+                        try:
+                            if self.stop_event.wait(.075):
+                                return
+                        finally:
+                            self.input.keyUp(data,_pause=False)
                     else:
                         dx,dy,button=data
                         if dx<self.target.width and dy<self.target.height:
