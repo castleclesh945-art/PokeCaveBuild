@@ -137,6 +137,12 @@ public final class NavigationEngineTest {
         byte[] flat=new byte[w*h];
         BlockMotionEstimator.Estimate noTexture=BlockMotionEstimator.estimate(flat,flat,w,h,16,4);
         check(!noTexture.valid,"flat frames do not invent a motion vector");
+        byte[] brighter=new byte[w*h];
+        for(int i=0;i<a.length;i++) brighter[i]=(byte)Math.min(255,(a[i]&255)+18);
+        BlockMotionEstimator.Estimate brightnessShift=BlockMotionEstimator.estimate(
+                a,brighter,w,h,16,4);
+        check(brightnessShift.valid && brightnessShift.dx==0 && brightnessShift.dy==0,
+                "global brightness change does not create false map movement");
         byte[] repeated=new byte[w*h], repeatedShift=new byte[w*h];
         for(int y=0;y<h;y++) for(int x=0;x<w;x++)
             repeated[y*w+x]=(byte)((((x%8)<4)^((y%8)<4)) ? 220 : 30);
