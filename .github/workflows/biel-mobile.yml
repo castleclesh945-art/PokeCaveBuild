@@ -1,5 +1,6 @@
 name: Biel Hazzard Android
 # Rebuild branch runs navigation regression simulations before packaging.
+# Every routing correction is verified by the same clean CI job.
 on:
   push:
     branches: [codex/biel-hazzard-mobile, biel-mobile-navigation-rebuild]
