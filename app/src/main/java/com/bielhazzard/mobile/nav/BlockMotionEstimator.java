@@ -27,10 +27,10 @@ public final class BlockMotionEstimator {
             for(int x=searchRadius;x+blockSize+searchRadius<width;x+=stride) {
                 int texture=texture(previous,width,x,y,blockSize);
                 if(texture<8) continue;
-                int best= Integer.MAX_VALUE, second=Integer.MAX_VALUE, bestX=0,bestY=0;
+                long best= Long.MAX_VALUE, second=Long.MAX_VALUE; int bestX=0,bestY=0;
                 for(int oy=-searchRadius;oy<=searchRadius;oy++) {
                     for(int ox=-searchRadius;ox<=searchRadius;ox++) {
-                        int error=sad(previous,current,width,x,y,ox,oy,blockSize);
+                        long error=sad(previous,current,width,x,y,ox,oy,blockSize);
                         if(error<best) { second=best; best=error; bestX=ox; bestY=oy; }
                         else if(error<second) second=error;
                     }
@@ -71,13 +71,29 @@ public final class BlockMotionEstimator {
         return new Estimate(true,dx,dy,confidence,errorSum/inliers,dxs.size());
     }
 
-    private static int sad(byte[] a,byte[] b,int width,int x,int y,int dx,int dy,int size) {
-        int sum=0;
+    private static long sad(byte[] a,byte[] b,int width,int x,int y,int dx,int dy,int size) {
+        // Remove each block's mean luminance before comparison. This makes
+        // matching resilient to global brightness/contrast shifts while
+        // preserving the spatial texture used to estimate translation.
+        long sumA=0, sumB=0;
+        int count=size*size;
         for(int row=0;row<size;row++) {
             int ai=(y+row)*width+x, bi=(y+dy+row)*width+x+dx;
-            for(int col=0;col<size;col++) sum+=Math.abs((a[ai+col]&255)-(b[bi+col]&255));
+            for(int col=0;col<size;col++) {
+                sumA+=a[ai+col]&255;
+                sumB+=b[bi+col]&255;
+            }
         }
-        return sum;
+        long sum=0;
+        for(int row=0;row<size;row++) {
+            int ai=(y+row)*width+x, bi=(y+dy+row)*width+x+dx;
+            for(int col=0;col<size;col++) {
+                long centeredA=(a[ai+col]&255L)*count-sumA;
+                long centeredB=(b[bi+col]&255L)*count-sumB;
+                sum+=Math.abs(centeredA-centeredB);
+            }
+        }
+        return sum/count;
     }
     private static int texture(byte[] frame,int width,int x,int y,int size) {
         int min=255,max=0;
