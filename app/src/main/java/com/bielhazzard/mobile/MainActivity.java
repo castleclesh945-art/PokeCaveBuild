@@ -1,6 +1,9 @@
 package com.bielhazzard.mobile;
 
-import android.app.Activity;\nimport android.content.Context;\nimport android.media.projection.MediaProjectionManager;\nimport android.os.Build;
+import android.app.Activity;
+import android.content.Context;
+import android.media.projection.MediaProjectionManager;
+import android.os.Build;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
