@@ -713,6 +713,7 @@ class App:
    press_window(self.target,direction)
  def native_waypoints(self,actions):
   result=[]
+  protected={point for segment in getattr(self,'route_holds',{}) for point in segment}
   for action in actions:
    if len(result)>=2 and all(item['type']=='waypoint' for item in (*result[-2:],action)):
     start,mid,end=(tuple(item['position']) for item in (*result[-2:],action))
@@ -720,7 +721,7 @@ class App:
     step=tuple(b-a for a,b in zip(mid,end))
     length=sum(map(abs,first))
     limit=8 if getattr(self,'visual_refs',{}).get(end) else 3
-    if 1<=length<limit and sum(map(abs,step))==1 and first==tuple(d*length for d in step) and end in self.tilemap.edges.get(mid,()):
+    if mid not in protected and 1<=length<limit and sum(map(abs,step))==1 and first==tuple(d*length for d in step) and end in self.tilemap.edges.get(mid,()):
      if all(tuple(a+(i+1)*d for a,d in zip(start,step)) in self.tilemap.edges.get(tuple(a+i*d for a,d in zip(start,step)),()) for i in range(length)):
       result[-1]=action
       continue
@@ -871,7 +872,8 @@ class App:
       if path and len(path)>1:
        distance=sum(abs(a-b) for a,b in zip(p,goal))
        hold=holds.get((p,goal))
-       if (native or hold is not None) and not attempted_native and 2<=distance<=8 and len(path)==distance+1 and (p[0]==goal[0] or p[1]==goal[1]):
+       minimum=1 if hold is not None else 2
+       if (native or hold is not None) and not attempted_native and minimum<=distance<=8 and len(path)==distance+1 and (p[0]==goal[0] or p[1]==goal[1]):
         if all(end in self.tilemap.edges.get(start,()) for start,end in zip(path,path[1:])):
          if self.stop_event.is_set() or not self.pause_event.is_set() or not self.lure_hold.is_set():continue
          attempted_native=True
