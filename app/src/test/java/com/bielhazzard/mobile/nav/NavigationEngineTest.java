@@ -8,7 +8,7 @@ public final class NavigationEngineTest {
     private static int assertions;
     public static void main(String[] args) {
         unknownTerrainIsBlocked(); recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); movingObstacleExpiry();
-        fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop();
+        fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
     private static GridMap map(int w,int h) {
@@ -119,6 +119,27 @@ public final class NavigationEngineTest {
         check(crop.grayscale[0]==pixels[crop.left],"candidate crop copies source pixels");
         check(MinimapRegion.isolate(pixels,h,w)==null,"portrait frame does not assume a top-right minimap layout");
         check(MinimapRegion.isolate(new byte[10],10,1)==null,"invalid frame dimensions are rejected");
+    }
+
+    private static void minimapArtworkScroll() {
+        int w=256,h=256; byte[] previous=new byte[w*h], current=new byte[w*h];
+        int seed=91;
+        for(int i=0;i<previous.length;i++) {
+            seed=(seed*1103515245+12345)&0x7fffffff;
+            previous[i]=(byte)(seed>>>16);
+        }
+        // Simulate the map artwork scrolling right 2 and down 1 pixels
+        // beneath a stationary center marker.
+        for(int y=1;y<h;y++) for(int x=2;x<w;x++)
+            current[y*w+x]=previous[(y-1)*w+x-2];
+        MinimapRegion.Crop a=MinimapRegion.isolate(previous,w,h);
+        MinimapRegion.Crop b=MinimapRegion.isolate(current,w,h);
+        MinimapMotionEstimator.Estimate e=MinimapMotionEstimator.estimate(a,b);
+        check(e.valid,"textured minimap frames produce a valid scroll estimate");
+        check(e.mapDxPixels==2 && e.mapDyPixels==1,
+                "minimap estimator reports map artwork displacement, not player displacement");
+        check(!MinimapMotionEstimator.estimate(a,null).valid,
+                "missing minimap crop cannot invent movement");
     }
     private static void check(boolean value,String message) {
         assertions++; if(!value) throw new AssertionError(message);
