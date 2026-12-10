@@ -8,7 +8,7 @@ public final class NavigationEngineTest {
     private static int assertions;
     public static void main(String[] args) {
         unknownTerrainIsBlocked(); recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); movingObstacleExpiry();
-        fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation();
+        fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
     private static GridMap map(int w,int h) {
@@ -108,6 +108,17 @@ public final class NavigationEngineTest {
         byte[] flat=new byte[w*h];
         BlockMotionEstimator.Estimate noTexture=BlockMotionEstimator.estimate(flat,flat,w,h,16,4);
         check(!noTexture.valid,"flat frames do not invent a motion vector");
+    }
+    private static void minimapCandidateCrop() {
+        int w=768,h=346; byte[] pixels=new byte[w*h];
+        for(int y=0;y<h;y++) for(int x=0;x<w;x++) pixels[y*w+x]=(byte)((x+y)&255);
+        MinimapRegion.Crop crop=MinimapRegion.isolate(pixels,w,h);
+        check(crop!=null,"landscape frame produces a minimap candidate crop");
+        check(crop.left==660 && crop.top==0,"candidate crop starts at expected top-right region");
+        check(crop.width==108 && crop.height==109,"candidate crop dimensions are stable for reference aspect ratio");
+        check(crop.grayscale[0]==pixels[crop.left],"candidate crop copies source pixels");
+        check(MinimapRegion.isolate(pixels,h,w)==null,"portrait frame does not assume a top-right minimap layout");
+        check(MinimapRegion.isolate(new byte[10],10,1)==null,"invalid frame dimensions are rejected");
     }
     private static void check(boolean value,String message) {
         assertions++; if(!value) throw new AssertionError(message);
