@@ -100,7 +100,7 @@ public final class ScreenCaptureService extends Service {
             };
             projection.registerCallback(projectionCallback, handler);
             startReader();
-            captureStatus = "Captura ativa";
+            captureStatus = "Captura ativa; aguardando primeiro frame";
         } catch (Throwable error) {
             captureStatus = "Falha: " + error.getClass().getSimpleName();
             Log.e("BielScreenCapture", "Não foi possível iniciar a captura visual", error);
@@ -129,6 +129,7 @@ public final class ScreenCaptureService extends Service {
                 if (frame != null) {
                     latestFrame = frame;
                     latestFrameAtMillis = android.os.SystemClock.elapsedRealtime();
+                    captureStatus = "Captura ativa";
                     boolean sameGeometry = previousMotionFrame != null
                             && previousMotionFrame.width == frame.width
                             && previousMotionFrame.height == frame.height;
