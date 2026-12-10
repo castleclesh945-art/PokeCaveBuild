@@ -162,6 +162,10 @@ public final class NavigationEngineTest {
                 "out-of-range confidence cannot calibrate SQM scale");
         check(!calibration.addSample(0,0,1,0,.95,8),
                 "zero pixel movement cannot calibrate a moving axis");
+        check(!calibration.addSample(Integer.MIN_VALUE,0,0,1,.95,8),
+                "integer overflow cannot bypass the unused horizontal calibration bound");
+        check(!calibration.addSample(0,Integer.MAX_VALUE,1,0,.95,8),
+                "integer overflow cannot bypass the unused vertical calibration bound");
         check(!calibration.addSample(-6,-99,2,0,.95,8),
                 "invalid vertical component rejects the complete calibration sample");
         check(calibration.pixelsPerSqmX()==0 && calibration.pixelsPerSqmY()==0,
@@ -205,6 +209,8 @@ public final class NavigationEngineTest {
                 "reacquired tracking resumes from the last accepted relative position");
         check(!tracker.update(100,0,.95,8,4_200_000_000L),
                 "implausibly large map jump is rejected");
+        check(!tracker.update(Integer.MIN_VALUE,0,.95,8,4_300_000_000L),
+                "integer overflow cannot bypass the maximum displacement guard");
         tracker.reset();
         check(tracker.x()==0 && tracker.y()==0 && tracker.lastTimestampNanos()==0,
                 "manual reset returns tracker to local origin");
