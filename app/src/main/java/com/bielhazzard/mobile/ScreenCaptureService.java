@@ -41,6 +41,7 @@ public final class ScreenCaptureService extends Service {
     public static volatile String captureStatus = "Captura desligada";
     public static volatile long latestFrameAtMillis;
     private Frame previousFrame;
+    private Frame previousMotionFrame;
     private long lastMotionAt;
     private HandlerThread worker;
     private Handler handler;
@@ -113,16 +114,22 @@ public final class ScreenCaptureService extends Service {
                 if (frame != null) {
                     latestFrame = frame;
                     latestFrameAtMillis = android.os.SystemClock.elapsedRealtime();
-                    if (previousFrame != null && previousFrame.width == frame.width
-                            && previousFrame.height == frame.height
+                    if (previousMotionFrame != null
+                            && previousMotionFrame.width == frame.width
+                            && previousMotionFrame.height == frame.height
                             && frame.timestampNanos - lastMotionAt >= 500_000_000L) {
                         BlockMotionEstimator.Estimate estimate = BlockMotionEstimator.estimate(
-                                previousFrame.grayscale, frame.grayscale, frame.width, frame.height, 16, 4);
+                                previousMotionFrame.grayscale, frame.grayscale,
+                                frame.width, frame.height, 16, 4);
                         latestMotion = new MotionSnapshot(estimate, frame.timestampNanos);
                         MinimapMotionEstimator.Estimate minimapEstimate =
-                                MinimapMotionEstimator.estimate(previousFrame.minimapCandidate,
+                                MinimapMotionEstimator.estimate(previousMotionFrame.minimapCandidate,
                                         frame.minimapCandidate);
                         latestMinimapMotion = new MinimapMotionSnapshot(minimapEstimate, frame.timestampNanos);
+                        previousMotionFrame = frame;
+                        lastMotionAt = frame.timestampNanos;
+                    } else if (previousMotionFrame == null) {
+                        previousMotionFrame = frame;
                         lastMotionAt = frame.timestampNanos;
                     }
                     previousFrame = frame;
@@ -192,6 +199,8 @@ public final class ScreenCaptureService extends Service {
         latestFrameAtMillis = 0L;
         captureStatus = "Captura desligada";
         previousFrame = null;
+        previousMotionFrame = null;
+        lastMotionAt = 0L;
         if (reader != null) { reader.setOnImageAvailableListener(null, null); reader.close(); reader = null; }
         if (display != null) { display.release(); display = null; }
         if (projection != null) { projection.stop(); projection = null; }
