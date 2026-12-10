@@ -4,68 +4,101 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/** Safety-first route follower. The recorded route is immutable; dynamic detours are transient. */
+/**
+ * Safety-first route follower. The recorded route is immutable.
+ * Temporary obstacles create a transient path to a later original waypoint.
+ */
 public final class NavigationEngine {
     public enum State { WAITING_FOR_LOCALIZATION, FOLLOWING_ROUTE, DETOUR, RECOVERING, ARRIVED, NO_PATH }
     public static final double MIN_CONFIDENCE = 0.82;
     private final List<AStarPlanner.Cell> originalRoute;
     private State state=State.WAITING_FOR_LOCALIZATION;
     private int waypointIndex=0;
+    private int rejoinIndex=-1;
     private List<AStarPlanner.Cell> activePath=Collections.emptyList();
 
     public NavigationEngine(List<AStarPlanner.Cell> route) {
         if(route==null || route.size()<2) throw new IllegalArgumentException("Route requires at least two cells");
         originalRoute=Collections.unmodifiableList(new ArrayList<>(route));
     }
+
     public synchronized Decision update(GridMap map, AStarPlanner.Cell observedPosition,
                                         double confidence, long nowMillis) {
         if(map==null) throw new IllegalArgumentException("Map is required");
         if(confidence<MIN_CONFIDENCE || observedPosition==null) {
-            state=State.WAITING_FOR_LOCALIZATION; activePath=Collections.emptyList();
+            state=State.WAITING_FOR_LOCALIZATION;
+            activePath=Collections.emptyList();
             return new Decision(state,null,"Localização incerta: movimento bloqueado.");
         }
-        int nearest=nearestRouteIndex(observedPosition);
-        if(nearest<0) {
-            state=State.RECOVERING; activePath=Collections.emptyList();
-            return new Decision(state,null,"Posição fora do corredor conhecido; aguardando relocalização segura.");
+        if(!map.contains(observedPosition.x,observedPosition.y)
+                || !map.isWalkable(observedPosition.x,observedPosition.y,nowMillis)) {
+            state=State.RECOVERING;
+            activePath=Collections.emptyList();
+            return new Decision(state,null,"Posição observada inválida; aguardando nova localização.");
         }
-        if(nearest>waypointIndex) waypointIndex=nearest;
+
+        int exact=exactRouteIndex(observedPosition);
+        if(exact>=0) {
+            if(exact>waypointIndex) waypointIndex=exact;
+            if(rejoinIndex>=0 && exact>=rejoinIndex) rejoinIndex=-1;
+        } else if(rejoinIndex<0 && nearestRouteDistanceSquared(observedPosition)>4) {
+            state=State.RECOVERING;
+            activePath=Collections.emptyList();
+            return new Decision(state,null,"Fora da rota conhecida; aguardando relocalização segura.");
+        }
+
         if(waypointIndex>=originalRoute.size()-1) {
-            state=State.ARRIVED; activePath=Collections.emptyList();
+            state=State.ARRIVED;
+            activePath=Collections.emptyList();
             return new Decision(state,observedPosition,"Destino alcançado.");
         }
+
+        // Keep the current rejoin target while traversing a detour. If it becomes
+        // unreachable, try a later waypoint without ever editing the recorded route.
+        int candidateIndex = rejoinIndex>=0 ? rejoinIndex : waypointIndex+1;
         List<AStarPlanner.Cell> path=Collections.emptyList();
-        int rejoin=waypointIndex+1;
-        for(;rejoin<originalRoute.size();rejoin++) {
-            AStarPlanner.Cell candidate=originalRoute.get(rejoin);
+        int chosen=-1;
+        for(int i=candidateIndex;i<originalRoute.size();i++) {
+            AStarPlanner.Cell candidate=originalRoute.get(i);
             path=AStarPlanner.findPath(map,observedPosition,candidate,nowMillis);
-            if(!path.isEmpty()) break;
+            if(!path.isEmpty()) { chosen=i; break; }
         }
         if(path.isEmpty()) {
-            state=State.NO_PATH; activePath=Collections.emptyList();
+            state=State.NO_PATH;
+            activePath=Collections.emptyList();
             return new Decision(state,null,"Sem caminho seguro; rota original preservada.");
         }
+
+        rejoinIndex=chosen;
         activePath=path;
-        boolean direct=rejoin==waypointIndex+1 && path.size()<=2;
+        boolean direct=chosen==waypointIndex+1 && path.size()<=2;
         state=direct?State.FOLLOWING_ROUTE:State.DETOUR;
         AStarPlanner.Cell next=path.size()>1?path.get(1):path.get(0);
-        return new Decision(state,next,direct?"Seguindo rota gravada.":"Desvio temporário; retorno à trilha original planejado.");
+        return new Decision(state,next,direct?"Seguindo rota gravada.":"Desvio temporário; retornando a um ponto original da hunt.");
     }
-    private int nearestRouteIndex(AStarPlanner.Cell p) {
-        int best=-1; long distance=Long.MAX_VALUE;
-        for(int i=Math.max(0,waypointIndex-2);i<originalRoute.size();i++) {
-            AStarPlanner.Cell c=originalRoute.get(i);
-            long dx=c.x-p.x,dy=c.y-p.y,d=dx*dx+dy*dy;
-            if(d<distance){distance=d;best=i;}
-            if(d==0) return i;
+
+    private int exactRouteIndex(AStarPlanner.Cell p) {
+        for(int i=0;i<originalRoute.size();i++) if(originalRoute.get(i).equals(p)) return i;
+        return -1;
+    }
+    private long nearestRouteDistanceSquared(AStarPlanner.Cell p) {
+        long best=Long.MAX_VALUE;
+        for(AStarPlanner.Cell c:originalRoute) {
+            long dx=c.x-p.x,dy=c.y-p.y;
+            best=Math.min(best,dx*dx+dy*dy);
         }
-        return distance<=4?best:-1;
+        return best;
     }
     public List<AStarPlanner.Cell> originalRoute(){return originalRoute;}
     public synchronized State state(){return state;}
     public synchronized int waypointIndex(){return waypointIndex;}
+    public synchronized int rejoinIndex(){return rejoinIndex;}
+    public synchronized List<AStarPlanner.Cell> activePath(){return Collections.unmodifiableList(new ArrayList<>(activePath));}
+
     public static final class Decision {
-        public final State state; public final AStarPlanner.Cell nextCell; public final String reason;
+        public final State state;
+        public final AStarPlanner.Cell nextCell;
+        public final String reason;
         Decision(State state,AStarPlanner.Cell nextCell,String reason){this.state=state;this.nextCell=nextCell;this.reason=reason;}
         public boolean mayMove(){return nextCell!=null && (state==State.FOLLOWING_ROUTE || state==State.DETOUR);}
     }
