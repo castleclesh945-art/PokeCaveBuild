@@ -66,7 +66,7 @@ public final class MainActivity extends Activity {
         Switch loop = new Switch(this);
         loop.setText("Repetir rota");
         loop.setTextColor(0xffd9e9f5);
-        loop.setChecked(getSharedPreferences("settings", MODE_PRIVATE).getBoolean("loop", true));
+        loop.setChecked(getSharedPreferences("settings", MODE_PRIVATE).getBoolean("loop", false));
         loop.setOnCheckedChangeListener((v, checked) -> getSharedPreferences("settings", MODE_PRIVATE)
                 .edit().putBoolean("loop", checked).apply());
         page.addView(loop);
