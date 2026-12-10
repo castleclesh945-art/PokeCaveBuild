@@ -47,7 +47,7 @@ jobs:
           "$tools/zipalign" -c 4 "$apk"
           "$tools/aapt2" dump badging "$apk" | tee "$out/badging"
           grep -q "package: name='com.bielhazzard.mobile'" "$out/badging"
-          grep -q "sdkVersion:'24'" "$out/badging"
+          grep -Eiq "^(min)?sdkVersion:'24'" "$out/badging"
           grep -q "launchable-activity: name='com.bielhazzard.mobile.MainActivity'" "$out/badging"
           sha256sum "$apk"
       - uses: actions/upload-artifact@v4
