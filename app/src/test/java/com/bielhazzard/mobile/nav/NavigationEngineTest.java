@@ -123,6 +123,8 @@ public final class NavigationEngineTest {
                 "fixed center marker is neutralized before map matching");
         check(MinimapRegion.isolate(pixels,h,w)==null,"portrait frame does not assume a top-right minimap layout");
         check(MinimapRegion.isolate(new byte[10],10,1)==null,"invalid frame dimensions are rejected");
+        check(MinimapRegion.isolate(new byte[w*h],w,h)==null,
+                "flat screen regions are not reported as minimap candidates");
     }
 
     private static void minimapArtworkScroll() {
