@@ -1,0 +1,162 @@
+package com.bielhazzard.mobile;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.graphics.PixelFormat;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.Image;
+import android.media.ImageReader;
+import android.media.projection.MediaProjection;
+import android.media.projection.MediaProjectionManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.IBinder;
+import android.util.DisplayMetrics;
+import android.view.WindowManager;
+
+import java.nio.ByteBuffer;
+
+/**
+ * User-consented, on-device screen capture. Frames are downsampled to grayscale
+ * and kept only in process memory; no screenshots are written to disk or sent
+ * over the network.
+ */
+public final class ScreenCaptureService extends Service {
+    private static final String CHANNEL = "biel_screen_capture";
+    private static final int NOTIFICATION_ID = 7402;
+    public static volatile Frame latestFrame;
+    private HandlerThread worker;
+    private Handler handler;
+    private MediaProjection projection;
+    private VirtualDisplay display;
+    private ImageReader reader;
+
+    @Override public void onCreate() {
+        super.onCreate();
+        worker = new HandlerThread("BielScreenFrames");
+        worker.start();
+        handler = new Handler(worker.getLooper());
+        createChannel();
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null || !intent.hasExtra("resultCode") || !intent.hasExtra("projectionData")) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        Notification notification = buildNotification();
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        } else {
+            startForeground(NOTIFICATION_ID, notification);
+        }
+        try {
+            int resultCode = intent.getIntExtra("resultCode", 0);
+            Intent data = intent.getParcelableExtra("projectionData");
+            MediaProjectionManager manager = (MediaProjectionManager)getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+            projection = manager.getMediaProjection(resultCode, data);
+            if (projection == null) throw new IllegalStateException("Permissão de captura não concedida.");
+            projection.registerCallback(new MediaProjection.Callback() {
+                @Override public void onStop() { stopSelf(); }
+            }, handler);
+            startReader();
+        } catch (Throwable error) {
+            stopSelf();
+        }
+        return START_NOT_STICKY;
+    }
+
+    private void startReader() {
+        DisplayMetrics metrics = new DisplayMetrics();
+        WindowManager wm = (WindowManager)getSystemService(WINDOW_SERVICE);
+        wm.getDefaultDisplay().getRealMetrics(metrics);
+        int width = metrics.widthPixels;
+        int height = metrics.heightPixels;
+        int density = metrics.densityDpi;
+        reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
+        reader.setOnImageAvailableListener(source -> {
+            Image image = null;
+            try {
+                image = source.acquireLatestImage();
+                if (image == null) return;
+                Frame frame = convert(image);
+                if (frame != null) latestFrame = frame;
+            } catch (RuntimeException ignored) {
+                // A frame can be dropped during display resize or rotation.
+            } finally {
+                if (image != null) image.close();
+            }
+        }, handler);
+        display = projection.createVirtualDisplay("BielHazzardCapture", width, height, density,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, handler);
+    }
+
+    private Frame convert(Image image) {
+        Image.Plane[] planes = image.getPlanes();
+        if (planes.length == 0) return null;
+        Image.Plane plane = planes[0];
+        ByteBuffer buffer = plane.getBuffer();
+        int pixelStride = plane.getPixelStride(), rowStride = plane.getRowStride();
+        int width = image.getWidth(), height = image.getHeight();
+        int outWidth = (width + 1) / 2, outHeight = (height + 1) / 2;
+        byte[] gray = new byte[outWidth * outHeight];
+        for (int y = 0; y < outHeight; y++) {
+            int sourceY = Math.min(height - 1, y * 2);
+            for (int x = 0; x < outWidth; x++) {
+                int sourceX = Math.min(width - 1, x * 2);
+                int offset = sourceY * rowStride + sourceX * pixelStride;
+                int r = buffer.get(offset) & 255;
+                int g = buffer.get(offset + 1) & 255;
+                int b = buffer.get(offset + 2) & 255;
+                gray[y * outWidth + x] = (byte)((77 * r + 150 * g + 29 * b) >> 8);
+            }
+        }
+        return new Frame(gray, outWidth, outHeight, System.nanoTime());
+    }
+
+    private void createChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel channel = new NotificationChannel(CHANNEL, "Captura da tela",
+                    NotificationManager.IMPORTANCE_LOW);
+            channel.setDescription("Captura local usada pela navegação do Biel Hazzard Mobile.");
+            ((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).createNotificationChannel(channel);
+        }
+    }
+
+    private Notification buildNotification() {
+        Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
+        return builder.setSmallIcon(android.R.drawable.ic_menu_camera)
+                .setContentTitle("Biel Hazzard Mobile")
+                .setContentText("Analisando a tela localmente enquanto a captura estiver ativa.")
+                .setOngoing(true).build();
+    }
+
+    @Override public void onDestroy() {
+        latestFrame = null;
+        if (reader != null) { reader.setOnImageAvailableListener(null, null); reader.close(); reader = null; }
+        if (display != null) { display.release(); display = null; }
+        if (projection != null) { projection.stop(); projection = null; }
+        if (worker != null) { worker.quitSafely(); worker = null; }
+        super.onDestroy();
+    }
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    public static final class Frame {
+        public final byte[] grayscale;
+        public final int width, height;
+        public final long timestampNanos;
+        Frame(byte[] grayscale, int width, int height, long timestampNanos) {
+            this.grayscale = grayscale; this.width = width; this.height = height;
+            this.timestampNanos = timestampNanos;
+        }
+    }
+}
