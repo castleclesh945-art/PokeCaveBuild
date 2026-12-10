@@ -1,0 +1,76 @@
+package com.bielhazzard.mobile.nav;
+
+import java.util.Arrays;
+import java.util.List;
+
+/** Plain-Java deterministic simulation suite; run by the GitHub Actions workflow. */
+public final class NavigationEngineTest {
+    private static int assertions;
+    public static void main(String[] args) {
+        recordingAndFollowing(); temporaryObstacleAndReturn(); movingObstacleExpiry();
+        fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt();
+        System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
+    }
+    private static GridMap map(int w,int h) {
+        GridMap m=new GridMap(w,h);
+        for(int y=0;y<h;y++) for(int x=0;x<w;x++) m.setTerrain(x,y,GridMap.FREE);
+        return m;
+    }
+    private static List<AStarPlanner.Cell> route() {
+        return Arrays.asList(new AStarPlanner.Cell(0,2),new AStarPlanner.Cell(1,2),
+                new AStarPlanner.Cell(2,2),new AStarPlanner.Cell(3,2),new AStarPlanner.Cell(4,2));
+    }
+    private static void recordingAndFollowing() {
+        GridMap m=map(6,5); NavigationEngine e=new NavigationEngine(route());
+        NavigationEngine.Decision d=e.update(m,new AStarPlanner.Cell(0,2),.99,0);
+        check(d.mayMove() && d.nextCell.equals(new AStarPlanner.Cell(1,2)),"follow first recorded waypoint");
+        check(e.originalRoute().size()==5,"recorded route retained");
+    }
+    private static void temporaryObstacleAndReturn() {
+        GridMap m=map(6,5); NavigationEngine e=new NavigationEngine(route());
+        m.blockTemporarily(1,2,10000);
+        NavigationEngine.Decision d=e.update(m,new AStarPlanner.Cell(0,2),.99,1);
+        check(d.state==NavigationEngine.State.DETOUR && d.mayMove(),"detour around temporary obstacle");
+        check(e.originalRoute().get(1).equals(new AStarPlanner.Cell(1,2)),"temporary obstacle never edits route");
+        m.clearTemporary(1,2);
+        d=e.update(m,new AStarPlanner.Cell(0,2),.99,2);
+        check(d.state==NavigationEngine.State.FOLLOWING_ROUTE,"return to original route");
+    }
+    private static void movingObstacleExpiry() {
+        GridMap m=map(5,5); m.blockTemporarily(1,2,10);
+        check(!m.isWalkable(1,2,9),"moving obstacle blocks before expiry");
+        check(m.isWalkable(1,2,10),"moving obstacle expires");
+    }
+    private static void fullBlockAndLocalizationLoss() {
+        GridMap m=map(5,5); NavigationEngine e=new NavigationEngine(route());
+        for(int y=0;y<5;y++) m.setTerrain(1,y,GridMap.WALL);
+        NavigationEngine.Decision d=e.update(m,new AStarPlanner.Cell(0,2),.99,0);
+        check(d.state==NavigationEngine.State.NO_PATH && !d.mayMove(),"no path means stop");
+        d=e.update(m,new AStarPlanner.Cell(0,2),.2,1);
+        check(d.state==NavigationEngine.State.WAITING_FOR_LOCALIZATION && !d.mayMove(),"lost localization means no random movement");
+    }
+    private static void unexpectedDisplacement() {
+        GridMap m=map(7,5); NavigationEngine e=new NavigationEngine(route());
+        NavigationEngine.Decision d=e.update(m,new AStarPlanner.Cell(3,2),.97,0);
+        check(d.nextCell.equals(new AStarPlanner.Cell(4,2)),"relocalize on known route ahead");
+        d=e.update(m,new AStarPlanner.Cell(6,4),.99,1);
+        check(d.state==NavigationEngine.State.RECOVERING && !d.mayMove(),"unknown displacement waits safely");
+    }
+    private static void standArrivalAndLongHunt() {
+        GridMap m=map(6,5); NavigationEngine e=new NavigationEngine(route());
+        for(int i=0;i<4;i++) {
+            AStarPlanner.Cell p=route().get(i);
+            NavigationEngine.Decision d=e.update(m,p,.99,i);
+            check(d.mayMove(),"hunt waypoint "+i);
+        }
+        NavigationEngine.Decision d=e.update(m,route().get(4),.99,10);
+        check(d.state==NavigationEngine.State.ARRIVED,"stand arrival");
+        for(int cycle=0;cycle<1000;cycle++) {
+            NavigationEngine fresh=new NavigationEngine(route());
+            check(fresh.originalRoute().size()==5,"hunt repeat cycle "+cycle);
+        }
+    }
+    private static void check(boolean value,String message) {
+        assertions++; if(!value) throw new AssertionError(message);
+    }
+}
