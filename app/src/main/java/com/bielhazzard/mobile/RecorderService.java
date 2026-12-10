@@ -316,7 +316,7 @@ public final class RecorderService extends AccessibilityService {
     private void next(int run) {
         if (epoch != run || mode != Mode.PLAYING) return;
         if (cursor >= route.steps.size()) {
-            if (!getSharedPreferences("settings", MODE_PRIVATE).getBoolean("loop", true)) {
+            if (!getSharedPreferences("settings", MODE_PRIVATE).getBoolean("loop", false)) {
                 finish("Rota conclu�da.");
                 return;
             }
