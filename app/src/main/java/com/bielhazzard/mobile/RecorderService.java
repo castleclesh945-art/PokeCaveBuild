@@ -129,8 +129,9 @@ public final class RecorderService extends AccessibilityService {
         renderStatus();
         record.setEnabled(mode == Mode.IDLE);
         stand.setEnabled(mode == Mode.RECORDING);
-        play.setEnabled((mode == Mode.IDLE && route != null && route.hasGestures()) || mode == Mode.AT_STAND);
-        play.setText(mode == Mode.AT_STAND ? "Continuar" : "Rodar");
+        // Do not present an enabled "Rodar" control while autonomous navigation is interlocked.
+        play.setEnabled(false);
+        play.setText("Navegação bloqueada");
         stop.setEnabled(mode != Mode.IDLE);
     }
 
