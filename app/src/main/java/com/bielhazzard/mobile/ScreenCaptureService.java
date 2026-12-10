@@ -46,6 +46,7 @@ public final class ScreenCaptureService extends Service {
     private HandlerThread worker;
     private Handler handler;
     private MediaProjection projection;
+    private MediaProjection.Callback projectionCallback;
     private VirtualDisplay display;
     private ImageReader reader;
 
@@ -69,6 +70,8 @@ public final class ScreenCaptureService extends Service {
             startForeground(NOTIFICATION_ID, notification);
         }
         captureStatus = "Iniciando captura...";
+        // Release any prior session before accepting a fresh user consent result.
+        releaseProjectionSession();
         // A new MediaProjection session must never reuse a previous frame pair.
         latestFrame = null;
         latestMotion = null;
@@ -89,9 +92,13 @@ public final class ScreenCaptureService extends Service {
             MediaProjectionManager manager = (MediaProjectionManager)getSystemService(Context.MEDIA_PROJECTION_SERVICE);
             projection = manager.getMediaProjection(resultCode, data);
             if (projection == null) throw new IllegalStateException("Permissão de captura não concedida.");
-            projection.registerCallback(new MediaProjection.Callback() {
-                @Override public void onStop() { stopSelf(); }
-            }, handler);
+            projectionCallback = new MediaProjection.Callback() {
+                @Override public void onStop() {
+                    captureStatus = "Captura interrompida pelo Android.";
+                    stopSelf();
+                }
+            };
+            projection.registerCallback(projectionCallback, handler);
             startReader();
             captureStatus = "Captura ativa";
         } catch (Throwable error) {
@@ -207,18 +214,37 @@ public final class ScreenCaptureService extends Service {
                 .setOngoing(true).build();
     }
 
+    private void releaseProjectionSession() {
+        if (reader != null) {
+            reader.setOnImageAvailableListener(null, null);
+            reader.close();
+            reader = null;
+        }
+        if (display != null) {
+            display.release();
+            display = null;
+        }
+        if (projection != null) {
+            if (projectionCallback != null) {
+                try { projection.unregisterCallback(projectionCallback); }
+                catch (RuntimeException ignored) { }
+                projectionCallback = null;
+            }
+            projection.stop();
+            projection = null;
+        }
+        previousFrame = null;
+        previousMotionFrame = null;
+        lastMotionAt = 0L;
+    }
+
     @Override public void onDestroy() {
         latestFrame = null;
         latestMotion = null;
         latestMinimapMotion = null;
         latestFrameAtMillis = 0L;
         captureStatus = "Captura desligada";
-        previousFrame = null;
-        previousMotionFrame = null;
-        lastMotionAt = 0L;
-        if (reader != null) { reader.setOnImageAvailableListener(null, null); reader.close(); reader = null; }
-        if (display != null) { display.release(); display = null; }
-        if (projection != null) { projection.stop(); projection = null; }
+        releaseProjectionSession();
         if (worker != null) { worker.quitSafely(); worker = null; }
         super.onDestroy();
     }
