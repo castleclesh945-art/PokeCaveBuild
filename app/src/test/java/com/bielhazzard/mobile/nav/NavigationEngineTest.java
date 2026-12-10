@@ -115,6 +115,15 @@ public final class NavigationEngineTest {
         byte[] flat=new byte[w*h];
         BlockMotionEstimator.Estimate noTexture=BlockMotionEstimator.estimate(flat,flat,w,h,16,4);
         check(!noTexture.valid,"flat frames do not invent a motion vector");
+        byte[] repeated=new byte[w*h], repeatedShift=new byte[w*h];
+        for(int y=0;y<h;y++) for(int x=0;x<w;x++)
+            repeated[y*w+x]=(byte)((((x%8)<4)^((y%8)<4)) ? 220 : 30);
+        for(int y=1;y<h;y++) for(int x=2;x<w;x++)
+            repeatedShift[y*w+x]=repeated[(y-1)*w+x-2];
+        BlockMotionEstimator.Estimate ambiguous=BlockMotionEstimator.estimate(
+                repeated,repeatedShift,w,h,16,4);
+        check(!ambiguous.valid,
+                "repeating tile patterns with ambiguous matches cannot invent global movement");
     }
     private static void minimapCandidateCrop() {
         int w=768,h=346; byte[] pixels=new byte[w*h];
