@@ -133,7 +133,7 @@ public final class NavigationEngineTest {
     }
 
     private static void minimapArtworkScroll() {
-        int w=256,h=256; byte[] previous=new byte[w*h], current=new byte[w*h];
+        int w=768,h=346; byte[] previous=new byte[w*h], current=new byte[w*h];
         int seed=91;
         for(int i=0;i<previous.length;i++) {
             seed=(seed*1103515245+12345)&0x7fffffff;
@@ -156,11 +156,11 @@ public final class NavigationEngineTest {
         // A compact animated patch is not evidence that the whole map scrolled.
         byte[] localizedBefore=new byte[w*h], localizedAfter=new byte[w*h];
         int localSeed=701;
-        for(int y=40;y<104;y++) for(int x=40;x<104;x++) {
+        for(int y=65;y<100;y++) for(int x=690;x<730;x++) {
             localSeed=(localSeed*1103515245+12345)&0x7fffffff;
             localizedBefore[y*w+x]=(byte)(localSeed>>>16);
         }
-        for(int y=41;y<104;y++) for(int x=42;x<104;x++)
+        for(int y=66;y<100;y++) for(int x=692;x<730;x++)
             localizedAfter[y*w+x]=localizedBefore[(y-1)*w+x-2];
         MinimapRegion.Crop localA=MinimapRegion.isolate(localizedBefore,w,h);
         MinimapRegion.Crop localB=MinimapRegion.isolate(localizedAfter,w,h);
