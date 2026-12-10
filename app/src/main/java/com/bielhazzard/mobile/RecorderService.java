@@ -284,8 +284,18 @@ public final class RecorderService extends AccessibilityService {
         label("Stand marcado.");
     }
 
+    private boolean captureIsFresh() {
+        long frameAt = ScreenCaptureService.latestFrameAtMillis;
+        return "Captura ativa".equals(ScreenCaptureService.captureStatus)
+                && frameAt > 0L && SystemClock.elapsedRealtime() - frameAt <= 2000L;
+    }
+
     private void beginPlayback() {
         if (mode != Mode.IDLE && mode != Mode.AT_STAND) return;
+        if (!captureIsFresh()) {
+            label("Reprodução bloqueada: ative a captura visual e mantenha frames atualizados.");
+            return;
+        }
         if (mode == Mode.IDLE) route = hunts.selectedRoute();
         if (route == null) return;
         if (!inTarget(route)) {
@@ -319,6 +329,10 @@ public final class RecorderService extends AccessibilityService {
             if (epoch != run || mode != Mode.PLAYING) return;
             if (!inTarget(route) || !layoutMatches(route)) {
                 finish("Rota parada: o jogo saiu da tela ou girou.");
+                return;
+            }
+            if (!captureIsFresh()) {
+                finish("Rota parada: captura visual interrompida ou sem frames recentes.");
                 return;
             }
             cursor++;
