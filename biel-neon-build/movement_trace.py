@@ -26,7 +26,7 @@ def confirmed_holds(events, observations, tilemap):
                     pressed[key]=instant
             continue
         began=pressed.pop(key,None)
-        if began is None:
+        if began is None or began<times[0]:
             continue
         duration=instant-began
         if not .04<=duration<=5:
