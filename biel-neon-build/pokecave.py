@@ -762,6 +762,8 @@ class App:
   if distance>3 and landmark is None:return False
   reached=False
   previous_match=False
+  previous_deviation=None
+  axis=0 if expected[0] else 1
   pyautogui.click(*point,_pause=False)
   try:
    deadline=time.monotonic()+max(3,distance*.65)
@@ -769,7 +771,16 @@ class App:
     if not self.pause_event.is_set() or not self.lure_hold.is_set() or not self.target.isActive:
      break
     scene=tracker.crop()
-    matches=landmark(scene) if landmark else self.visual_delta_from_anchor(before,scene)==expected
+    step=self.visual_delta_from_anchor(before,scene)
+    matches=landmark(scene) if landmark else step==expected
+    if not matches and step is not None:
+     off_segment=step[1-axis]!=0 or not 0<=step[axis]*(1 if expected[axis]>0 else -1)<=distance
+     if off_segment and previous_deviation==step:
+      self.anchor_observed_position(source,step,scene)
+      break
+     previous_deviation=step if off_segment else None
+    else:
+     previous_deviation=None
     if matches and previous_match:
      tracker.anchor(destination,scene)
      self.remember_tile(destination,scene)
@@ -800,7 +811,7 @@ class App:
      goal=tuple(action['position'])
      self.route_goal=goal
      remaining=float(action.get('wait',0)) if action['type']=='stand' else 0
-     explored=set();failures={};retry_until=None
+     failures={};retry_until=None
      attempted_native=False
      while not self.stop_event.is_set():
       if not self.pause_event.is_set() or not self.lure_hold.is_set():
@@ -818,7 +829,7 @@ class App:
        if not self.recover_location():
         if self.stop_event.is_set():break
         raise RuntimeError('Localização inconclusiva. Destino pendente: '+str(goal))
-       explored.clear();failures.clear();retry_until=None
+       failures.clear();retry_until=None
        continue
       p=tuple(tracker.pos)
       if p==goal:
@@ -830,7 +841,6 @@ class App:
         remaining-=tick
        continue
       path=self.tilemap.path(p,goal)
-      probing=False
       if path and len(path)>1:
        distance=sum(abs(a-b) for a,b in zip(p,goal))
        if native and not attempted_native and 2<=distance<=8 and len(path)==distance+1 and (p[0]==goal[0] or p[1]==goal[1]):
@@ -843,17 +853,15 @@ class App:
        n=path[1]
        retry_until=None
       else:
-       option=self.tilemap.exploration_step(p,goal,explored) if self.run_correct and len(explored)<24 else None
-       if option is None:
-        if retry_until is None:retry_until=time.monotonic()+20
-        if time.monotonic()>=retry_until:raise RuntimeError('Sem caminho confirmado até '+str(goal))
-        self.stop_event.wait(.5);continue
-       n,probing=option
+       if retry_until is None:
+        retry_until=time.monotonic()+20
+        self.root.after(0,lambda g=goal:self.status.set('Caminho bloqueado. Aguardando passagem para '+str(g)))
+       if time.monotonic()>=retry_until:raise RuntimeError('Sem passagem pela rota até '+str(goal))
+       self.stop_event.wait(.5);continue
       delta=(n[0]-p[0],n[1]-p[1])
       direction={(1,0):'right',(-1,0):'left',(0,1):'down',(0,-1):'up',(-1,-1):'home',(1,-1):'pageup',(-1,1):'end',(1,1):'pagedown'}[delta]
       if self.stop_event.is_set() or not self.pause_event.is_set() or not self.lure_hold.is_set():continue
       if not self.window_ready():continue
-      if probing:explored.add((p,n))
       sent_in_background=not self.target.isActive
       self.send_step(direction)
       next_move_at=time.monotonic()+self.run_delay
