@@ -36,6 +36,7 @@ public final class ScreenCaptureService extends Service {
     public static volatile Frame latestFrame;
     public static volatile MotionSnapshot latestMotion;
     public static volatile String captureStatus = "Captura desligada";
+    public static volatile long latestFrameAtMillis;
     private Frame previousFrame;
     private long lastMotionAt;
     private HandlerThread worker;
@@ -99,6 +100,7 @@ public final class ScreenCaptureService extends Service {
                 Frame frame = convert(image);
                 if (frame != null) {
                     latestFrame = frame;
+                    latestFrameAtMillis = android.os.SystemClock.elapsedRealtime();
                     if (previousFrame != null && previousFrame.width == frame.width
                             && previousFrame.height == frame.height
                             && frame.timestampNanos - lastMotionAt >= 500_000_000L) {
@@ -163,6 +165,7 @@ public final class ScreenCaptureService extends Service {
     @Override public void onDestroy() {
         latestFrame = null;
         latestMotion = null;
+        latestFrameAtMillis = 0L;
         captureStatus = "Captura desligada";
         previousFrame = null;
         if (reader != null) { reader.setOnImageAvailableListener(null, null); reader.close(); reader = null; }
