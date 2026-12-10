@@ -19,7 +19,7 @@ public final class MinimapPositionTracker {
 
     public boolean update(int mapDxPixels, int mapDyPixels, double confidence,
                           int matchedBlocks, long timestampNanos) {
-        if (!calibration.isReady() || confidence < 0.70 || matchedBlocks < 3
+        if (!calibration.isReady() || !Double.isFinite(confidence) || confidence < 0.70 || confidence > 1.0 || matchedBlocks < 3
                 || timestampNanos <= lastTimestampNanos
                 || (lastTimestampNanos != 0
                     && timestampNanos - lastTimestampNanos > 2_000_000_000L)
