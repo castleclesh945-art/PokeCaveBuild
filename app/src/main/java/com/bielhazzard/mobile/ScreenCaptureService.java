@@ -67,7 +67,13 @@ public final class ScreenCaptureService extends Service {
         captureStatus = "Iniciando captura...";
         try {
             int resultCode = intent.getIntExtra("resultCode", 0);
-            Intent data = intent.getParcelableExtra("projectionData");
+            Intent data;
+            if (Build.VERSION.SDK_INT >= 33) {
+                data = intent.getParcelableExtra("projectionData", Intent.class);
+            } else {
+                data = intent.getParcelableExtra("projectionData");
+            }
+            if (data == null) throw new IllegalStateException("Dados da autorização de captura ausentes.");
             MediaProjectionManager manager = (MediaProjectionManager)getSystemService(Context.MEDIA_PROJECTION_SERVICE);
             projection = manager.getMediaProjection(resultCode, data);
             if (projection == null) throw new IllegalStateException("Permissão de captura não concedida.");
@@ -91,7 +97,10 @@ public final class ScreenCaptureService extends Service {
         int width = metrics.widthPixels;
         int height = metrics.heightPixels;
         int density = metrics.densityDpi;
-        reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
+        if (width <= 0 || height <= 0 || density <= 0) {
+            throw new IllegalStateException("Dimensões da tela inválidas.");
+        }
+        reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
         reader.setOnImageAvailableListener(source -> {
             Image image = null;
             try {
@@ -119,22 +128,28 @@ public final class ScreenCaptureService extends Service {
         }, handler);
         display = projection.createVirtualDisplay("BielHazzardCapture", width, height, density,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, handler);
+        if (display == null) throw new IllegalStateException("Android não criou a tela virtual de captura.");
     }
 
     private Frame convert(Image image) {
         Image.Plane[] planes = image.getPlanes();
         if (planes.length == 0) return null;
         Image.Plane plane = planes[0];
-        ByteBuffer buffer = plane.getBuffer();
+        ByteBuffer buffer = plane.getBuffer().duplicate();
+        int base = buffer.position();
         int pixelStride = plane.getPixelStride(), rowStride = plane.getRowStride();
-        int width = image.getWidth(), height = image.getHeight();
+        android.graphics.Rect crop = image.getCropRect();
+        int left = crop.left, top = crop.top;
+        int width = crop.width(), height = crop.height();
+        if (pixelStride < 3 || rowStride <= 0 || width <= 0 || height <= 0) return null;
         int outWidth = (width + 1) / 2, outHeight = (height + 1) / 2;
         byte[] gray = new byte[outWidth * outHeight];
         for (int y = 0; y < outHeight; y++) {
             int sourceY = Math.min(height - 1, y * 2);
             for (int x = 0; x < outWidth; x++) {
                 int sourceX = Math.min(width - 1, x * 2);
-                int offset = sourceY * rowStride + sourceX * pixelStride;
+                int offset = base + (sourceY + top) * rowStride + (sourceX + left) * pixelStride;
+                if (offset < base || offset + 2 >= buffer.limit()) return null;
                 int r = buffer.get(offset) & 255;
                 int g = buffer.get(offset + 1) & 255;
                 int b = buffer.get(offset + 2) & 255;
