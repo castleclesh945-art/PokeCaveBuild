@@ -112,6 +112,13 @@ public final class NavigationEngineTest {
             beyondSearch[y*w+x]=a[(y-1)*w+x-6];
         BlockMotionEstimator.Estimate clipped=BlockMotionEstimator.estimate(a,beyondSearch,w,h,16,4);
         check(!clipped.valid,"motion pinned to search boundary is rejected instead of clipped");
+        byte[] reverseShift=new byte[w*h];
+        for(int y=0;y<h-2;y++) for(int x=0;x<w-3;x++)
+            reverseShift[y*w+x]=a[(y+2)*w+x+3];
+        BlockMotionEstimator.Estimate reverse=BlockMotionEstimator.estimate(
+                a,reverseShift,w,h,16,4);
+        check(reverse.valid && reverse.dx==-3 && reverse.dy==-2,
+                "negative horizontal and vertical map scroll is recovered with correct direction");
         byte[] flat=new byte[w*h];
         BlockMotionEstimator.Estimate noTexture=BlockMotionEstimator.estimate(flat,flat,w,h,16,4);
         check(!noTexture.valid,"flat frames do not invent a motion vector");
