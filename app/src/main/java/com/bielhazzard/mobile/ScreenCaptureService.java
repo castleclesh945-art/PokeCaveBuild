@@ -21,7 +21,7 @@ import android.os.IBinder;
 import android.util.DisplayMetrics;
 import android.view.WindowManager;
 
-import java.nio.ByteBuffer;
+import java.nio.ByteBuffer;\nimport com.bielhazzard.mobile.nav.BlockMotionEstimator;
 
 /**
  * User-consented, on-device screen capture. Frames are downsampled to grayscale
@@ -31,7 +31,7 @@ import java.nio.ByteBuffer;
 public final class ScreenCaptureService extends Service {
     private static final String CHANNEL = "biel_screen_capture";
     private static final int NOTIFICATION_ID = 7402;
-    public static volatile Frame latestFrame;
+    public static volatile Frame latestFrame;\n    public static volatile MotionSnapshot latestMotion;\n    private Frame previousFrame;\n    private long lastMotionAt;
     private HandlerThread worker;
     private Handler handler;
     private MediaProjection projection;
@@ -140,7 +140,7 @@ public final class ScreenCaptureService extends Service {
     }
 
     @Override public void onDestroy() {
-        latestFrame = null;
+        latestFrame = null;\n        latestMotion = null;\n        previousFrame = null;
         if (reader != null) { reader.setOnImageAvailableListener(null, null); reader.close(); reader = null; }
         if (display != null) { display.release(); display = null; }
         if (projection != null) { projection.stop(); projection = null; }
@@ -150,7 +150,7 @@ public final class ScreenCaptureService extends Service {
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
-    public static final class Frame {
+    public static final class MotionSnapshot {\n        public final boolean valid;\n        public final int dx, dy, matchedBlocks;\n        public final double confidence, meanError;\n        public final long timestampNanos;\n        MotionSnapshot(BlockMotionEstimator.Estimate e, long timestamp) {\n            valid=e.valid; dx=e.dx; dy=e.dy; matchedBlocks=e.matchedBlocks;\n            confidence=e.confidence; meanError=e.meanError; timestampNanos=timestamp;\n        }\n    }\n\n    public static final class Frame {
         public final byte[] grayscale;
         public final int width, height;
         public final long timestampNanos;
