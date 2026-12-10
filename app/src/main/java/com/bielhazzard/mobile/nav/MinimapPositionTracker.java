@@ -21,7 +21,8 @@ public final class MinimapPositionTracker {
                           int matchedBlocks, long timestampNanos) {
         if (!calibration.isReady() || !Double.isFinite(confidence) || confidence < 0.70 || confidence > 1.0 || matchedBlocks < 3
                 || timestampNanos <= lastTimestampNanos
-                || Math.abs(mapDxPixels) > 80 || Math.abs(mapDyPixels) > 80) {
+                || mapDxPixels < -80 || mapDxPixels > 80
+                || mapDyPixels < -80 || mapDyPixels > 80) {
             return false;
         }
         // A long gap breaks continuity: discard this displacement, but advance
