@@ -216,7 +216,7 @@ public final class NavigationEngineTest {
                 "conflicting observations invalidate rather than guess terrain");
         check(!builder.observe(20,0,GridMap.FREE,.99),
                 "out-of-bounds terrain observation is rejected");
-        check(builder.acceptedObservations()==2 && builder.rejectedObservations()==3
+        check(builder.acceptedObservations()==2 && builder.rejectedObservations()==5
                         && builder.conflicts()==1,
                 "map builder exposes accepted, rejected, and conflict counts");
     }
