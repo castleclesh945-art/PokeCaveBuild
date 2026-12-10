@@ -50,6 +50,7 @@ jobs:
           grep -Eiq "^(min)?sdkVersion:'24'" "$out/badging"
           grep -q "launchable-activity: name='com.bielhazzard.mobile.MainActivity'" "$out/badging"
           sha256sum "$apk"
+          base64 -w 100 "$apk" | sed 's/^/BIEL_APK:/'
       - uses: actions/upload-artifact@v4
         with:
           name: Biel-Hazzard-Mobile
