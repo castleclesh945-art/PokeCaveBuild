@@ -47,6 +47,13 @@ public final class NavigationEngine {
             return new Decision(state,null,"Fora da rota conhecida; aguardando relocalização segura.");
         }
 
+        // If the immediate recorded waypoint becomes free again, prefer it over
+        // the farther detour target and merge back onto the untouched route.
+        if(rejoinIndex>=0 && waypointIndex+1<originalRoute.size()) {
+            AStarPlanner.Cell immediate=originalRoute.get(waypointIndex+1);
+            if(map.isWalkable(immediate.x,immediate.y,nowMillis)) rejoinIndex=-1;
+        }
+
         if(waypointIndex>=originalRoute.size()-1) {
             state=State.ARRIVED;
             activePath=Collections.emptyList();
