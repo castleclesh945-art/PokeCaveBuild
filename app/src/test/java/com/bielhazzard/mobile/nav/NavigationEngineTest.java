@@ -157,6 +157,10 @@ public final class NavigationEngineTest {
                 "out-of-range confidence cannot calibrate SQM scale");
         check(!calibration.addSample(0,0,1,0,.95,8),
                 "zero pixel movement cannot calibrate a moving axis");
+        check(!calibration.addSample(-6,-99,2,0,.95,8),
+                "invalid vertical component rejects the complete calibration sample");
+        check(calibration.pixelsPerSqmX()==0 && calibration.pixelsPerSqmY()==0,
+                "rejected two-axis sample cannot partially mutate horizontal calibration");
         check(calibration.addSample(-6,0,2,0,.95,8),
                 "controlled horizontal movement calibrates horizontal scale");
         check(!calibration.isReady(),"one axis alone is not enough for 2D navigation");
