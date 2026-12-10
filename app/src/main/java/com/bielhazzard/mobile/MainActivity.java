@@ -2,29 +2,64 @@ package com.bielhazzard.mobile;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.graphics.Color;
-import android.view.Gravity;
+import android.text.InputFilter;
 import android.view.View;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
 
 public final class MainActivity extends Activity {
+    private static final int IMPORT_HUNT = 10, EXPORT_HUNT = 11;
+    private Hunts hunts;
+    private Spinner savedHunts;
+    private Button exportButton;
+    private EditText name;
+    private String pendingExport;
+    private List<Hunts.Entry> entries = new ArrayList<>();
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        hunts = new Hunts(this);
+        if (state != null) pendingExport = state.getString("pendingExport");
+        ScrollView scroll = new ScrollView(this);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setGravity(Gravity.CENTER_VERTICAL);
         page.setPadding(dp(24), dp(24), dp(24), dp(24));
-        page.setBackgroundColor(Color.rgb(7, 17, 29));
-        setContentView(page);
+        scroll.setBackgroundColor(Color.rgb(7, 17, 29));
+        scroll.addView(page);
+        setContentView(scroll);
+
         TextView title = label("Biel Hazzard Mobile", 28);
         title.setTextColor(0xff63d8ff);
         page.addView(title);
-        page.addView(label("Ative a Acessibilidade e mostre os controles. Abra o jogo e toque em Gravar. Toque em Stand para marcar um ponto da sequ�ncia.", 16));
+        page.addView(label("Minhas hunts", 19));
+        savedHunts = new Spinner(this);
+        page.addView(savedHunts);
+        addButton(page, "Importar hunt", v -> openImport());
+        exportButton = addButton(page, "Exportar hunt selecionada", v -> openExport());
+
+        name = new EditText(this);
+        name.setSingleLine(true);
+        name.setTextColor(0xffd9e9f5);
+        name.setHintTextColor(0xffa6bdd0);
+        name.setHint("Nome da próxima hunt (opcional)");
+        name.setFilters(new InputFilter[]{ new InputFilter.LengthFilter(80) });
+        page.addView(name);
+
         Switch loop = new Switch(this);
         loop.setText("Repetir rota");
         loop.setTextColor(0xffd9e9f5);
@@ -36,14 +71,93 @@ public final class MainActivity extends Activity {
         addButton(page, "Mostrar controles", v -> {
             RecorderService recorder = RecorderService.connected;
             if (recorder == null) {
-                android.widget.Toast.makeText(this, "Ative Biel Hazzard Mobile na Acessibilidade.", android.widget.Toast.LENGTH_LONG).show();
+                notice("Ative este Biel Hazzard Mobile na Acessibilidade.");
                 return;
             }
+            recorder.setNextName(name.getText().toString());
             recorder.showControls();
             moveTaskToBack(true);
         });
-        page.addView(label("A grava��o aceita um dedo. O Stand pausa a reprodu��o para voc� confirmar a posi��o.", 14));
     }
+
+    @Override protected void onResume() {
+        super.onResume();
+        refreshHunts();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString("pendingExport", pendingExport);
+    }
+
+    private void refreshHunts() {
+        entries = hunts.entries();
+        ArrayList<String> labels = new ArrayList<>();
+        int selected = 0;
+        String id = hunts.selectedId();
+        for (int i = 0; i < entries.size(); i++) {
+            Hunts.Entry entry = entries.get(i);
+            labels.add(entry.name);
+            if (entry.id.equals(id)) selected = i;
+        }
+        if (labels.isEmpty()) labels.add("Nenhuma hunt salva");
+        savedHunts.setOnItemSelectedListener(null);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        savedHunts.setAdapter(adapter);
+        savedHunts.setSelection(selected, false);
+        exportButton.setEnabled(!entries.isEmpty());
+        savedHunts.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long ignored) {
+                if (position < entries.size()) hunts.select(entries.get(position).id);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+    }
+
+    private void openImport() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.setType("*/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(intent, IMPORT_HUNT);
+    }
+
+    private void openExport() {
+        int position = savedHunts.getSelectedItemPosition();
+        if (position < 0 || position >= entries.size()) return;
+        Hunts.Entry entry = entries.get(position);
+        pendingExport = entry.id;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.setType("application/json");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.putExtra(Intent.EXTRA_TITLE, entry.name.replace('/', '-').replace(':', '-') + ".json");
+        startActivityForResult(intent, EXPORT_HUNT);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        try {
+            if (request == IMPORT_HUNT) {
+                try (InputStream stream = getContentResolver().openInputStream(data.getData())) {
+                    if (stream == null) throw new IllegalStateException("Arquivo indisponível.");
+                    notice("Importada: " + hunts.importFrom(stream));
+                }
+                refreshHunts();
+            } else if (request == EXPORT_HUNT && pendingExport != null) {
+                byte[] bytes = hunts.exportEntry(pendingExport);
+                try (OutputStream stream = getContentResolver().openOutputStream(data.getData(), "wt")) {
+                    if (stream == null) throw new IllegalStateException("Destino indisponível.");
+                    stream.write(bytes);
+                }
+                notice("Hunt exportada.");
+            }
+        } catch (Exception error) {
+            notice("Falha com o arquivo. Confira se é uma hunt do Biel Hazzard Mobile.");
+        }
+    }
+
+    private void notice(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
     private TextView label(String text, int size) {
         TextView result = new TextView(this);
         result.setText(text);
@@ -52,12 +166,13 @@ public final class MainActivity extends Activity {
         result.setPadding(0, 0, 0, dp(14));
         return result;
     }
-    private void addButton(LinearLayout column, String text, View.OnClickListener listener) {
+    private Button addButton(LinearLayout column, String text, View.OnClickListener listener) {
         Button button = new Button(this);
         button.setAllCaps(false);
         button.setText(text);
         button.setOnClickListener(listener);
         column.addView(button);
+        return button;
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 }

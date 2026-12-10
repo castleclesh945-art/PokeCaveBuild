@@ -10,7 +10,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.util.AtomicFile;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -21,9 +20,6 @@ import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 
 public final class RecorderService extends AccessibilityService {
@@ -39,7 +35,9 @@ public final class RecorderService extends AccessibilityService {
     private LinearLayout controls;
     private TextView status;
     private Button record, stand, play, stop;
-    private AtomicFile file;
+    private Hunts hunts;
+    private String nextName = "";
+    private String draftName = "";
     private Mode mode = Mode.IDLE;
     private Route route, draft;
     private long startedAt, previousAt;
@@ -48,18 +46,17 @@ public final class RecorderService extends AccessibilityService {
 
     @Override public void onServiceConnected() {
         windows = (WindowManager) getSystemService(WINDOW_SERVICE);
-        file = new AtomicFile(new File(getFilesDir(), "route.json"));
-        try {
-            route = Route.decode(new String(file.readFully(), StandardCharsets.UTF_8));
-        } catch (Exception ignored) {
-            route = null;
-        }
+        hunts = new Hunts(this);
+        route = hunts.selectedRoute();
         connected = this;
     }
 
+    void setNextName(String value) { nextName = value; }
+
     void showControls() {
-        if (controls != null || windows == null) return;
-        createControls();
+        if (windows == null || mode != Mode.IDLE) return;
+        route = hunts.selectedRoute();
+        if (controls == null) createControls();
         if (route == null) label("Abra o jogo e toque em Gravar.");
         else label(route.steps.size() + " passos salvos.");
     }
@@ -163,6 +160,8 @@ public final class RecorderService extends AccessibilityService {
         }
         Point size = displaySize();
         draft = new Route(target, size.x, size.y, rotation());
+        draftName = nextName;
+        nextName = "";
         previousAt = SystemClock.uptimeMillis();
         mode = Mode.RECORDING;
         epoch++;
@@ -260,7 +259,9 @@ public final class RecorderService extends AccessibilityService {
     }
 
     private void beginPlayback() {
-        if ((mode != Mode.IDLE && mode != Mode.AT_STAND) || route == null) return;
+        if (mode != Mode.IDLE && mode != Mode.AT_STAND) return;
+        if (mode == Mode.IDLE) route = hunts.selectedRoute();
+        if (route == null) return;
         if (!inTarget(route)) {
             label("Volte ao jogo em que a rota foi gravada.");
             return;
@@ -333,17 +334,12 @@ public final class RecorderService extends AccessibilityService {
             capture = null;
         }
         if (previous == Mode.RECORDING && draft != null && draft.hasGestures()) {
-            FileOutputStream stream = null;
             try {
-                byte[] data = draft.encode().getBytes(StandardCharsets.UTF_8);
-                stream = file.startWrite();
-                stream.write(data);
-                file.finishWrite(stream);
+                String name = hunts.save(draft, draftName);
                 route = draft;
-                message += " " + route.steps.size() + " passos salvos.";
+                message += " \"" + name + "\" salva.";
             } catch (Exception error) {
-                if (stream != null) file.failWrite(stream);
-                message += " Falha ao salvar a nova rota.";
+                message += " Falha ao salvar a nova hunt.";
             }
         }
         draft = null;
