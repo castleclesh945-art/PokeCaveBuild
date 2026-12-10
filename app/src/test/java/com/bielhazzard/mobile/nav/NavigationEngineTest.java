@@ -149,6 +149,10 @@ public final class NavigationEngineTest {
     private static void minimapScaleCalibration() {
         MinimapScaleCalibration calibration = new MinimapScaleCalibration();
         check(!calibration.isReady(),"SQM conversion stays disabled before calibration");
+        check(!calibration.addSample(-6,0,2,0,Double.NaN,8),
+                "NaN confidence cannot calibrate SQM scale");
+        check(!calibration.addSample(-6,0,2,0,1.5,8),
+                "out-of-range confidence cannot calibrate SQM scale");
         check(!calibration.addSample(0,0,1,0,.95,8),
                 "zero pixel movement cannot calibrate a moving axis");
         check(calibration.addSample(-6,0,2,0,.95,8),
