@@ -49,6 +49,9 @@ public final class MainActivity extends Activity {
         TextView title = label("Biel Hazzard Mobile", 28);
         title.setTextColor(0xff63d8ff);
         page.addView(title);
+        TextView limitation = label("AVISO: esta versão grava e reproduz gestos. Ainda não reconhece o minimapa, a posição do personagem, paredes, obstáculos ou Stands. Use somente com supervisão; não é uma CaveBot autônoma.", 14);
+        limitation.setTextColor(0xffffc66d);
+        page.addView(limitation);
         page.addView(label("Minhas hunts", 19));
         savedHunts = new Spinner(this);
         page.addView(savedHunts);
