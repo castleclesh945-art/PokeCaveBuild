@@ -4,11 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/**
- * Safety-first route follower.
- * The recorded route is immutable; temporary obstacles affect only the detour plan.
- * No movement command is produced while localization is uncertain.
- */
+/** Safety-first route follower. The recorded route is immutable; dynamic detours are transient. */
 public final class NavigationEngine {
     public enum State { WAITING_FOR_LOCALIZATION, FOLLOWING_ROUTE, DETOUR, RECOVERING, ARRIVED, NO_PATH }
     public static final double MIN_CONFIDENCE = 0.82;
@@ -23,34 +19,37 @@ public final class NavigationEngine {
     }
     public synchronized Decision update(GridMap map, AStarPlanner.Cell observedPosition,
                                         double confidence, long nowMillis) {
+        if(map==null) throw new IllegalArgumentException("Map is required");
         if(confidence<MIN_CONFIDENCE || observedPosition==null) {
-            state=State.WAITING_FOR_LOCALIZATION;
-            activePath=Collections.emptyList();
+            state=State.WAITING_FOR_LOCALIZATION; activePath=Collections.emptyList();
             return new Decision(state,null,"Localização incerta: movimento bloqueado.");
         }
         int nearest=nearestRouteIndex(observedPosition);
         if(nearest<0) {
-            state=State.RECOVERING;
-            activePath=Collections.emptyList();
+            state=State.RECOVERING; activePath=Collections.emptyList();
             return new Decision(state,null,"Posição fora do corredor conhecido; aguardando relocalização segura.");
         }
         if(nearest>waypointIndex) waypointIndex=nearest;
         if(waypointIndex>=originalRoute.size()-1) {
-            state=State.ARRIVED;
-            activePath=Collections.emptyList();
+            state=State.ARRIVED; activePath=Collections.emptyList();
             return new Decision(state,observedPosition,"Destino alcançado.");
         }
-        AStarPlanner.Cell target=originalRoute.get(waypointIndex+1);
-        boolean direct=map.isWalkable(target.x,target.y,nowMillis);
-        List<AStarPlanner.Cell> path=AStarPlanner.findPath(map,observedPosition,target,nowMillis);
+        List<AStarPlanner.Cell> path=Collections.emptyList();
+        int rejoin=waypointIndex+1;
+        for(;rejoin<originalRoute.size();rejoin++) {
+            AStarPlanner.Cell candidate=originalRoute.get(rejoin);
+            path=AStarPlanner.findPath(map,observedPosition,candidate,nowMillis);
+            if(!path.isEmpty()) break;
+        }
         if(path.isEmpty()) {
             state=State.NO_PATH; activePath=Collections.emptyList();
             return new Decision(state,null,"Sem caminho seguro; rota original preservada.");
         }
         activePath=path;
-        state=direct && path.size()<=2 ? State.FOLLOWING_ROUTE : State.DETOUR;
-        AStarPlanner.Cell next=path.size()>1?path.get(1):target;
-        return new Decision(state,next,state==State.DETOUR?"Desvio temporário; destino original mantido.":"Seguindo rota gravada.");
+        boolean direct=rejoin==waypointIndex+1 && path.size()<=2;
+        state=direct?State.FOLLOWING_ROUTE:State.DETOUR;
+        AStarPlanner.Cell next=path.size()>1?path.get(1):path.get(0);
+        return new Decision(state,next,direct?"Seguindo rota gravada.":"Desvio temporário; retorno à trilha original planejado.");
     }
     private int nearestRouteIndex(AStarPlanner.Cell p) {
         int best=-1; long distance=Long.MAX_VALUE;
