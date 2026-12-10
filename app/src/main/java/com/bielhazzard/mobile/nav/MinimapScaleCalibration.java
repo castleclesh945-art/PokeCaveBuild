@@ -13,16 +13,22 @@ public final class MinimapScaleCalibration {
                              double confidence, int matchedBlocks) {
         if (!Double.isFinite(confidence) || confidence < 0.70 || confidence > 1.0 || matchedBlocks < 3
                 || (playerSqmDx == 0 && playerSqmDy == 0)) return false;
+        // Validate the complete sample before mutating either axis. A rejected
+        // vertical component must never leave a partially applied horizontal scale.
+        double scaleX = 0.0, scaleY = 0.0;
         if (playerSqmDx != 0) {
-            double scale = Math.abs(mapDxPixels / (double) playerSqmDx);
-            if (scale < 0.5 || scale > 40.0) return false;
-            pixelsPerSqmX = pixelsPerSqmX == 0 ? scale : blend(pixelsPerSqmX, scale);
+            scaleX = Math.abs(mapDxPixels / (double) playerSqmDx);
+            if (scaleX < 0.5 || scaleX > 40.0) return false;
         } else if (Math.abs(mapDxPixels) > 2) return false;
         if (playerSqmDy != 0) {
-            double scale = Math.abs(mapDyPixels / (double) playerSqmDy);
-            if (scale < 0.5 || scale > 40.0) return false;
-            pixelsPerSqmY = pixelsPerSqmY == 0 ? scale : blend(pixelsPerSqmY, scale);
+            scaleY = Math.abs(mapDyPixels / (double) playerSqmDy);
+            if (scaleY < 0.5 || scaleY > 40.0) return false;
         } else if (Math.abs(mapDyPixels) > 2) return false;
+
+        if (playerSqmDx != 0)
+            pixelsPerSqmX = pixelsPerSqmX == 0 ? scaleX : blend(pixelsPerSqmX, scaleX);
+        if (playerSqmDy != 0)
+            pixelsPerSqmY = pixelsPerSqmY == 0 ? scaleY : blend(pixelsPerSqmY, scaleY);
         return true;
     }
 
