@@ -138,6 +138,7 @@ public final class RecorderService extends AccessibilityService {
         ScreenCaptureService.MotionSnapshot motion = ScreenCaptureService.latestMotion;
         String visual = ScreenCaptureService.captureStatus;
         if (frame != null) visual += " · tela " + frame.width + "x" + frame.height;
+        if (frame != null && frame.minimapCandidate != null) visual += " · região candidata do minimapa isolada";
         if (motion != null) {
             visual += motion.valid ? " · movimento " + motion.dx + "," + motion.dy
                     + " (conf. " + Math.round(motion.confidence * 100) + "%)"
