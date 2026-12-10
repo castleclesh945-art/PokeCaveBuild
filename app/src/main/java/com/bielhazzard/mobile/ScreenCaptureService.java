@@ -216,14 +216,15 @@ public final class ScreenCaptureService extends Service {
     }
 
     private void releaseProjectionSession() {
+        // Stop the virtual display producer before closing its ImageReader surface.
+        if (display != null) {
+            display.release();
+            display = null;
+        }
         if (reader != null) {
             reader.setOnImageAvailableListener(null, null);
             reader.close();
             reader = null;
-        }
-        if (display != null) {
-            display.release();
-            display = null;
         }
         if (projection != null) {
             if (projectionCallback != null) {
