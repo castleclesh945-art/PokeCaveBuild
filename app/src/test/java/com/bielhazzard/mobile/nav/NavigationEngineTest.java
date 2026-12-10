@@ -119,6 +119,21 @@ public final class NavigationEngineTest {
                 a,reverseShift,w,h,16,4);
         check(reverse.valid && reverse.dx==-3 && reverse.dy==-2,
                 "negative horizontal and vertical map scroll is recovered with correct direction");
+        // Exercise every direction and several sub-search-radius magnitudes.
+        // This catches sign swaps and axis coupling that a single diagonal misses.
+        for(int dy=-3;dy<=3;dy++) for(int dx=-3;dx<=3;dx++) {
+            if(dx==0 && dy==0) continue;
+            byte[] translated=new byte[w*h];
+            for(int sy=0;sy<h;sy++) for(int sx=0;sx<w;sx++) {
+                int tx=sx+dx, ty=sy+dy;
+                if(tx>=0 && tx<w && ty>=0 && ty<h)
+                    translated[ty*w+tx]=a[sy*w+sx];
+            }
+            BlockMotionEstimator.Estimate vector=BlockMotionEstimator.estimate(
+                    a,translated,w,h,16,4);
+            check(vector.valid && vector.dx==dx && vector.dy==dy,
+                    "motion direction and magnitude recovered for vector "+dx+","+dy);
+        }
         byte[] flat=new byte[w*h];
         BlockMotionEstimator.Estimate noTexture=BlockMotionEstimator.estimate(flat,flat,w,h,16,4);
         check(!noTexture.valid,"flat frames do not invent a motion vector");
