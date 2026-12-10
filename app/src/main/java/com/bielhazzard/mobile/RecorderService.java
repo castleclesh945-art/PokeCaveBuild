@@ -1,0 +1,378 @@
+package com.bielhazzard.mobile;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.graphics.Color;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Point;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.AtomicFile;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+
+public final class RecorderService extends AccessibilityService {
+    static RecorderService connected;
+    private enum Mode { IDLE, RECORDING, PLAYING, AT_STAND }
+    private static final int TOUCH_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ArrayList<Float> points = new ArrayList<>();
+    private WindowManager windows;
+    private View capture;
+    private WindowManager.LayoutParams captureParams;
+    private LinearLayout controls;
+    private TextView status;
+    private Button record, stand, play, stop;
+    private AtomicFile file;
+    private Mode mode = Mode.IDLE;
+    private Route route, draft;
+    private long startedAt, previousAt;
+    private int epoch, cursor;
+    private boolean finger, sending;
+
+    @Override public void onServiceConnected() {
+        windows = (WindowManager) getSystemService(WINDOW_SERVICE);
+        file = new AtomicFile(new File(getFilesDir(), "route.json"));
+        try {
+            route = Route.decode(new String(file.readFully(), StandardCharsets.UTF_8));
+        } catch (Exception ignored) {
+            route = null;
+        }
+        connected = this;
+    }
+
+    void showControls() {
+        if (controls != null || windows == null) return;
+        createControls();
+        if (route == null) label("Abra o jogo e toque em Gravar.");
+        else label(route.steps.size() + " passos salvos.");
+    }
+
+    private void createControls() {
+        controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.VERTICAL);
+        controls.setPadding(dp(5), dp(3), dp(5), dp(3));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xff091b2d);
+        bg.setCornerRadius(dp(10));
+        controls.setBackground(bg);
+        LinearLayout buttons = new LinearLayout(this);
+        record = button(buttons, "Gravar", v -> beginRecord());
+        stand = button(buttons, "Stand", v -> markStand());
+        play = button(buttons, "Rodar", v -> beginPlayback());
+        stop = button(buttons, "Parar", v -> finish("Parado."));
+        button(buttons, "�", v -> { finish("Parado."); removeControls(); });
+        controls.addView(buttons);
+        status = new TextView(this);
+        status.setTextColor(0xffb9e6ff);
+        status.setTextSize(11);
+        status.setPadding(dp(5), 0, dp(5), dp(4));
+        status.setMaxLines(2);
+        controls.addView(status);
+        WindowManager.LayoutParams params = overlay(WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+        params.gravity = Gravity.TOP | Gravity.END;
+        windows.addView(controls, params);
+    }
+
+    private Button button(LinearLayout row, String text, View.OnClickListener action) {
+        Button b = new Button(this);
+        b.setAllCaps(false);
+        b.setText(text);
+        b.setTextSize(11);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setPadding(dp(6), 0, dp(6), 0);
+        b.setMinHeight(dp(38));
+        b.setMinimumHeight(dp(38));
+        b.setOnClickListener(action);
+        row.addView(b, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38)));
+        return b;
+    }
+
+    private WindowManager.LayoutParams overlay(int width, int height, int flags) {
+        return new WindowManager.LayoutParams(width, height, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                flags, PixelFormat.TRANSLUCENT);
+    }
+
+    private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+
+    private void label(String message) {
+        if (controls == null) return;
+        status.setText(message);
+        record.setEnabled(mode == Mode.IDLE);
+        stand.setEnabled(mode == Mode.RECORDING);
+        play.setEnabled((mode == Mode.IDLE && route != null && route.hasGestures()) || mode == Mode.AT_STAND);
+        play.setText(mode == Mode.AT_STAND ? "Continuar" : "Rodar");
+        stop.setEnabled(mode != Mode.IDLE);
+    }
+
+    private String foreground() {
+        for (AccessibilityWindowInfo window : getWindows()) {
+            if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION
+                    || !(window.isActive() || window.isFocused())) continue;
+            AccessibilityNodeInfo root = window.getRoot();
+            if (root != null && root.getPackageName() != null) return root.getPackageName().toString();
+        }
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        return root == null || root.getPackageName() == null ? "" : root.getPackageName().toString();
+    }
+
+    private boolean inTarget(Route current) {
+        return current != null && current.target.equals(foreground());
+    }
+
+    @SuppressWarnings("deprecation")
+    private Point displaySize() {
+        Point p = new Point();
+        windows.getDefaultDisplay().getRealSize(p);
+        return p;
+    }
+
+    @SuppressWarnings("deprecation")
+    private int rotation() { return windows.getDefaultDisplay().getRotation(); }
+
+    private boolean layoutMatches(Route current) {
+        Point size = displaySize();
+        return size.x == current.width && size.y == current.height && rotation() == current.rotation;
+    }
+
+    private void beginRecord() {
+        if (mode != Mode.IDLE) return;
+        String target = foreground();
+        if (target.isEmpty() || target.equals(getPackageName()) || target.equals("com.android.settings")) {
+            label("Abra o jogo antes de gravar.");
+            return;
+        }
+        Point size = displaySize();
+        draft = new Route(target, size.x, size.y, rotation());
+        previousAt = SystemClock.uptimeMillis();
+        mode = Mode.RECORDING;
+        epoch++;
+        capture = new View(this);
+        capture.setBackgroundColor(Color.TRANSPARENT);
+        capture.setOnTouchListener((v, event) -> recordTouch(event));
+        captureParams = overlay(-1, -1, TOUCH_FLAGS);
+        // Put the controls above the capture surface.
+        windows.removeViewImmediate(controls);
+        controls = null;
+        windows.addView(capture, captureParams);
+        createControls();
+        label("Gravando � solte o dedo antes do pr�ximo gesto.");
+    }
+
+    private boolean recordTouch(MotionEvent event) {
+        if (mode != Mode.RECORDING || sending) return true;
+        if (!inTarget(draft) || !layoutMatches(draft)) {
+            finish("Grava��o encerrada: o jogo saiu da tela ou girou.");
+            return true;
+        }
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                points.clear();
+                startedAt = SystemClock.uptimeMillis();
+                finger = true;
+                sample(event);
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (finger && event.getPointerCount() == 1) sample(event);
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+            case MotionEvent.ACTION_CANCEL:
+                finger = false;
+                points.clear();
+                label("Use um dedo por gesto.");
+                break;
+            case MotionEvent.ACTION_UP:
+                if (finger) {
+                    sample(event);
+                    finishTouch();
+                }
+                break;
+            default:
+                break;
+        }
+        return true;
+    }
+
+    private void sample(MotionEvent event) {
+        if (points.size() >= 800) return;
+        points.add(Math.max(0, Math.min(draft.width - 1, event.getRawX())));
+        points.add(Math.max(0, Math.min(draft.height - 1, event.getRawY())));
+    }
+
+    private void finishTouch() {
+        finger = false;
+        long duration = Math.max(32L, Math.min(8000L, SystemClock.uptimeMillis() - startedAt));
+        float[] path = new float[points.size()];
+        for (int i = 0; i < path.length; i++) path[i] = points.get(i);
+        points.clear();
+        Route.Step step = new Route.Step(Math.max(0L, Math.min(120000L, startedAt - previousAt)), duration, path);
+        int run = epoch;
+        sending = true;
+        captureParams.flags = TOUCH_FLAGS | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        windows.updateViewLayout(capture, captureParams);
+        main.postDelayed(() -> {
+            if (epoch != run || mode != Mode.RECORDING) return;
+            if (!inTarget(draft) || !layoutMatches(draft)) {
+                finish("Grava��o encerrada: o jogo saiu da tela ou girou.");
+                return;
+            }
+            inject(step, run, () -> {
+                draft.steps.add(step);
+                previousAt = SystemClock.uptimeMillis();
+                sending = false;
+                if (draft.steps.size() >= Route.LIMIT) {
+                    finish("Limite atingido.");
+                    return;
+                }
+                captureParams.flags = TOUCH_FLAGS;
+                windows.updateViewLayout(capture, captureParams);
+                label(draft.steps.size() + " passos gravados.");
+            });
+        }, 48);
+    }
+
+    private void markStand() {
+        if (mode != Mode.RECORDING || sending || finger || !inTarget(draft)) return;
+        if (draft.steps.size() >= Route.LIMIT) return;
+        long now = SystemClock.uptimeMillis();
+        draft.steps.add(new Route.Step(Math.min(120000L, now - previousAt), 0, new float[0]));
+        previousAt = now;
+        label("Stand marcado.");
+    }
+
+    private void beginPlayback() {
+        if ((mode != Mode.IDLE && mode != Mode.AT_STAND) || route == null) return;
+        if (!inTarget(route)) {
+            label("Volte ao jogo em que a rota foi gravada.");
+            return;
+        }
+        if (!layoutMatches(route)) {
+            label("Use a orienta��o e a resolu��o da grava��o.");
+            return;
+        }
+        if (mode == Mode.IDLE) cursor = 0;
+        mode = Mode.PLAYING;
+        int run = ++epoch;
+        label("Reproduzindo.");
+        next(run);
+    }
+
+    private void next(int run) {
+        if (epoch != run || mode != Mode.PLAYING) return;
+        if (cursor >= route.steps.size()) {
+            if (!getSharedPreferences("settings", MODE_PRIVATE).getBoolean("loop", true)) {
+                finish("Rota conclu�da.");
+                return;
+            }
+            cursor = 0;
+            main.postDelayed(() -> next(run), 200);
+            return;
+        }
+        Route.Step step = route.steps.get(cursor);
+        main.postDelayed(() -> {
+            if (epoch != run || mode != Mode.PLAYING) return;
+            if (!inTarget(route) || !layoutMatches(route)) {
+                finish("Rota parada: o jogo saiu da tela ou girou.");
+                return;
+            }
+            cursor++;
+            if (step.duration == 0) {
+                mode = Mode.AT_STAND;
+                label("Stand � confirme a posi��o e toque em Continuar.");
+                return;
+            }
+            inject(step, run, () -> next(run));
+        }, step.wait);
+    }
+
+    private void inject(Route.Step step, int run, Runnable completed) {
+        Path path = new Path();
+        path.moveTo(step.xy[0], step.xy[1]);
+        for (int i = 2; i < step.xy.length; i += 2) path.lineTo(step.xy[i], step.xy[i + 1]);
+        GestureDescription action = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, step.duration)).build();
+        boolean accepted = dispatchGesture(action, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription gesture) {
+                if (epoch == run) completed.run();
+            }
+            @Override public void onCancelled(GestureDescription gesture) {
+                if (epoch == run) finish("Android cancelou o gesto.");
+            }
+        }, main);
+        if (!accepted) finish("Android recusou o gesto.");
+    }
+
+    private void finish(String message) {
+        epoch++;
+        main.removeCallbacksAndMessages(null);
+        Mode previous = mode;
+        mode = Mode.IDLE;
+        finger = sending = false;
+        points.clear();
+        if (capture != null) {
+            windows.removeViewImmediate(capture);
+            capture = null;
+        }
+        if (previous == Mode.RECORDING && draft != null && draft.hasGestures()) {
+            FileOutputStream stream = null;
+            try {
+                byte[] data = draft.encode().getBytes(StandardCharsets.UTF_8);
+                stream = file.startWrite();
+                stream.write(data);
+                file.finishWrite(stream);
+                route = draft;
+                message += " " + route.steps.size() + " passos salvos.";
+            } catch (Exception error) {
+                if (stream != null) file.failWrite(stream);
+                message += " Falha ao salvar a nova rota.";
+            }
+        }
+        draft = null;
+        label(message);
+    }
+
+    private void removeControls() {
+        if (controls == null) return;
+        windows.removeViewImmediate(controls);
+        controls = null;
+    }
+
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (mode == Mode.IDLE || event == null) return;
+        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            final int run = epoch;
+            main.postDelayed(() -> {
+                if (epoch != run || mode == Mode.IDLE) return;
+                Route current = mode == Mode.RECORDING ? draft : route;
+                if (!inTarget(current)) finish("Parado: o jogo saiu da tela.");
+            }, 120);
+        }
+    }
+
+    @Override public void onInterrupt() { finish("Servi�o interrompido."); }
+    @Override public void onDestroy() {
+        if (connected == this) connected = null;
+        finish("Servi�o desligado.");
+        removeControls();
+        super.onDestroy();
+    }
+}

@@ -1,0 +1,57 @@
+name: Biel Hazzard Android
+on:
+  push:
+    branches: [codex/biel-hazzard-mobile]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build and verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          tools="$sdk/build-tools/35.0.0"
+          platform="$sdk/platforms/android-35/android.jar"
+          if [[ ! -x "$tools/aapt2" || ! -f "$platform" ]]; then
+            sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          fi
+          src=app/src/main
+          out="$RUNNER_TEMP/biel-android"
+          mkdir -p "$out/classes" "$out/dex" deliver
+          sed 's/<manifest xmlns:/<manifest package="com.bielhazzard.mobile" xmlns:/' "$src/AndroidManifest.xml" > "$out/AndroidManifest.xml"
+          "$tools/aapt2" compile --dir "$src/res" -o "$out/resources.zip"
+          "$tools/aapt2" link -I "$platform" --manifest "$out/AndroidManifest.xml" \
+            --min-sdk-version 24 --target-sdk-version 34 --version-code 1 --version-name 0.1.0 \
+            -o "$out/package.apk" "$out/resources.zip"
+          mapfile -t java_files < <(find "$src/java" -name '*.java' -print)
+          javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$platform" -d "$out/classes" "${java_files[@]}"
+          jar cf "$out/classes.jar" -C "$out/classes" .
+          "$tools/d8" --lib "$platform" --min-api 24 --output "$out/dex" "$out/classes.jar"
+          zip -j -q "$out/package.apk" "$out/dex/classes.dex"
+          "$tools/zipalign" -f 4 "$out/package.apk" "$out/aligned.apk"
+          keytool -genkeypair -noprompt -keystore "$out/debug.keystore" -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Biel Hazzard Android Test'
+          apk=deliver/Biel-Hazzard-Mobile.apk
+          "$tools/apksigner" sign --ks "$out/debug.keystore" --ks-pass pass:android --key-pass pass:android \
+            --v4-signing-enabled false --out "$apk" "$out/aligned.apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/zipalign" -c 4 "$apk"
+          "$tools/aapt2" dump badging "$apk" | tee "$out/badging"
+          grep -q "package: name='com.bielhazzard.mobile'" "$out/badging"
+          grep -q "sdkVersion:'24'" "$out/badging"
+          grep -q "launchable-activity: name='com.bielhazzard.mobile.MainActivity'" "$out/badging"
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Biel-Hazzard-Mobile
+          path: deliver/Biel-Hazzard-Mobile.apk
+          if-no-files-found: error
