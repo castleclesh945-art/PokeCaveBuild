@@ -121,6 +121,41 @@ class VisionTests(unittest.TestCase):
             self.assertFalse(app.walk_native_segment((0,0),(3,0),self.scene))
             input.press.assert_called_once_with('escape',_pause=False)
 
+            input.press.reset_mock()
+            app.stop_event.wait.return_value = False
+            app.visual_delta_from_anchor.side_effect = [(0,1),(0,1)]
+            app.anchor_observed_position = Mock(return_value=True)
+            self.assertFalse(app.walk_native_segment((0,0),(3,0),self.scene))
+            app.anchor_observed_position.assert_called_once_with((0,0),(0,1),self.scene)
+            input.press.assert_called_once_with('escape',_pause=False)
+
+    def test_route_does_not_probe_unmapped_tiles_when_passage_is_blocked(self):
+        from threading import Event
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from navigation import TileMap
+        from pokecave import App
+
+        app = App.__new__(App)
+        app.route = [{'type':'waypoint','position':[1,0]}]
+        app.tilemap = TileMap()
+        app.tilemap.observe((0,0),(1,0))
+        app.tilemap.block((0,0),(1,0))
+        app.tracker = SimpleNamespace(pos=[0,0],crop=lambda:self.scene,
+                                      confirm_stationary=lambda frame:True)
+        event = Event()
+        app.stop_event = SimpleNamespace(is_set=event.is_set,wait=lambda delay:event.set())
+        app.pause_event,app.lure_hold=Event(),Event()
+        app.pause_event.set()
+        app.lure_hold.set()
+        app.run_repeat,app.run_correct,app.run_delay=False,True,0
+        app.window_ready=lambda:True
+        app.root=SimpleNamespace(after=lambda delay,callback:callback())
+        app.status,app.send_step=Mock(),Mock()
+        app.play()
+        app.send_step.assert_not_called()
+        self.assertIn('Caminho bloqueado',app.status.set.call_args.args[0])
+
     def test_map_paints_route_over_a_copy_of_the_confirmed_capture(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
