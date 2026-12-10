@@ -1,6 +1,6 @@
 package com.bielhazzard.mobile;
 
-import android.app.Activity;
+import android.app.Activity;\nimport android.content.Context;\nimport android.media.projection.MediaProjectionManager;\nimport android.os.Build;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -23,7 +23,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class MainActivity extends Activity {
-    private static final int IMPORT_HUNT = 10, EXPORT_HUNT = 11;
+    private static final int IMPORT_HUNT = 10, EXPORT_HUNT = 11, CAPTURE_SCREEN = 12;
     private Hunts hunts;
     private Spinner savedHunts;
     private Button exportButton;
@@ -67,6 +67,11 @@ public final class MainActivity extends Activity {
         loop.setOnCheckedChangeListener((v, checked) -> getSharedPreferences("settings", MODE_PRIVATE)
                 .edit().putBoolean("loop", checked).apply());
         page.addView(loop);
+        addButton(page, "Ativar captura visual", v -> requestScreenCapture());
+        addButton(page, "Parar captura visual", v -> {
+            stopService(new Intent(this, ScreenCaptureService.class));
+            notice("Captura visual encerrada.");
+        });
         addButton(page, "Abrir Acessibilidade", v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         addButton(page, "Mostrar controles", v -> {
             RecorderService recorder = RecorderService.connected;
@@ -88,6 +93,20 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putString("pendingExport", pendingExport);
+    }
+
+    private void requestScreenCapture() {
+        MediaProjectionManager manager = (MediaProjectionManager)getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+        startActivityForResult(manager.createScreenCaptureIntent(), CAPTURE_SCREEN);
+    }
+
+    private void startScreenCapture(int resultCode, Intent permissionData) {
+        Intent service = new Intent(this, ScreenCaptureService.class);
+        service.putExtra("resultCode", resultCode);
+        service.putExtra("projectionData", permissionData);
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(service);
+        else startService(service);
+        notice("Captura autorizada. A análise permanece no aparelho.");
     }
 
     private void refreshHunts() {
