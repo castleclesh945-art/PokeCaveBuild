@@ -8,7 +8,7 @@ public final class NavigationEngineTest {
     private static int assertions;
     public static void main(String[] args) {
         unknownTerrainIsBlocked(); recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); movingObstacleExpiry();
-        fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll();
+        fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll(); minimapScaleCalibration();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
     private static GridMap map(int w,int h) {
@@ -140,6 +140,24 @@ public final class NavigationEngineTest {
                 "minimap estimator reports map artwork displacement, not player displacement");
         check(!MinimapMotionEstimator.estimate(a,null).valid,
                 "missing minimap crop cannot invent movement");
+    }
+
+    private static void minimapScaleCalibration() {
+        MinimapScaleCalibration calibration = new MinimapScaleCalibration();
+        check(!calibration.isReady(),"SQM conversion stays disabled before calibration");
+        check(!calibration.addSample(0,0,1,0,.95,8),
+                "zero pixel movement cannot calibrate a moving axis");
+        check(calibration.addSample(-6,0,2,0,.95,8),
+                "controlled horizontal movement calibrates horizontal scale");
+        check(!calibration.isReady(),"one axis alone is not enough for 2D navigation");
+        check(calibration.addSample(0,-9,0,3,.95,8),
+                "controlled vertical movement calibrates vertical scale");
+        check(calibration.isReady(),"both calibrated axes enable tile conversion");
+        int[] player = calibration.toPlayerSqm(6,9,.95,8);
+        check(player != null && player[0] == -2 && player[1] == -3,
+                "player SQM direction is opposite to minimap artwork scroll");
+        check(calibration.toPlayerSqm(6,9,.2,8) == null,
+                "low-confidence minimap motion cannot become coordinates");
     }
     private static void check(boolean value,String message) {
         assertions++; if(!value) throw new AssertionError(message);
