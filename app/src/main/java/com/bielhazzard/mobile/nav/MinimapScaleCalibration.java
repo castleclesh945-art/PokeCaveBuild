@@ -19,11 +19,11 @@ public final class MinimapScaleCalibration {
         if (playerSqmDx != 0) {
             scaleX = Math.abs(mapDxPixels / (double) playerSqmDx);
             if (scaleX < 0.5 || scaleX > 40.0) return false;
-        } else if (Math.abs(mapDxPixels) > 2) return false;
+        } else if (mapDxPixels < -2 || mapDxPixels > 2) return false;
         if (playerSqmDy != 0) {
             scaleY = Math.abs(mapDyPixels / (double) playerSqmDy);
             if (scaleY < 0.5 || scaleY > 40.0) return false;
-        } else if (Math.abs(mapDyPixels) > 2) return false;
+        } else if (mapDyPixels < -2 || mapDyPixels > 2) return false;
 
         if (playerSqmDx != 0)
             pixelsPerSqmX = pixelsPerSqmX == 0 ? scaleX : blend(pixelsPerSqmX, scaleX);
