@@ -71,6 +71,8 @@ public final class NavigationEngineTest {
         check(d.state==NavigationEngine.State.NO_PATH && !d.mayMove(),"no path means stop");
         d=e.update(m,new AStarPlanner.Cell(0,2),.2,1);
         check(d.state==NavigationEngine.State.WAITING_FOR_LOCALIZATION && !d.mayMove(),"lost localization means no random movement");
+        d=e.update(m,new AStarPlanner.Cell(0,2),Double.NaN,2);
+        check(d.state==NavigationEngine.State.WAITING_FOR_LOCALIZATION && !d.mayMove(),"NaN localization confidence is rejected");
     }
     private static void unexpectedDisplacement() {
         GridMap m=map(7,5); NavigationEngine e=new NavigationEngine(route());
@@ -171,6 +173,10 @@ public final class NavigationEngineTest {
                 "position tracker accepts a reliable partial-SQM displacement");
         check(tracker.x()==1 && tracker.y()==0,
                 "partial pixel displacement is accumulated into relative SQM position");
+        check(!tracker.update(-3,0,Double.NaN,8,1_250_000_000L),
+                "NaN motion confidence cannot change player position");
+        check(!tracker.update(-3,0,1.5,8,1_375_000_000L),
+                "out-of-range motion confidence is rejected");
         check(!tracker.update(-3,0,.20,8,1_500_000_000L),
                 "low confidence cannot change player position");
         check(tracker.x()==1,"rejected sample preserves last known position");
@@ -188,6 +194,10 @@ public final class NavigationEngineTest {
         GridMap m = builder.map();
         check(m.terrain(4,4)==GridMap.UNKNOWN,
                 "unclassified minimap cells remain unknown");
+        check(!builder.observe(0,0,GridMap.FREE,Double.NaN),
+                "NaN terrain confidence is rejected");
+        check(!builder.observe(0,0,GridMap.FREE,1.5),
+                "out-of-range terrain confidence is rejected");
         check(!builder.observe(0,0,GridMap.FREE,.75),
                 "weak terrain classification is rejected");
         check(m.terrain(4,4)==GridMap.UNKNOWN,
