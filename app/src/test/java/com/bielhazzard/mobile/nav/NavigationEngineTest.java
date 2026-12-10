@@ -197,7 +197,13 @@ public final class NavigationEngineTest {
         check(tracker.x()==1,"rejected sample preserves last known position");
         check(!tracker.update(0,0,.95,8,4_000_000_000L),
                 "long sampling gap requires relocalization");
-        check(!tracker.update(100,0,.95,8,4_100_000_000L),
+        check(tracker.lastTimestampNanos()==4_000_000_000L,
+                "long gap advances the continuity baseline without moving the player");
+        check(tracker.update(-3,0,.95,8,4_100_000_000L),
+                "tracking can reacquire on the next consecutive frame after a gap");
+        check(tracker.x()==2,
+                "reacquired tracking resumes from the last accepted relative position");
+        check(!tracker.update(100,0,.95,8,4_200_000_000L),
                 "implausibly large map jump is rejected");
         tracker.reset();
         check(tracker.x()==0 && tracker.y()==0 && tracker.lastTimestampNanos()==0,
