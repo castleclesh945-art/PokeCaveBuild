@@ -24,6 +24,7 @@ import android.view.WindowManager;
 
 import java.nio.ByteBuffer;
 import com.bielhazzard.mobile.nav.BlockMotionEstimator;
+import com.bielhazzard.mobile.nav.MinimapRegion;
 
 /**
  * User-consented, on-device screen capture. Frames are downsampled to grayscale
@@ -156,7 +157,8 @@ public final class ScreenCaptureService extends Service {
                 gray[y * outWidth + x] = (byte)((77 * r + 150 * g + 29 * b) >> 8);
             }
         }
-        return new Frame(gray, outWidth, outHeight, System.nanoTime());
+        MinimapRegion.Crop minimap = MinimapRegion.isolate(gray, outWidth, outHeight);
+        return new Frame(gray, outWidth, outHeight, System.nanoTime(), minimap);
     }
 
     private void createChannel() {
@@ -207,9 +209,10 @@ public final class ScreenCaptureService extends Service {
         public final byte[] grayscale;
         public final int width, height;
         public final long timestampNanos;
-        Frame(byte[] grayscale, int width, int height, long timestampNanos) {
+        public final MinimapRegion.Crop minimapCandidate;
+        Frame(byte[] grayscale, int width, int height, long timestampNanos, MinimapRegion.Crop minimapCandidate) {
             this.grayscale = grayscale; this.width = width; this.height = height;
-            this.timestampNanos = timestampNanos;
+            this.timestampNanos = timestampNanos; this.minimapCandidate = minimapCandidate;
         }
     }
 }
