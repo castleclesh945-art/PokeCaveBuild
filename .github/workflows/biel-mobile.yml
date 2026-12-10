@@ -1,6 +1,6 @@
 name: Biel Hazzard Android
 # Rebuild branch runs navigation regression simulations before packaging.
-# Every routing correction and visual-motion simulation is verified by CI.
+# CI validates route recovery, dynamic obstacles, localization safety, and visual motion.
 on:
   push:
     branches: [codex/biel-hazzard-mobile, biel-mobile-navigation-rebuild]
