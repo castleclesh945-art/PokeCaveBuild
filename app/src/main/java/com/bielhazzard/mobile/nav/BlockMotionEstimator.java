@@ -21,6 +21,7 @@ public final class BlockMotionEstimator {
             throw new IllegalArgumentException("Invalid frame or estimator dimensions");
         ArrayList<Integer> dxs=new ArrayList<>(), dys=new ArrayList<>();
         ArrayList<Double> errors=new ArrayList<>();
+        ArrayList<Integer> blockXs=new ArrayList<>(), blockYs=new ArrayList<>();
         int stride=Math.max(blockSize, blockSize*2);
         for(int y=searchRadius;y+blockSize+searchRadius<height;y+=stride) {
             for(int x=searchRadius;x+blockSize+searchRadius<width;x+=stride) {
@@ -37,10 +38,13 @@ public final class BlockMotionEstimator {
                 double normalized=best/(double)(blockSize*blockSize);
                 if(normalized>34 || second-best<blockSize*blockSize*0.35) continue;
                 dxs.add(bestX); dys.add(bestY); errors.add(normalized);
+                blockXs.add(x + blockSize / 2); blockYs.add(y + blockSize / 2);
             }
         }
         if(dxs.size()<3) return Estimate.invalid(dxs.size());
         int dx=median(dxs), dy=median(dys), inliers=0;
+        int minInlierX=Integer.MAX_VALUE, maxInlierX=Integer.MIN_VALUE;
+        int minInlierY=Integer.MAX_VALUE, maxInlierY=Integer.MIN_VALUE;
         // A best match pinned to the search-window edge is ambiguous: the
         // real displacement may be larger than the search radius. Fail closed
         // instead of treating a clipped vector as a trustworthy movement.
@@ -50,10 +54,20 @@ public final class BlockMotionEstimator {
         for(int i=0;i<dxs.size();i++) {
             if(Math.abs(dxs.get(i)-dx)<=1 && Math.abs(dys.get(i)-dy)<=1) {
                 inliers++; errorSum+=errors.get(i);
+                minInlierX=Math.min(minInlierX,blockXs.get(i));
+                maxInlierX=Math.max(maxInlierX,blockXs.get(i));
+                minInlierY=Math.min(minInlierY,blockYs.get(i));
+                maxInlierY=Math.max(maxInlierY,blockYs.get(i));
             }
         }
         double confidence=inliers/(double)dxs.size();
-        if(inliers<3 || confidence<0.45) return Estimate.invalid(dxs.size());
+        // Local animations can create a convincing match in one corner. Require
+        // inlier blocks to cover both axes before accepting global map motion.
+        int requiredSpan=Math.max(blockSize * 2, Math.min(width, height) / 2);
+        boolean spatiallyDistributed = maxInlierX-minInlierX >= requiredSpan
+                && maxInlierY-minInlierY >= requiredSpan;
+        if(inliers<3 || confidence<0.45 || !spatiallyDistributed)
+            return Estimate.invalid(dxs.size());
         return new Estimate(true,dx,dy,confidence,errorSum/inliers,dxs.size());
     }
 
