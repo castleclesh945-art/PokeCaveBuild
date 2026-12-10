@@ -49,6 +49,9 @@ public final class ScreenCaptureService extends Service {
     private MediaProjection.Callback projectionCallback;
     private VirtualDisplay display;
     private ImageReader reader;
+    private int captureWidth, captureHeight, captureDensity;
+    private DisplayManager displayManager;
+    private DisplayManager.DisplayListener displayListener;
     private final Runnable firstFrameTimeout = () -> {
         if (latestFrame == null && projection != null) {
             captureStatus = "Captura sem frames: confira se o Android manteve a autorização.";
@@ -106,6 +109,7 @@ public final class ScreenCaptureService extends Service {
             };
             projection.registerCallback(projectionCallback, handler);
             startReader();
+            registerDisplayListener();
             captureStatus = "Captura ativa; aguardando primeiro frame";
             handler.removeCallbacks(firstFrameTimeout);
             handler.postDelayed(firstFrameTimeout, 8000L);
@@ -118,19 +122,34 @@ public final class ScreenCaptureService extends Service {
     }
 
     private void startReader() {
+        DisplayMetrics metrics = readDisplayMetrics();
+        captureWidth = metrics.widthPixels;
+        captureHeight = metrics.heightPixels;
+        captureDensity = metrics.densityDpi;
+        if (captureWidth <= 0 || captureHeight <= 0 || captureDensity <= 0) {
+            throw new IllegalStateException("Dimensões da tela inválidas.");
+        }
+        reader = createReader(captureWidth, captureHeight);
+        display = projection.createVirtualDisplay("BielHazzardCapture", captureWidth,
+                captureHeight, captureDensity, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.getSurface(), null, handler);
+        if (display == null) throw new IllegalStateException("Android não criou a tela virtual de captura.");
+    }
+
+    private DisplayMetrics readDisplayMetrics() {
         DisplayMetrics metrics = new DisplayMetrics();
         WindowManager wm = (WindowManager)getSystemService(WINDOW_SERVICE);
         wm.getDefaultDisplay().getRealMetrics(metrics);
-        int width = metrics.widthPixels;
-        int height = metrics.heightPixels;
-        int density = metrics.densityDpi;
-        if (width <= 0 || height <= 0 || density <= 0) {
-            throw new IllegalStateException("Dimensões da tela inválidas.");
-        }
-        reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
-        reader.setOnImageAvailableListener(source -> {
+        return metrics;
+    }
+
+    private ImageReader createReader(int width, int height) {
+        ImageReader next = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
+        next.setOnImageAvailableListener(source -> {
             Image image = null;
             try {
+                // Ignore callbacks queued by a reader that has already been replaced.
+                if (source != reader) return;
                 image = source.acquireLatestImage();
                 if (image == null) return;
                 Frame frame = convert(image);
@@ -143,7 +162,6 @@ public final class ScreenCaptureService extends Service {
                             && previousMotionFrame.width == frame.width
                             && previousMotionFrame.height == frame.height;
                     if (previousMotionFrame != null && !sameGeometry) {
-                        // Rotation/resolution changes invalidate the old matching baseline.
                         latestMotion = null;
                         latestMinimapMotion = null;
                         previousMotionFrame = frame;
@@ -166,15 +184,70 @@ public final class ScreenCaptureService extends Service {
                     }
                     previousFrame = frame;
                 }
-            } catch (RuntimeException ignored) {
-                // A frame can be dropped during display resize or rotation.
+            } catch (RuntimeException error) {
+                Log.w("BielScreenCapture", "Frame descartado durante atualização da captura.", error);
             } finally {
                 if (image != null) image.close();
             }
         }, handler);
-        display = projection.createVirtualDisplay("BielHazzardCapture", width, height, density,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, handler);
-        if (display == null) throw new IllegalStateException("Android não criou a tela virtual de captura.");
+        return next;
+    }
+
+    private void registerDisplayListener() {
+        displayManager = (DisplayManager)getSystemService(Context.DISPLAY_SERVICE);
+        if (displayManager == null) return;
+        displayListener = new DisplayManager.DisplayListener() {
+            @Override public void onDisplayAdded(int displayId) { }
+            @Override public void onDisplayRemoved(int displayId) { }
+            @Override public void onDisplayChanged(int displayId) {
+                if (displayId == 0 && handler != null) handler.post(() -> refreshCaptureDisplay());
+            }
+        };
+        displayManager.registerDisplayListener(displayListener, handler);
+    }
+
+    private void refreshCaptureDisplay() {
+        if (projection == null || display == null || reader == null) return;
+        DisplayMetrics metrics = readDisplayMetrics();
+        int width = metrics.widthPixels, height = metrics.heightPixels, density = metrics.densityDpi;
+        if (width <= 0 || height <= 0 || density <= 0
+                || (width == captureWidth && height == captureHeight && density == captureDensity)) return;
+        ImageReader replacement = null;
+        try {
+            // Clear all motion history: frames from different geometries must never be matched.
+            captureStatus = "Atualizando captura após mudança de tela...";
+            latestFrame = null;
+            latestMotion = null;
+            latestMinimapMotion = null;
+            latestFrameAtMillis = 0L;
+            previousFrame = null;
+            previousMotionFrame = null;
+            lastMotionAt = 0L;
+            replacement = createReader(width, height);
+            ImageReader oldReader = reader;
+            display.resize(width, height, density);
+            display.setSurface(replacement.getSurface());
+            reader = replacement;
+            captureWidth = width;
+            captureHeight = height;
+            captureDensity = density;
+            if (oldReader != null) {
+                oldReader.setOnImageAvailableListener(null, null);
+                oldReader.close();
+            }
+            captureStatus = "Captura redimensionada; aguardando primeiro frame";
+            handler.removeCallbacks(firstFrameTimeout);
+            handler.postDelayed(firstFrameTimeout, 8000L);
+        } catch (RuntimeException error) {
+            if (replacement != null && replacement != reader) {
+                replacement.setOnImageAvailableListener(null, null);
+                replacement.close();
+            }
+            captureStatus = "Falha ao redimensionar captura: " + error.getClass().getSimpleName();
+            Log.e("BielScreenCapture", "Não foi possível atualizar a captura após mudança de tela.", error);
+            // Fail closed instead of continuing with stale dimensions or motion.
+            stopSelf();
+        }
     }
 
     private Frame convert(Image image) {
@@ -226,6 +299,12 @@ public final class ScreenCaptureService extends Service {
 
     private void releaseProjectionSession() {
         if (handler != null) handler.removeCallbacks(firstFrameTimeout);
+        if (displayManager != null && displayListener != null) {
+            try { displayManager.unregisterDisplayListener(displayListener); }
+            catch (RuntimeException ignored) { }
+        }
+        displayListener = null;
+        displayManager = null;
         // Stop the virtual display producer before closing its ImageReader surface.
         if (display != null) {
             display.release();
@@ -248,6 +327,7 @@ public final class ScreenCaptureService extends Service {
         previousFrame = null;
         previousMotionFrame = null;
         lastMotionAt = 0L;
+        captureWidth = captureHeight = captureDensity = 0;
     }
 
     @Override public void onDestroy() {
