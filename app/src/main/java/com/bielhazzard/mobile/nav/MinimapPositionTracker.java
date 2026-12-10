@@ -21,9 +21,15 @@ public final class MinimapPositionTracker {
                           int matchedBlocks, long timestampNanos) {
         if (!calibration.isReady() || !Double.isFinite(confidence) || confidence < 0.70 || confidence > 1.0 || matchedBlocks < 3
                 || timestampNanos <= lastTimestampNanos
-                || (lastTimestampNanos != 0
-                    && timestampNanos - lastTimestampNanos > 2_000_000_000L)
                 || Math.abs(mapDxPixels) > 80 || Math.abs(mapDyPixels) > 80) {
+            return false;
+        }
+        // A long gap breaks continuity: discard this displacement, but advance
+        // the time baseline so the next consecutive pair can reacquire tracking.
+        // Keeping the old timestamp would reject every later frame forever.
+        if (lastTimestampNanos != 0
+                && timestampNanos - lastTimestampNanos > 2_000_000_000L) {
+            lastTimestampNanos = timestampNanos;
             return false;
         }
         double nextX = playerPixelX - mapDxPixels;
