@@ -40,7 +40,7 @@ jobs:
           javac -encoding UTF-8 -source 8 -target 8 -d "$out/test-classes" \
             app/src/main/java/com/bielhazzard/mobile/nav/GridMap.java \
             app/src/main/java/com/bielhazzard/mobile/nav/AStarPlanner.java \
-            app/src/main/java/com/bielhazzard/mobile/nav/NavigationEngine.java \\
+            app/src/main/java/com/bielhazzard/mobile/nav/NavigationEngine.java \
             app/src/main/java/com/bielhazzard/mobile/nav/BlockMotionEstimator.java \
             app/src/test/java/com/bielhazzard/mobile/nav/NavigationEngineTest.java
           java -cp "$out/test-classes" com.bielhazzard.mobile.nav.NavigationEngineTest
