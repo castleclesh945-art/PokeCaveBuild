@@ -535,27 +535,36 @@ class App:
    self.finish_record()
    return
   if not self.target:messagebox.showinfo('Selecione o game','Selecione a janela do game antes de gravar.');return
-  try:
-   if not self.target.isActive:
-    try:
-     self.target.activate()
-    except Exception:
-     if not self.background:raise
-   self.prepare_recording_vision()
-   scene=self.capture_position()
-  except Exception as e:
-   messagebox.showwarning('SQM',str(e));return
-  p=tuple(self.tracker.pos)
-  self.tilemap.edges.setdefault(p,set())
   self.record_steps=0;self.record_total_steps=0;self.record_direction=None
   self.record_uncertain=None
   self.motion_events=[]
-  self.motion_positions=[(time.monotonic(),p)]
+  self.motion_positions=[]
   self.recording=True
-  self.append_waypoint(p);self.remember_tile(p,scene)
-  self.status.set('Gravando rota • 0 passos confirmados • F8 encerra')
+  self.status.set('Gravando movimentos • buscando posição no mapa • F8 encerra')
+  self.acquire_record_origin()
   self.record_job=self.root.after(0,self.poll_recording)
+ def acquire_record_origin(self):
+  try:
+   if not self.target.isActive and not self.background:
+    self.target.activate()
+   self.prepare_recording_vision()
+   scene=self.capture_position()
+  except Exception as error:
+   self.status.set(f'Gravando movimentos • aguardando mapa: {error}')
+   return False
+  position=tuple(self.tracker.pos)
+  self.tilemap.edges.setdefault(position,set())
+  self.motion_positions.append((time.monotonic(),position))
+  self.append_waypoint(position)
+  self.remember_tile(position,scene)
+  self.record_confirmed_frame=scene
+  return True
  def poll_recording(self, reschedule=True):
+  if not self.motion_positions:
+   located=self.acquire_record_origin()
+   if reschedule and self.recording:
+    self.record_job=self.root.after(30 if located else 250,self.poll_recording)
+   return located
   tracker=self.tracker
   started=time.monotonic()
   problem=None
@@ -595,6 +604,9 @@ class App:
   if not hasattr(self,'route_holds'):
    self.route_holds={}
   self.route_holds.update(confirmed_holds(self.motion_events,self.motion_positions,self.tilemap))
+  if not self.motion_positions:
+   self.status.set('Movimentos registrados, mas o mapa não confirmou a origem da rota.')
+   return
   self.append_waypoint(tuple(self.tracker.pos))
   if confirmed:self.status.set(f'Gravação finalizada — {len(self.route)} ações.')
   else:self.status.set('Gravação finalizada no último SQM confirmado.')
@@ -631,8 +643,9 @@ class App:
   self.route.append({'type':'stand','position':list(p),'wait':wait})
   self.render();self.status.set(f'Stand registrado no SQM {p}.')
  def capture_motion_key(self,key,pressed):
-  name=getattr(key,'name','')
+  name=(getattr(key,'name',None) or getattr(key,'char',None) or '').lower()
   if self.recording and name in DIRECTIONS and (not pressed or (self.target and self.target.isActive)):
+   # Capture the raw input immediately, independent of map confidence.
    self.motion_events.append((time.monotonic(),name,pressed))
  def on_key(self,key):
   self.capture_motion_key(key,True)
