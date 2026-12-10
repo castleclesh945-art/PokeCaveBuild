@@ -35,6 +35,7 @@ class App:
  def _build(self):
   self.interval=tk.IntVar(value=1)
   self.count=tk.StringVar(value='0 pontos')
+  self.actions_status=tk.StringVar(value='')
   body=tk.Frame(self.root,bg=BG)
   body.pack(fill='both',expand=True,padx=24,pady=20)
   game=self.panel(body,'Jogo')
@@ -69,12 +70,13 @@ class App:
    self.btn(files,label,command).pack(side='left',padx=(0,5))
   tk.Label(files,textvariable=self.count,bg=PANEL,fg=MUTED).pack(side='right')
   tk.Label(body,textvariable=self.status,bg=BG,fg=TXT,anchor='w',justify='left',wraplength=680).pack(fill='x',pady=(10,0))
+  tk.Label(body,textvariable=self.actions_status,bg=BG,fg=MUTED,anchor='w').pack(fill='x')
  def open_actions(self):
   if not pyautogui or not keyboard:
    messagebox.showwarning('Ações','Dependências de teclado e mouse indisponíveis.')
    return
   if self.action_window is None:
-   self.action_window=ActionWindow(self.root,lambda:self.target,pyautogui)
+   self.action_window=ActionWindow(self.root,lambda:self.target,pyautogui,self.actions_status)
   else:
    self.action_window.show()
  def toggle_background(self):
@@ -665,7 +667,9 @@ class App:
   self.recording=False
   tracker=getattr(self,'tracker',None)
   native_option=getattr(tracker,'native_walk',None)
-  self.run_native=bool(getattr(tracker,'minimap',False) and native_option is not None and native_option.get() and not self.background)
+  auto_minimap=getattr(tracker,'auto_icons',None) is not None
+  use_native=auto_minimap or (native_option is not None and native_option.get())
+  self.run_native=bool(getattr(tracker,'minimap',False) and use_native and not self.background)
   self.running=True;self.paused=False;self.stop_event.clear();self.pause_event.set();self.status.set('Executando rota… F10 interrompe.');self.run_delay=max(0,self.delay.get())/1000;self.run_repeat=bool(self.repeat.get());self.run_correct=bool(self.correct.get());self.worker=threading.Thread(target=self.play,daemon=True);self.worker.start()
  def verify_move(self,before):
   tracker=self.tracker
