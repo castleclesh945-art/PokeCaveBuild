@@ -1,7 +1,7 @@
 name: Biel Hazzard Android
 on:
   push:
-    branches: [codex/biel-hazzard-mobile]
+    branches: [codex/biel-hazzard-mobile, biel-mobile-navigation-rebuild]
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,6 +34,13 @@ jobs:
             -o "$out/package.apk" "$out/resources.zip"
           mapfile -t java_files < <(find "$src/java" -name '*.java' -print)
           javac -encoding UTF-8 -source 8 -target 8 -classpath "$platform" -d "$out/classes" "${java_files[@]}"
+          mkdir -p "$out/test-classes"
+          javac -encoding UTF-8 -source 8 -target 8 -d "$out/test-classes" \
+            app/src/main/java/com/bielhazzard/mobile/nav/GridMap.java \
+            app/src/main/java/com/bielhazzard/mobile/nav/AStarPlanner.java \
+            app/src/main/java/com/bielhazzard/mobile/nav/NavigationEngine.java \
+            app/src/test/java/com/bielhazzard/mobile/nav/NavigationEngineTest.java
+          java -cp "$out/test-classes" com.bielhazzard.mobile.nav.NavigationEngineTest
           jar cf "$out/classes.jar" -C "$out/classes" .
           "$tools/d8" --lib "$platform" --min-api 24 --output "$out/dex" "$out/classes.jar"
           zip -j -q "$out/package.apk" "$out/dex/classes.dex"
