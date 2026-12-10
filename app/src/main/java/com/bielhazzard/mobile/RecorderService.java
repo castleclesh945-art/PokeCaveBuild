@@ -304,11 +304,17 @@ public final class RecorderService extends AccessibilityService {
                 && frameAt > 0L && SystemClock.elapsedRealtime() - frameAt <= 2000L;
     }
 
+    private boolean automationReady() {
+        // Re-enable only after live minimap localization and terrain classification are validated.
+        return false;
+    }
+
     private void beginPlayback() {
         if (mode != Mode.IDLE && mode != Mode.AT_STAND) return;
-        label("Reprodução automática bloqueada: localização por SQM e reconhecimento de terreno ainda não foram validados.");
-        return;
-        // Do not enable raw gesture replay as a substitute for safe navigation.
+        if (!automationReady()) {
+            label("Reprodução automática bloqueada: localização por SQM e reconhecimento de terreno ainda não foram validados.");
+            return;
+        }
         if (!captureIsFresh()) {
             label("Reprodução bloqueada: ative a captura visual e mantenha frames atualizados.");
             return;
