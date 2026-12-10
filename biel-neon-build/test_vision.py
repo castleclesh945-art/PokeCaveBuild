@@ -376,6 +376,32 @@ class VisionTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'Cabeçalho'):
             tracker.crop()
 
+    def test_f8_records_movement_even_if_the_first_map_read_fails(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from navigation import TileMap
+        from pokecave import App
+
+        app=App.__new__(App)
+        app.closing=app.running=app.recording=app.background=False
+        app.worker=None
+        app.target=SimpleNamespace(isActive=True)
+        app.tracker=SimpleNamespace(pos=[0,0])
+        app.route=[]
+        app.tilemap=TileMap()
+        app.prepare_recording_vision=Mock()
+        app.capture_position=Mock(side_effect=[ValueError('Mapa em leitura'),self.scene])
+        app.render,app.remember_tile,app.status=Mock(),Mock(),Mock()
+        app.root=SimpleNamespace(after=Mock())
+        app.toggle_record()
+        self.assertTrue(app.recording)
+        self.assertEqual(app.route,[])
+        app.capture_motion_key(SimpleNamespace(char='d'),True)
+        app.capture_motion_key(SimpleNamespace(char='d'),False)
+        self.assertEqual([event[1:] for event in app.motion_events],[('d',True),('d',False)])
+        self.assertTrue(app.poll_recording())
+        self.assertEqual(app.route[0]['position'],[0,0])
+
     def test_first_f8_configures_the_selected_client_without_opening_settings(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
