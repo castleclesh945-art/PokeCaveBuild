@@ -1,0 +1,54 @@
+package com.bielhazzard.mobile.nav;
+
+/**
+ * Estimates how map artwork moves inside the fixed minimap viewport.
+ *
+ * The player marker/cross is expected to remain near the viewport center while
+ * the map scrolls underneath it. The returned dx/dy describe the observed
+ * artwork displacement in minimap-crop pixels (not SQMs). A calibration step
+ * and stable landmark validation are required before converting this to tiles.
+ */
+public final class MinimapMotionEstimator {
+    private MinimapMotionEstimator() { }
+
+    public static Estimate estimate(MinimapRegion.Crop previous,
+                                     MinimapRegion.Crop current) {
+        if (previous == null || current == null
+                || previous.width != current.width
+                || previous.height != current.height) return Estimate.invalid();
+        try {
+            // BlockMotionEstimator reports where previous content is found in
+            // the current image; negate it to report the artwork's movement.
+            BlockMotionEstimator.Estimate match = BlockMotionEstimator.estimate(
+                    previous.grayscale, current.grayscale,
+                    previous.width, previous.height, 8, 4);
+            if (!match.valid) return Estimate.invalid();
+            return new Estimate(true, -match.dx, -match.dy,
+                    match.confidence, match.meanError, match.matchedBlocks);
+        } catch (IllegalArgumentException invalidCrop) {
+            return Estimate.invalid();
+        }
+    }
+
+    public static final class Estimate {
+        public final boolean valid;
+        /** Observed map-artwork displacement in minimap pixels. */
+        public final int mapDxPixels, mapDyPixels, matchedBlocks;
+        public final double confidence, meanError;
+
+        private Estimate(boolean valid, int dx, int dy, double confidence,
+                         double meanError, int matchedBlocks) {
+            this.valid = valid;
+            this.mapDxPixels = dx;
+            this.mapDyPixels = dy;
+            this.confidence = confidence;
+            this.meanError = meanError;
+            this.matchedBlocks = matchedBlocks;
+        }
+
+        private static Estimate invalid() {
+            return new Estimate(false, 0, 0, 0,
+                    Double.POSITIVE_INFINITY, 0);
+        }
+    }
+}
