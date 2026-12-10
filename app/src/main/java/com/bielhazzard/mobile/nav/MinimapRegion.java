@@ -15,6 +15,8 @@ public final class MinimapRegion {
     private static final float BOTTOM_FRACTION = 0.315f;
     private static final float INNER_MARGIN = 0.06f;
     private static final float CENTER_MASK = 0.24f;
+    private static final int TEXTURE_BLOCK = 8;
+    private static final int MIN_TEXTURED_BLOCKS = 3;
 
     private MinimapRegion() { }
 
@@ -52,7 +54,29 @@ public final class MinimapRegion {
                 pixels[y * cropWidth + x] = 0;
             }
         }
+        // A geometric crop alone is not evidence that the minimap is present.
+        // Reject blank/flat UI regions so the overlay cannot report a false
+        // minimap candidate when the game is loading, covered, or not visible.
+        if (countTexturedBlocks(pixels, cropWidth, cropHeight) < MIN_TEXTURED_BLOCKS) return null;
         return new Crop(pixels, cropWidth, cropHeight, left, top);
+    }
+
+    private static int countTexturedBlocks(byte[] pixels, int width, int height) {
+        int textured = 0;
+        for (int top = 0; top + TEXTURE_BLOCK <= height; top += TEXTURE_BLOCK) {
+            for (int left = 0; left + TEXTURE_BLOCK <= width; left += TEXTURE_BLOCK) {
+                int min = 255, max = 0;
+                for (int y = 0; y < TEXTURE_BLOCK; y += 2) {
+                    for (int x = 0; x < TEXTURE_BLOCK; x += 2) {
+                        int value = pixels[(top + y) * width + left + x] & 255;
+                        min = Math.min(min, value);
+                        max = Math.max(max, value);
+                    }
+                }
+                if (max - min >= 8) textured++;
+            }
+        }
+        return textured;
     }
 
     public static final class Crop {
