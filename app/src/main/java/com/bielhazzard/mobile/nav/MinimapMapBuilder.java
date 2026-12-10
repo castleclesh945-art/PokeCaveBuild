@@ -53,6 +53,11 @@ public final class MinimapMapBuilder {
         return true;
     }
 
+    synchronized void clear() {
+        map.clear();
+        acceptedObservations = rejectedObservations = conflicts = 0;
+    }
+
     public GridMap map() { return map; }
     public int acceptedObservations() { return acceptedObservations; }
     public int rejectedObservations() { return rejectedObservations; }

@@ -11,6 +11,7 @@ public final class MinimapPositionTracker {
     private double playerPixelX, playerPixelY;
     private int sqmX, sqmY;
     private long lastTimestampNanos;
+    private boolean continuityLost;
 
     public MinimapPositionTracker(MinimapScaleCalibration calibration) {
         if (calibration == null) throw new IllegalArgumentException("calibration");
@@ -19,25 +20,27 @@ public final class MinimapPositionTracker {
 
     public boolean update(int mapDxPixels, int mapDyPixels, double confidence,
                           int matchedBlocks, long timestampNanos) {
-        if (!calibration.isReady() || !Double.isFinite(confidence) || confidence < 0.70 || confidence > 1.0 || matchedBlocks < 3
+        if (continuityLost || !calibration.isReady() || !Double.isFinite(confidence) || confidence < 0.70 || confidence > 1.0 || matchedBlocks < 3
                 || timestampNanos <= lastTimestampNanos
                 || mapDxPixels < -80 || mapDxPixels > 80
                 || mapDyPixels < -80 || mapDyPixels > 80) {
+            invalidate();
             return false;
         }
-        // A long gap breaks continuity: discard this displacement, but advance
-        // the time baseline so the next consecutive pair can reacquire tracking.
-        // Keeping the old timestamp would reject every later frame forever.
+        // Consecutive frame matches cannot recover displacement missed during a gap.
         if (lastTimestampNanos != 0
                 && timestampNanos - lastTimestampNanos > 2_000_000_000L) {
-            lastTimestampNanos = timestampNanos;
+            invalidate();
             return false;
         }
         double nextX = playerPixelX - mapDxPixels;
         double nextY = playerPixelY - mapDyPixels;
         int nextSqmX = (int)Math.round(nextX / calibration.pixelsPerSqmX());
         int nextSqmY = (int)Math.round(nextY / calibration.pixelsPerSqmY());
-        if (Math.abs(nextSqmX - sqmX) > 12 || Math.abs(nextSqmY - sqmY) > 12) return false;
+        if (Math.abs((long) nextSqmX - sqmX) > 12 || Math.abs((long) nextSqmY - sqmY) > 12) {
+            invalidate();
+            return false;
+        }
         playerPixelX = nextX;
         playerPixelY = nextY;
         sqmX = nextSqmX;
@@ -50,7 +53,12 @@ public final class MinimapPositionTracker {
     public int y() { return sqmY; }
     public long lastTimestampNanos() { return lastTimestampNanos; }
 
+    public void invalidate() {
+        if (lastTimestampNanos != 0) continuityLost = true;
+    }
+
     public void reset() {
+        continuityLost = false;
         playerPixelX = playerPixelY = 0;
         sqmX = sqmY = 0;
         lastTimestampNanos = 0;

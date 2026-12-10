@@ -1,6 +1,8 @@
 package com.bielhazzard.mobile;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.media.projection.MediaProjectionConfig;
 import android.content.Context;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
@@ -29,7 +31,7 @@ public final class MainActivity extends Activity {
     private static final int IMPORT_HUNT = 10, EXPORT_HUNT = 11, CAPTURE_SCREEN = 12;
     private Hunts hunts;
     private Spinner savedHunts;
-    private Button exportButton;
+    private Button exportButton, renameButton, deleteButton;
     private EditText name;
     private String pendingExport;
     private List<Hunts.Entry> entries = new ArrayList<>();
@@ -49,7 +51,7 @@ public final class MainActivity extends Activity {
         TextView title = label("Biel Hazzard Mobile", 28);
         title.setTextColor(0xff63d8ff);
         page.addView(title);
-        TextView limitation = label("AVISO: esta versão grava e reproduz gestos. Ainda não reconhece o minimapa, a posição do personagem, paredes, obstáculos ou Stands. Use somente com supervisão; não é uma CaveBot autônoma.", 14);
+        TextView limitation = label("Versão de diagnóstico. Você pode gravar hunts e testar a captura da tela. A navegação automática está bloqueada até a validação da posição e do terreno.", 14);
         limitation.setTextColor(0xffffc66d);
         page.addView(limitation);
         page.addView(label("Minhas hunts", 19));
@@ -57,6 +59,8 @@ public final class MainActivity extends Activity {
         page.addView(savedHunts);
         addButton(page, "Importar hunt", v -> openImport());
         exportButton = addButton(page, "Exportar hunt selecionada", v -> openExport());
+        renameButton = addButton(page, "Renomear hunt", v -> renameHunt());
+        deleteButton = addButton(page, "Excluir hunt", v -> deleteHunt());
 
         name = new EditText(this);
         name.setSingleLine(true);
@@ -103,7 +107,10 @@ public final class MainActivity extends Activity {
 
     private void requestScreenCapture() {
         MediaProjectionManager manager = (MediaProjectionManager)getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-        startActivityForResult(manager.createScreenCaptureIntent(), CAPTURE_SCREEN);
+        Intent consent = Build.VERSION.SDK_INT >= 34
+                ? manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                : manager.createScreenCaptureIntent();
+        startActivityForResult(consent, CAPTURE_SCREEN);
     }
 
     private void startScreenCapture(int resultCode, Intent permissionData) {
@@ -132,12 +139,54 @@ public final class MainActivity extends Activity {
         savedHunts.setAdapter(adapter);
         savedHunts.setSelection(selected, false);
         exportButton.setEnabled(!entries.isEmpty());
+        renameButton.setEnabled(!entries.isEmpty());
+        deleteButton.setEnabled(!entries.isEmpty());
         savedHunts.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long ignored) {
                 if (position < entries.size()) hunts.select(entries.get(position).id);
             }
             @Override public void onNothingSelected(AdapterView<?> parent) { }
         });
+    }
+
+    private Hunts.Entry selectedEntry() {
+        int index = savedHunts.getSelectedItemPosition();
+        return index >= 0 && index < entries.size() ? entries.get(index) : null;
+    }
+
+    private void renameHunt() {
+        Hunts.Entry entry = selectedEntry();
+        if (entry == null) return;
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});
+        input.setText(entry.name);
+        new AlertDialog.Builder(this).setTitle("Renomear hunt").setView(input)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Salvar", (dialog, button) -> {
+                    try {
+                        hunts.rename(entry.id, input.getText().toString());
+                        refreshHunts();
+                    } catch (Exception error) {
+                        notice("Não foi possível renomear a hunt.");
+                    }
+                }).show();
+    }
+
+    private void deleteHunt() {
+        Hunts.Entry entry = selectedEntry();
+        if (entry == null) return;
+        new AlertDialog.Builder(this).setTitle("Excluir hunt")
+                .setMessage("Excluir “" + entry.name + "”?")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Excluir", (dialog, button) -> {
+                    try {
+                        hunts.delete(entry.id);
+                        refreshHunts();
+                    } catch (Exception error) {
+                        notice("Não foi possível excluir a hunt.");
+                    }
+                }).show();
     }
 
     private void openImport() {
@@ -148,9 +197,8 @@ public final class MainActivity extends Activity {
     }
 
     private void openExport() {
-        int position = savedHunts.getSelectedItemPosition();
-        if (position < 0 || position >= entries.size()) return;
-        Hunts.Entry entry = entries.get(position);
+        Hunts.Entry entry = selectedEntry();
+        if (entry == null) return;
         pendingExport = entry.id;
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.setType("application/json");

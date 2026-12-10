@@ -84,7 +84,7 @@ public final class RecorderService extends AccessibilityService {
         stand = button(buttons, "Stand", v -> markStand());
         play = button(buttons, "Rodar", v -> beginPlayback());
         stop = button(buttons, "Parar", v -> finish("Parado."));
-        button(buttons, "�", v -> { finish("Parado."); removeControls(); });
+        button(buttons, "Fechar", v -> { finish("Parado."); removeControls(); });
         controls.addView(buttons);
         status = new TextView(this);
         status.setTextColor(0xffb9e6ff);
@@ -143,7 +143,7 @@ public final class RecorderService extends AccessibilityService {
         String visual = ScreenCaptureService.captureStatus;
         if (frame != null) visual += " · tela " + frame.width + "x" + frame.height;
         if (frame != null && !captureIsFresh()) visual += " · frames desatualizados";
-        if (frame != null && frame.minimapCandidate != null) visual += " · minimapa isolado";
+        if (frame != null && frame.minimapCandidate != null) visual += " · recorte experimental do minimapa";
         if (motion != null) {
             if (!snapshotIsFresh(motion.timestampNanos)) {
                 visual += " · movimento geral desatualizado";
@@ -224,13 +224,13 @@ public final class RecorderService extends AccessibilityService {
         controls = null;
         windows.addView(capture, captureParams);
         createControls();
-        label("Gravando � solte o dedo antes do pr�ximo gesto.");
+        label("Gravando. Solte o dedo antes do próximo gesto.");
     }
 
     private boolean recordTouch(MotionEvent event) {
         if (mode != Mode.RECORDING || sending) return true;
         if (!inTarget(draft) || !layoutMatches(draft)) {
-            finish("Grava��o encerrada: o jogo saiu da tela ou girou.");
+            finish("Gravação encerrada: o jogo saiu da tela ou girou.");
             return true;
         }
         switch (event.getActionMasked()) {
@@ -281,7 +281,7 @@ public final class RecorderService extends AccessibilityService {
         main.postDelayed(() -> {
             if (epoch != run || mode != Mode.RECORDING) return;
             if (!inTarget(draft) || !layoutMatches(draft)) {
-                finish("Grava��o encerrada: o jogo saiu da tela ou girou.");
+                finish("Gravação encerrada: o jogo saiu da tela ou girou.");
                 return;
             }
             inject(step, run, () -> {
@@ -341,7 +341,7 @@ public final class RecorderService extends AccessibilityService {
             return;
         }
         if (!layoutMatches(route)) {
-            label("Use a orienta��o e a resolu��o da grava��o.");
+            label("Use a orientação e a resolução da gravação.");
             return;
         }
         if (mode == Mode.IDLE) cursor = 0;
@@ -355,7 +355,7 @@ public final class RecorderService extends AccessibilityService {
         if (epoch != run || mode != Mode.PLAYING) return;
         if (cursor >= route.steps.size()) {
             if (!getSharedPreferences("settings", MODE_PRIVATE).getBoolean("loop", false)) {
-                finish("Rota conclu�da.");
+                finish("Rota concluída.");
                 return;
             }
             cursor = 0;
@@ -376,7 +376,7 @@ public final class RecorderService extends AccessibilityService {
             cursor++;
             if (step.duration == 0) {
                 mode = Mode.AT_STAND;
-                label("Stand � confirme a posi��o e toque em Continuar.");
+                label("Stand detectado na gravação. Confirme a posição e toque em Continuar.");
                 return;
             }
             inject(step, run, () -> next(run));
@@ -442,10 +442,10 @@ public final class RecorderService extends AccessibilityService {
         }
     }
 
-    @Override public void onInterrupt() { finish("Servi�o interrompido."); }
+    @Override public void onInterrupt() { finish("Serviço interrompido."); }
     @Override public void onDestroy() {
         if (connected == this) connected = null;
-        finish("Servi�o desligado.");
+        finish("Serviço desligado.");
         removeControls();
         super.onDestroy();
     }

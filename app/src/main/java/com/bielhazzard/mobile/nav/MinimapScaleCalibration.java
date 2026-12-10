@@ -18,11 +18,11 @@ public final class MinimapScaleCalibration {
         double scaleX = 0.0, scaleY = 0.0;
         if (playerSqmDx != 0) {
             scaleX = Math.abs(mapDxPixels / (double) playerSqmDx);
-            if (scaleX < 0.5 || scaleX > 40.0) return false;
+            if (!validSample(mapDxPixels, playerSqmDx, scaleX, pixelsPerSqmX)) return false;
         } else if (mapDxPixels < -2 || mapDxPixels > 2) return false;
         if (playerSqmDy != 0) {
             scaleY = Math.abs(mapDyPixels / (double) playerSqmDy);
-            if (scaleY < 0.5 || scaleY > 40.0) return false;
+            if (!validSample(mapDyPixels, playerSqmDy, scaleY, pixelsPerSqmY)) return false;
         } else if (mapDyPixels < -2 || mapDyPixels > 2) return false;
 
         if (playerSqmDx != 0)
@@ -32,8 +32,12 @@ public final class MinimapScaleCalibration {
         return true;
     }
 
+    private static boolean validSample(int scroll, int step, double scale, double previous) {
+        return (long) scroll * step < 0 && scale >= 0.5 && scale <= 40.0
+                && (previous == 0 || Math.abs(previous - scale) / previous <= 0.35);
+    }
+
     private static double blend(double oldValue, double sample) {
-        if (Math.abs(oldValue - sample) / oldValue > 0.35) return oldValue;
         return oldValue * 0.75 + sample * 0.25;
     }
 

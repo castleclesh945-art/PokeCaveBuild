@@ -75,11 +75,30 @@ final class Hunts {
         JSONObject document = new JSONObject().put("format", "BielHazzardAndroidHunt")
                 .put("version", 1).put("name", cleaned).put("created", now)
                 .put("route", new JSONObject(route.encode()));
-        byte[] data = document.toString().getBytes(StandardCharsets.UTF_8);
-        if (data.length > MAX_BYTES) throw new IOException("Hunt muito grande.");
         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Não foi possível salvar as hunts.");
         String id = UUID.randomUUID().toString();
-        AtomicFile file = new AtomicFile(new File(directory, id + ".json"));
+        write(id, document);
+        select(id);
+        return cleaned;
+    }
+
+    void rename(String id, String name) throws Exception {
+        String cleaned = name.trim();
+        if (cleaned.isEmpty() || cleaned.length() > 80) throw new IOException("Nome de hunt inválido.");
+        write(id, document(id).put("name", cleaned));
+    }
+
+    void delete(String id) throws IOException {
+        File path = entryPath(id);
+        new AtomicFile(path).delete();
+        if (path.exists()) throw new IOException("Não foi possível excluir a hunt.");
+        if (id.equals(selectedId())) select("");
+    }
+
+    private void write(String id, JSONObject document) throws IOException {
+        byte[] data = document.toString().getBytes(StandardCharsets.UTF_8);
+        if (data.length > MAX_BYTES) throw new IOException("Hunt muito grande.");
+        AtomicFile file = new AtomicFile(entryPath(id));
         FileOutputStream output = file.startWrite();
         try {
             output.write(data);
@@ -88,8 +107,6 @@ final class Hunts {
             file.failWrite(output);
             throw error;
         }
-        select(id);
-        return cleaned;
     }
 
     byte[] exportEntry(String id) throws Exception {
@@ -111,9 +128,13 @@ final class Hunts {
         throw new IOException("Escolha um arquivo de hunt do Biel Hazzard Mobile.");
     }
 
-    private JSONObject document(String id) throws Exception {
+    private File entryPath(String id) throws IOException {
         if (!id.matches("[0-9a-f-]{36}")) throw new IOException("Hunt inválida.");
-        File path = new File(directory, id + ".json");
+        return new File(directory, id + ".json");
+    }
+
+    private JSONObject document(String id) throws Exception {
+        File path = entryPath(id);
         if (path.length() > MAX_BYTES) throw new IOException("Arquivo muito grande.");
         return new JSONObject(new String(new AtomicFile(path).readFully(), StandardCharsets.UTF_8));
     }

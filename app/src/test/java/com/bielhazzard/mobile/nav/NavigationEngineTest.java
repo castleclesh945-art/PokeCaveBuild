@@ -228,6 +228,10 @@ public final class NavigationEngineTest {
         check(calibration.addSample(0,-9,0,3,.95,8),
                 "controlled vertical movement calibrates vertical scale");
         check(calibration.isReady(),"both calibrated axes enable tile conversion");
+        check(!calibration.addSample(6,0,2,0,.95,8),
+                "calibration rejects artwork that scrolls in the player's direction");
+        check(!calibration.addSample(-12,-24,4,3,.95,8),
+                "calibration rejects a contradictory axis for the whole sample");
         int[] player = calibration.toPlayerSqm(6,9,.95,8);
         check(player != null && player[0] == -2 && player[1] == -3,
                 "player SQM direction is opposite to minimap artwork scroll");
@@ -253,12 +257,12 @@ public final class NavigationEngineTest {
         check(tracker.x()==1,"rejected sample preserves last known position");
         check(!tracker.update(0,0,.95,8,4_000_000_000L),
                 "long sampling gap requires relocalization");
-        check(tracker.lastTimestampNanos()==4_000_000_000L,
-                "long gap advances the continuity baseline without moving the player");
-        check(tracker.update(-3,0,.95,8,4_100_000_000L),
-                "tracking can reacquire on the next consecutive frame after a gap");
-        check(tracker.x()==2,
-                "reacquired tracking resumes from the last accepted relative position");
+        check(tracker.lastTimestampNanos()==1_000_000_000L,
+                "gap preserves the timestamp of the last trusted position");
+        check(!tracker.update(-3,0,.95,8,4_100_000_000L),
+                "consecutive frames cannot automatically restore position after a loss");
+        check(tracker.x()==1, "uncertain position preserves the last trusted coordinates");
+        tracker.reset();
         check(!tracker.update(100,0,.95,8,4_200_000_000L),
                 "implausibly large map jump is rejected");
         check(!tracker.update(Integer.MIN_VALUE,0,.95,8,4_300_000_000L),
@@ -334,6 +338,11 @@ public final class NavigationEngineTest {
         pipeline.invalidatePosition();
         check(!pipeline.observeTile(1,0,GridMap.FREE,.99),
                 "stale localization blocks further map observations");
+        check(!pipeline.update(a,b,1_100_000_000L).accepted,
+                "motion cannot restore a lost position anchor");
+        pipeline.resetPosition();
+        check(pipeline.map().terrain(31,32)==GridMap.UNKNOWN,
+                "a new origin discards terrain tied to the old origin");
     }
 
     private static void check(boolean value,String message) {

@@ -14,6 +14,7 @@ public final class MinimapMotionEstimator {
     public static Estimate estimate(MinimapRegion.Crop previous,
                                      MinimapRegion.Crop current) {
         if (previous == null || current == null
+                || previous.left != current.left || previous.top != current.top
                 || previous.width != current.width
                 || previous.height != current.height) return Estimate.invalid();
         try {

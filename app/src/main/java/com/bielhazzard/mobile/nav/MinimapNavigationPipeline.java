@@ -27,10 +27,10 @@ public final class MinimapNavigationPipeline {
         if (!motion.valid || !position.update(motion.mapDxPixels,
                 motion.mapDyPixels, motion.confidence,
                 motion.matchedBlocks, timestampNanos)) {
-            positionFresh = false;
+            invalidatePosition();
             return new Update(false, position.x(), position.y(),
                     motion.valid ? motion.confidence : 0.0,
-                    "Leitura do minimapa inválida ou sem calibração.");
+                    "Posição sem referência confiável.");
         }
         positionFresh = true;
         return new Update(true, position.x(), position.y(), motion.confidence,
@@ -48,9 +48,13 @@ public final class MinimapNavigationPipeline {
                 position.y() + offsetY, terrain, confidence);
     }
 
-    public synchronized void invalidatePosition() { positionFresh = false; }
+    public synchronized void invalidatePosition() {
+        position.invalidate();
+        positionFresh = false;
+    }
     public synchronized void resetPosition() {
         position.reset();
+        mapBuilder.clear();
         positionFresh = false;
     }
     public synchronized boolean hasFreshPosition() { return positionFresh; }

@@ -40,7 +40,6 @@ public final class ScreenCaptureService extends Service {
     public static volatile MinimapMotionSnapshot latestMinimapMotion;
     public static volatile String captureStatus = "Captura desligada";
     public static volatile long latestFrameAtMillis;
-    private Frame previousFrame;
     private Frame previousMotionFrame;
     private long lastMotionAt;
     private HandlerThread worker;
@@ -49,13 +48,15 @@ public final class ScreenCaptureService extends Service {
     private MediaProjection.Callback projectionCallback;
     private VirtualDisplay display;
     private ImageReader reader;
-    private int captureWidth, captureHeight, captureDensity;
+    private int captureWidth, captureHeight, captureDensity, captureRotation;
     private DisplayManager displayManager;
     private DisplayManager.DisplayListener displayListener;
     private final Runnable firstFrameTimeout = () -> {
-        if (latestFrame == null && projection != null) {
-            captureStatus = "Captura sem frames: confira se o Android manteve a autorização.";
-            Log.w("BielScreenCapture", "Nenhum frame válido recebido após iniciar a captura.");
+        synchronized (ScreenCaptureService.this) {
+            if (latestFrame == null && projection != null) {
+                captureStatus = "Captura sem quadros. Confira a autorização do Android.";
+                Log.w("BielScreenCapture", "Nenhum quadro válido recebido após iniciar a captura.");
+            }
         }
     };
 
@@ -67,7 +68,7 @@ public final class ScreenCaptureService extends Service {
         createChannel();
     }
 
-    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+    @Override public synchronized int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || !intent.hasExtra("resultCode") || !intent.hasExtra("projectionData")) {
             stopSelf();
             return START_NOT_STICKY;
@@ -82,13 +83,6 @@ public final class ScreenCaptureService extends Service {
         // Release any prior session before accepting a fresh user consent result.
         releaseProjectionSession();
         // A new MediaProjection session must never reuse a previous frame pair.
-        latestFrame = null;
-        latestMotion = null;
-        latestMinimapMotion = null;
-        latestFrameAtMillis = 0L;
-        previousFrame = null;
-        previousMotionFrame = null;
-        lastMotionAt = 0L;
         try {
             int resultCode = intent.getIntExtra("resultCode", 0);
             Intent data;
@@ -103,8 +97,12 @@ public final class ScreenCaptureService extends Service {
             if (projection == null) throw new IllegalStateException("Permissão de captura não concedida.");
             projectionCallback = new MediaProjection.Callback() {
                 @Override public void onStop() {
-                    captureStatus = "Captura interrompida pelo Android.";
-                    stopSelf();
+                    synchronized (ScreenCaptureService.this) {
+                        if (projectionCallback != this) return;
+                        releaseProjectionSession();
+                        captureStatus = "Captura interrompida pelo Android.";
+                        stopSelf(startId);
+                    }
                 }
             };
             projection.registerCallback(projectionCallback, handler);
@@ -126,6 +124,7 @@ public final class ScreenCaptureService extends Service {
         captureWidth = metrics.widthPixels;
         captureHeight = metrics.heightPixels;
         captureDensity = metrics.densityDpi;
+        captureRotation = readDisplayRotation();
         if (captureWidth <= 0 || captureHeight <= 0 || captureDensity <= 0) {
             throw new IllegalStateException("Dimensões da tela inválidas.");
         }
@@ -143,54 +142,65 @@ public final class ScreenCaptureService extends Service {
         return metrics;
     }
 
+    private int readDisplayRotation() {
+        WindowManager wm = (WindowManager)getSystemService(WINDOW_SERVICE);
+        return wm.getDefaultDisplay().getRotation();
+    }
+
     private ImageReader createReader(int width, int height) {
         ImageReader next = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
-        next.setOnImageAvailableListener(source -> {
-            Image image = null;
-            try {
-                // Ignore callbacks queued by a reader that has already been replaced.
-                if (source != reader) return;
-                image = source.acquireLatestImage();
-                if (image == null) return;
-                Frame frame = convert(image);
-                if (frame != null) {
-                    latestFrame = frame;
-                    latestFrameAtMillis = android.os.SystemClock.elapsedRealtime();
-                    handler.removeCallbacks(firstFrameTimeout);
-                    captureStatus = "Captura ativa";
-                    boolean sameGeometry = previousMotionFrame != null
-                            && previousMotionFrame.width == frame.width
-                            && previousMotionFrame.height == frame.height;
-                    if (previousMotionFrame != null && !sameGeometry) {
-                        latestMotion = null;
-                        latestMinimapMotion = null;
-                        previousMotionFrame = frame;
-                        lastMotionAt = frame.timestampNanos;
-                    } else if (sameGeometry
-                            && frame.timestampNanos - lastMotionAt >= 500_000_000L) {
-                        BlockMotionEstimator.Estimate estimate = BlockMotionEstimator.estimate(
-                                previousMotionFrame.grayscale, frame.grayscale,
-                                frame.width, frame.height, 16, 4);
-                        latestMotion = new MotionSnapshot(estimate, frame.timestampNanos);
-                        MinimapMotionEstimator.Estimate minimapEstimate =
-                                MinimapMotionEstimator.estimate(previousMotionFrame.minimapCandidate,
-                                        frame.minimapCandidate);
-                        latestMinimapMotion = new MinimapMotionSnapshot(minimapEstimate, frame.timestampNanos);
-                        previousMotionFrame = frame;
-                        lastMotionAt = frame.timestampNanos;
-                    } else if (previousMotionFrame == null) {
-                        previousMotionFrame = frame;
-                        lastMotionAt = frame.timestampNanos;
-                    }
-                    previousFrame = frame;
-                }
-            } catch (RuntimeException error) {
-                Log.w("BielScreenCapture", "Frame descartado durante atualização da captura.", error);
-            } finally {
-                if (image != null) image.close();
-            }
-        }, handler);
+        next.setOnImageAvailableListener(this::onImageAvailable, handler);
         return next;
+    }
+
+    private synchronized void onImageAvailable(ImageReader source) {
+        Image image = null;
+        try {
+            // Ignore callbacks queued by a reader that has already been replaced.
+            if (source != reader) return;
+            if (readDisplayRotation() != captureRotation) {
+                refreshCaptureDisplay();
+                return;
+            }
+            image = source.acquireLatestImage();
+            if (image == null) return;
+            Frame frame = convert(image);
+            if (frame == null) {
+                invalidateFrames();
+                captureStatus = "Quadro inválido. Aguardando nova leitura.";
+            } else {
+                latestFrame = frame;
+                latestFrameAtMillis = android.os.SystemClock.elapsedRealtime();
+                handler.removeCallbacks(firstFrameTimeout);
+                captureStatus = "Captura ativa";
+                if (previousMotionFrame == null
+                        || previousMotionFrame.width != frame.width
+                        || previousMotionFrame.height != frame.height
+                        || frame.timestampNanos - lastMotionAt > 2_000_000_000L) {
+                    latestMotion = null;
+                    latestMinimapMotion = null;
+                    previousMotionFrame = frame;
+                    lastMotionAt = frame.timestampNanos;
+                } else if (frame.timestampNanos - lastMotionAt >= 500_000_000L) {
+                    BlockMotionEstimator.Estimate estimate = BlockMotionEstimator.estimate(
+                            previousMotionFrame.grayscale, frame.grayscale,
+                            frame.width, frame.height, 16, 4);
+                    latestMotion = new MotionSnapshot(estimate, frame.timestampNanos);
+                    MinimapMotionEstimator.Estimate minimapEstimate =
+                            MinimapMotionEstimator.estimate(previousMotionFrame.minimapCandidate,
+                                    frame.minimapCandidate);
+                    latestMinimapMotion = new MinimapMotionSnapshot(minimapEstimate, frame.timestampNanos);
+                    previousMotionFrame = frame;
+                    lastMotionAt = frame.timestampNanos;
+                }
+            }
+        } catch (RuntimeException error) {
+            invalidateFrames();
+            captureStatus = "Falha ao ler a captura. Aguardando nova leitura.";
+            Log.w("BielScreenCapture", "Frame descartado durante atualização da captura.", error);
+        } finally {
+            if (image != null) image.close();
+        }
     }
 
     private void registerDisplayListener() {
@@ -200,29 +210,30 @@ public final class ScreenCaptureService extends Service {
             @Override public void onDisplayAdded(int displayId) { }
             @Override public void onDisplayRemoved(int displayId) { }
             @Override public void onDisplayChanged(int displayId) {
-                if (displayId == 0 && handler != null) handler.post(() -> refreshCaptureDisplay());
+                if (displayId == android.view.Display.DEFAULT_DISPLAY) refreshCaptureDisplay();
             }
         };
         displayManager.registerDisplayListener(displayListener, handler);
     }
 
-    private void refreshCaptureDisplay() {
+    private synchronized void refreshCaptureDisplay() {
         if (projection == null || display == null || reader == null) return;
         DisplayMetrics metrics = readDisplayMetrics();
         int width = metrics.widthPixels, height = metrics.heightPixels, density = metrics.densityDpi;
-        if (width <= 0 || height <= 0 || density <= 0
-                || (width == captureWidth && height == captureHeight && density == captureDensity)) return;
+        int rotation = readDisplayRotation();
+        if (width <= 0 || height <= 0 || density <= 0) {
+            releaseProjectionSession();
+            captureStatus = "Dimensões da tela inválidas.";
+            stopSelf();
+            return;
+        }
+        if (width == captureWidth && height == captureHeight
+                && density == captureDensity && rotation == captureRotation) return;
         ImageReader replacement = null;
         try {
             // Clear all motion history: frames from different geometries must never be matched.
             captureStatus = "Atualizando captura após mudança de tela...";
-            latestFrame = null;
-            latestMotion = null;
-            latestMinimapMotion = null;
-            latestFrameAtMillis = 0L;
-            previousFrame = null;
-            previousMotionFrame = null;
-            lastMotionAt = 0L;
+            invalidateFrames();
             replacement = createReader(width, height);
             ImageReader oldReader = reader;
             display.resize(width, height, density);
@@ -231,6 +242,7 @@ public final class ScreenCaptureService extends Service {
             captureWidth = width;
             captureHeight = height;
             captureDensity = density;
+            captureRotation = rotation;
             if (oldReader != null) {
                 oldReader.setOnImageAvailableListener(null, null);
                 oldReader.close();
@@ -297,8 +309,18 @@ public final class ScreenCaptureService extends Service {
                 .setOngoing(true).build();
     }
 
+    private void invalidateFrames() {
+        latestFrame = null;
+        latestMotion = null;
+        latestMinimapMotion = null;
+        latestFrameAtMillis = 0L;
+        previousMotionFrame = null;
+        lastMotionAt = 0L;
+    }
+
     private void releaseProjectionSession() {
         if (handler != null) handler.removeCallbacks(firstFrameTimeout);
+        invalidateFrames();
         if (displayManager != null && displayListener != null) {
             try { displayManager.unregisterDisplayListener(displayListener); }
             catch (RuntimeException ignored) { }
@@ -324,17 +346,10 @@ public final class ScreenCaptureService extends Service {
             projection.stop();
             projection = null;
         }
-        previousFrame = null;
-        previousMotionFrame = null;
-        lastMotionAt = 0L;
         captureWidth = captureHeight = captureDensity = 0;
     }
 
-    @Override public void onDestroy() {
-        latestFrame = null;
-        latestMotion = null;
-        latestMinimapMotion = null;
-        latestFrameAtMillis = 0L;
+    @Override public synchronized void onDestroy() {
         captureStatus = "Captura desligada";
         releaseProjectionSession();
         if (worker != null) { worker.quitSafely(); worker = null; }

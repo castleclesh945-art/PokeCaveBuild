@@ -37,11 +37,11 @@ final class Route {
 
     static Route decode(String text) throws JSONException {
         JSONObject data = new JSONObject(text);
-        if (data.getInt("version") != 1) throw new JSONException("Formato de rota incompat�vel");
+        if (data.getInt("version") != 1) throw new JSONException("Formato de rota incompatível");
         Route result = new Route(data.getString("target"), data.getInt("width"), data.getInt("height"), data.getInt("rotation"));
         JSONArray steps = data.getJSONArray("steps");
         if (steps.length() > LIMIT || result.width <= 0 || result.height <= 0 || result.target.isEmpty())
-            throw new JSONException("Rota inv�lida");
+            throw new JSONException("Rota inválida");
         for (int i = 0; i < steps.length(); i++) {
             JSONObject raw = steps.getJSONObject(i);
             long wait = raw.getLong("wait");
@@ -49,12 +49,12 @@ final class Route {
             JSONArray path = raw.getJSONArray("path");
             if (wait < 0 || wait > 120000 || duration < 0 || duration > 8000 || path.length() % 2 != 0
                     || path.length() > 800 || (duration == 0 ? path.length() != 0 : path.length() < 2))
-                throw new JSONException("Gesto inv�lido");
+                throw new JSONException("Gesto inválido");
             float[] coordinates = new float[path.length()];
             for (int j = 0; j < path.length(); j++) {
                 double value = path.getDouble(j);
                 int bound = j % 2 == 0 ? result.width : result.height;
-                if (!(value >= 0 && value < bound)) throw new JSONException("Coordenada inv�lida");
+                if (!(value >= 0 && value < bound)) throw new JSONException("Coordenada inválida");
                 coordinates[j] = (float) value;
             }
             result.steps.add(new Step(wait, duration, coordinates));

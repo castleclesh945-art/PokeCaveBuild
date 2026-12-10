@@ -20,6 +20,11 @@ public final class GridMap {
         // Unknown is the safe default: unseen cells must never be treated as traversable.
         Arrays.fill(this.terrain, (byte) UNKNOWN);
     }
+    void clear() {
+        Arrays.fill(terrain, (byte) UNKNOWN);
+        temporaryBlocks.clear();
+    }
+
     public int width() { return width; }
     public int height() { return height; }
     public boolean contains(int x, int y) { return x >= 0 && y >= 0 && x < width && y < height; }
