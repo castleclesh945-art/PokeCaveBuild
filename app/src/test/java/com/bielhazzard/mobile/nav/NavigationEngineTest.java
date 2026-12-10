@@ -8,7 +8,7 @@ public final class NavigationEngineTest {
     private static int assertions;
     public static void main(String[] args) {
         unknownTerrainIsBlocked(); recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); movingObstacleExpiry();
-        fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll(); minimapScaleCalibration();
+        fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll(); minimapScaleCalibration(); minimapPositionTracking();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
     private static GridMap map(int w,int h) {
@@ -160,6 +160,27 @@ public final class NavigationEngineTest {
                 "player SQM direction is opposite to minimap artwork scroll");
         check(calibration.toPlayerSqm(6,9,.2,8) == null,
                 "low-confidence minimap motion cannot become coordinates");
+    }
+
+    private static void minimapPositionTracking() {
+        MinimapScaleCalibration calibration = new MinimapScaleCalibration();
+        calibration.addSample(-6,0,2,0,.95,8);
+        calibration.addSample(0,-9,0,3,.95,8);
+        MinimapPositionTracker tracker = new MinimapPositionTracker(calibration);
+        check(tracker.update(-3,0,.95,8,1_000_000_000L),
+                "position tracker accepts a reliable partial-SQM displacement");
+        check(tracker.x()==1 && tracker.y()==0,
+                "partial pixel displacement is accumulated into relative SQM position");
+        check(!tracker.update(-3,0,.20,8,1_500_000_000L),
+                "low confidence cannot change player position");
+        check(tracker.x()==1,"rejected sample preserves last known position");
+        check(!tracker.update(0,0,.95,8,4_000_000_000L),
+                "long sampling gap requires relocalization");
+        check(!tracker.update(100,0,.95,8,4_100_000_000L),
+                "implausibly large map jump is rejected");
+        tracker.reset();
+        check(tracker.x()==0 && tracker.y()==0 && tracker.lastTimestampNanos()==0,
+                "manual reset returns tracker to local origin");
     }
     private static void check(boolean value,String message) {
         assertions++; if(!value) throw new AssertionError(message);
