@@ -150,7 +150,7 @@ def match_minimap_offset(previous, current, offsets):
             if min(right-left, bottom-top) < 10:
                 continue
             patch = previous[top:bottom,left:right]
-            if patch.std() >= 5:
+            if cv2.meanStdDev(patch)[1].item() >= 5:
                 patches.append((top,bottom,left,right,patch))
     if not patches:
         return None
@@ -159,7 +159,7 @@ def match_minimap_offset(previous, current, offsets):
         scores = []
         for top,bottom,left,right,patch in patches:
             sample = current[top-dy:bottom-dy,left-dx:right-dx]
-            if sample.std() < 5:
+            if cv2.meanStdDev(sample)[1].item() < 5:
                 continue
             score = float(cv2.matchTemplate(sample, patch, cv2.TM_CCOEFF_NORMED)[0,0])
             if np.isfinite(score):
