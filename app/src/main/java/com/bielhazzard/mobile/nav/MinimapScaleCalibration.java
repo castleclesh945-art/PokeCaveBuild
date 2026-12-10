@@ -11,7 +11,7 @@ public final class MinimapScaleCalibration {
     public boolean addSample(int mapDxPixels, int mapDyPixels,
                              int playerSqmDx, int playerSqmDy,
                              double confidence, int matchedBlocks) {
-        if (confidence < 0.70 || matchedBlocks < 3
+        if (!Double.isFinite(confidence) || confidence < 0.70 || confidence > 1.0 || matchedBlocks < 3
                 || (playerSqmDx == 0 && playerSqmDy == 0)) return false;
         if (playerSqmDx != 0) {
             double scale = Math.abs(mapDxPixels / (double) playerSqmDx);
@@ -38,7 +38,7 @@ public final class MinimapScaleCalibration {
     /** Returns null until both axes have been calibrated and the estimate is reliable. */
     public int[] toPlayerSqm(int mapDxPixels, int mapDyPixels,
                              double confidence, int matchedBlocks) {
-        if (!isReady() || confidence < 0.70 || matchedBlocks < 3) return null;
+        if (!isReady() || !Double.isFinite(confidence) || confidence < 0.70 || confidence > 1.0 || matchedBlocks < 3) return null;
         int dx = (int) Math.round(-mapDxPixels / pixelsPerSqmX);
         int dy = (int) Math.round(-mapDyPixels / pixelsPerSqmY);
         return new int[] { dx, dy };
