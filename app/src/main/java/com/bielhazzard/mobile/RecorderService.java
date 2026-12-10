@@ -34,6 +34,14 @@ public final class RecorderService extends AccessibilityService {
     private WindowManager.LayoutParams captureParams;
     private LinearLayout controls;
     private TextView status;
+    private String statusMessage = "";
+    private final Runnable captureMonitor = new Runnable() {
+        @Override public void run() {
+            if (controls == null || status == null) return;
+            renderStatus();
+            main.postDelayed(this, 1000);
+        }
+    };
     private Button record, stand, play, stop;
     private Hunts hunts;
     private String nextName = "";
@@ -87,6 +95,8 @@ public final class RecorderService extends AccessibilityService {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
         params.gravity = Gravity.TOP | Gravity.END;
         windows.addView(controls, params);
+        main.removeCallbacks(captureMonitor);
+        main.post(captureMonitor);
     }
 
     private Button button(LinearLayout row, String text, View.OnClickListener action) {
@@ -113,12 +123,27 @@ public final class RecorderService extends AccessibilityService {
 
     private void label(String message) {
         if (controls == null) return;
-        status.setText(message);
+        statusMessage = message;
+        renderStatus();
         record.setEnabled(mode == Mode.IDLE);
         stand.setEnabled(mode == Mode.RECORDING);
         play.setEnabled((mode == Mode.IDLE && route != null && route.hasGestures()) || mode == Mode.AT_STAND);
         play.setText(mode == Mode.AT_STAND ? "Continuar" : "Rodar");
         stop.setEnabled(mode != Mode.IDLE);
+    }
+
+    private void renderStatus() {
+        if (status == null) return;
+        ScreenCaptureService.Frame frame = ScreenCaptureService.latestFrame;
+        ScreenCaptureService.MotionSnapshot motion = ScreenCaptureService.latestMotion;
+        String visual = frame == null ? "Captura visual: aguardando autorização"
+                : "Tela: " + frame.width + "x" + frame.height;
+        if (motion != null) {
+            visual += motion.valid ? " · movimento " + motion.dx + "," + motion.dy
+                    + " (conf. " + Math.round(motion.confidence * 100) + "%)"
+                    : " · movimento sem confiança";
+        }
+        status.setText(statusMessage + "\n" + visual);
     }
 
     private String foreground() {
@@ -170,6 +195,7 @@ public final class RecorderService extends AccessibilityService {
         capture.setOnTouchListener((v, event) -> recordTouch(event));
         captureParams = overlay(-1, -1, TOUCH_FLAGS);
         // Put the controls above the capture surface.
+        main.removeCallbacks(captureMonitor);
         windows.removeViewImmediate(controls);
         controls = null;
         windows.addView(capture, captureParams);
