@@ -25,7 +25,7 @@ public final class NavigationEngine {
     public synchronized Decision update(GridMap map, AStarPlanner.Cell observedPosition,
                                         double confidence, long nowMillis) {
         if(map==null) throw new IllegalArgumentException("Map is required");
-        if(confidence<MIN_CONFIDENCE || observedPosition==null) {
+        if(!Double.isFinite(confidence) || confidence<MIN_CONFIDENCE || confidence>1.0 || observedPosition==null) {
             state=State.WAITING_FOR_LOCALIZATION;
             return new Decision(state,null,"Localização incerta: movimento bloqueado.");
         }
