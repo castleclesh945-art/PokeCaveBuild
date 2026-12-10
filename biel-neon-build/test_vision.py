@@ -397,7 +397,8 @@ class VisionTests(unittest.TestCase):
         actions.status = Mock()
         actions.wait_active = Mock(side_effect=[True,True,False])
         actions.replay()
-        actions.input.press.assert_called_once_with('f1',_pause=False)
+        actions.input.keyDown.assert_called_once_with('f1',_pause=False)
+        actions.input.keyUp.assert_called_once_with('f1',_pause=False)
         actions.input.click.assert_called_once_with(130,200,button='left',_pause=False)
         self.assertEqual([call.args[0] for call in actions.wait_active.call_args_list[:2]], [0,.4])
 
