@@ -136,14 +136,25 @@ public final class RecorderService extends AccessibilityService {
         if (status == null) return;
         ScreenCaptureService.Frame frame = ScreenCaptureService.latestFrame;
         ScreenCaptureService.MotionSnapshot motion = ScreenCaptureService.latestMotion;
+        ScreenCaptureService.MinimapMotionSnapshot minimap = ScreenCaptureService.latestMinimapMotion;
         String visual = ScreenCaptureService.captureStatus;
         if (frame != null) visual += " · tela " + frame.width + "x" + frame.height;
-        if (frame != null && frame.minimapCandidate != null) visual += " · região candidata do minimapa isolada";
+        if (frame != null && frame.minimapCandidate != null) visual += " · minimapa isolado";
         if (motion != null) {
-            visual += motion.valid ? " · movimento " + motion.dx + "," + motion.dy
-                    + " (conf. " + Math.round(motion.confidence * 100) + "%)"
-                    : " · movimento sem confiança";
+            visual += motion.valid ? " · tela " + motion.dx + "," + motion.dy
+                    + " (" + Math.round(motion.confidence * 100) + "%)"
+                    : " · movimento geral sem confiança";
         }
+        if (minimap != null) {
+            visual += minimap.valid
+                    ? " · mapa " + minimap.mapDxPixels + "," + minimap.mapDyPixels
+                        + " px (" + Math.round(minimap.confidence * 100) + "%, "
+                        + minimap.matchedBlocks + " blocos)"
+                    : " · minimapa sem correspondência confiável";
+        } else if (frame != null && frame.minimapCandidate == null) {
+            visual += " · layout do minimapa não reconhecido";
+        }
+        visual += " · SQM ainda não calibrado";
         status.setText(statusMessage + "\n" + visual);
     }
 
