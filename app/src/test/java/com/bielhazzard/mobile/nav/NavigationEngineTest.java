@@ -8,7 +8,7 @@ public final class NavigationEngineTest {
     private static int assertions;
     public static void main(String[] args) {
         unknownTerrainIsBlocked(); recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); movingObstacleExpiry();
-        fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll(); minimapScaleCalibration(); minimapPositionTracking();
+        fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll(); minimapScaleCalibration(); minimapPositionTracking(); conservativeMinimapMapping();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
     private static GridMap map(int w,int h) {
@@ -182,6 +182,35 @@ public final class NavigationEngineTest {
         check(tracker.x()==0 && tracker.y()==0 && tracker.lastTimestampNanos()==0,
                 "manual reset returns tracker to local origin");
     }
+
+    private static void conservativeMinimapMapping() {
+        MinimapMapBuilder builder = new MinimapMapBuilder(9, 9, 4, 4);
+        GridMap m = builder.map();
+        check(m.terrain(4,4)==GridMap.UNKNOWN,
+                "unclassified minimap cells remain unknown");
+        check(!builder.observe(0,0,GridMap.FREE,.75),
+                "weak terrain classification is rejected");
+        check(m.terrain(4,4)==GridMap.UNKNOWN,
+                "weak classification cannot make a cell walkable");
+        check(builder.observe(1,0,GridMap.FREE,.96),
+                "high-confidence explicit floor observation is accepted");
+        check(m.isWalkable(5,4,0),
+                "accepted floor observation becomes traversable");
+        check(builder.observe(0,1,GridMap.WALL,.99),
+                "high-confidence explicit wall observation is accepted");
+        check(!m.isWalkable(4,5,0),
+                "observed wall remains blocked");
+        check(!builder.observe(1,0,GridMap.WALL,.99),
+                "conflicting terrain observation is rejected");
+        check(m.terrain(5,4)==GridMap.UNKNOWN,
+                "conflicting observations invalidate rather than guess terrain");
+        check(!builder.observe(20,0,GridMap.FREE,.99),
+                "out-of-bounds terrain observation is rejected");
+        check(builder.acceptedObservations()==2 && builder.rejectedObservations()==3
+                        && builder.conflicts()==1,
+                "map builder exposes accepted, rejected, and conflict counts");
+    }
+
     private static void check(boolean value,String message) {
         assertions++; if(!value) throw new AssertionError(message);
     }
