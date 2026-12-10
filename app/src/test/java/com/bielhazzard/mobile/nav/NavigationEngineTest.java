@@ -8,7 +8,7 @@ public final class NavigationEngineTest {
     private static int assertions;
     public static void main(String[] args) {
         unknownTerrainIsBlocked(); recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); movingObstacleExpiry();
-        fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll(); minimapScaleCalibration(); minimapPositionTracking(); conservativeMinimapMapping();
+        fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll(); minimapScaleCalibration(); minimapPositionTracking(); conservativeMinimapMapping(); minimapNavigationPipeline();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
     private static GridMap map(int w,int h) {
@@ -209,6 +209,42 @@ public final class NavigationEngineTest {
         check(builder.acceptedObservations()==2 && builder.rejectedObservations()==3
                         && builder.conflicts()==1,
                 "map builder exposes accepted, rejected, and conflict counts");
+    }
+
+
+    private static void minimapNavigationPipeline() {
+        MinimapScaleCalibration calibration = new MinimapScaleCalibration();
+        calibration.addSample(-6,0,2,0,.95,8);
+        calibration.addSample(0,-9,0,3,.95,8);
+        MinimapNavigationPipeline pipeline =
+                new MinimapNavigationPipeline(calibration, 64, 64);
+        check(!pipeline.observeTile(0,0,GridMap.FREE,.99),
+                "terrain cannot be mapped before a fresh position update");
+
+        int w=768,h=346;
+        byte[] before=new byte[w*h], after=new byte[w*h];
+        int seed=123;
+        for(int i=0;i<before.length;i++) {
+            seed=(seed*1103515245+12345)&0x7fffffff;
+            before[i]=(byte)(seed>>>16);
+        }
+        for(int y=1;y<h;y++) for(int x=2;x<w;x++)
+            after[y*w+x]=before[(y-1)*w+x-2];
+        MinimapRegion.Crop a=MinimapRegion.isolate(before,w,h);
+        MinimapRegion.Crop b=MinimapRegion.isolate(after,w,h);
+        MinimapNavigationPipeline.Update update =
+                pipeline.update(a,b,1_000_000_000L);
+        check(update.accepted && pipeline.hasFreshPosition(),
+                "valid calibrated minimap scroll updates relative position");
+        check(update.playerX==-1 && update.playerY==0,
+                "pipeline converts artwork scroll into opposite player movement");
+        check(pipeline.observeTile(0,0,GridMap.FREE,.99),
+                "fresh player position anchors explicit terrain observation");
+        check(pipeline.map().isWalkable(31,32,0),
+                "observed player tile is written at tracked relative coordinates");
+        pipeline.invalidatePosition();
+        check(!pipeline.observeTile(1,0,GridMap.FREE,.99),
+                "stale localization blocks further map observations");
     }
 
     private static void check(boolean value,String message) {
