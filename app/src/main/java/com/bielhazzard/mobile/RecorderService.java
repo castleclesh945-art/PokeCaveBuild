@@ -27,6 +27,8 @@ public final class RecorderService extends AccessibilityService {
     private enum Mode { IDLE, RECORDING, PLAYING, AT_STAND }
     private static final int TOUCH_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+    // Safety interlock: recorded screen gestures are not map-aware navigation.
+    // Keep autonomous playback disabled until localization and terrain are validated.
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayList<Float> points = new ArrayList<>();
     private WindowManager windows;
@@ -304,6 +306,9 @@ public final class RecorderService extends AccessibilityService {
 
     private void beginPlayback() {
         if (mode != Mode.IDLE && mode != Mode.AT_STAND) return;
+        label("Reprodução automática bloqueada: localização por SQM e reconhecimento de terreno ainda não foram validados.");
+        return;
+        // Do not enable raw gesture replay as a substitute for safe navigation.
         if (!captureIsFresh()) {
             label("Reprodução bloqueada: ative a captura visual e mantenha frames atualizados.");
             return;
