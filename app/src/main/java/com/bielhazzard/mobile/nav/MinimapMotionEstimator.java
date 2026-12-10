@@ -17,13 +17,13 @@ public final class MinimapMotionEstimator {
                 || previous.width != current.width
                 || previous.height != current.height) return Estimate.invalid();
         try {
-            // BlockMotionEstimator reports where previous content is found in
-            // the current image; negate it to report the artwork's movement.
+            // BlockMotionEstimator searches current at (x + dx, y + dy) for
+            // previous content, which is the artwork's actual scroll direction.
             BlockMotionEstimator.Estimate match = BlockMotionEstimator.estimate(
                     previous.grayscale, current.grayscale,
                     previous.width, previous.height, 8, 4);
             if (!match.valid) return Estimate.invalid();
-            return new Estimate(true, -match.dx, -match.dy,
+            return new Estimate(true, match.dx, match.dy,
                     match.confidence, match.meanError, match.matchedBlocks);
         } catch (IllegalArgumentException invalidCrop) {
             return Estimate.invalid();
