@@ -149,8 +149,23 @@ public final class NavigationEngineTest {
         check(e.valid,"textured minimap frames produce a valid scroll estimate");
         check(e.mapDxPixels==2 && e.mapDyPixels==1,
                 "minimap estimator reports map artwork displacement, not player displacement");
+        
         check(!MinimapMotionEstimator.estimate(a,null).valid,
                 "missing minimap crop cannot invent movement");
+
+        // A compact animated patch is not evidence that the whole map scrolled.
+        byte[] localizedBefore=new byte[w*h], localizedAfter=new byte[w*h];
+        int localSeed=701;
+        for(int y=40;y<104;y++) for(int x=40;x<104;x++) {
+            localSeed=(localSeed*1103515245+12345)&0x7fffffff;
+            localizedBefore[y*w+x]=(byte)(localSeed>>>16);
+        }
+        for(int y=41;y<104;y++) for(int x=42;x<104;x++)
+            localizedAfter[y*w+x]=localizedBefore[(y-1)*w+x-2];
+        MinimapRegion.Crop localA=MinimapRegion.isolate(localizedBefore,w,h);
+        MinimapRegion.Crop localB=MinimapRegion.isolate(localizedAfter,w,h);
+        check(!MinimapMotionEstimator.estimate(localA,localB).valid,
+                "localized animated patch cannot masquerade as whole-map movement");
     }
 
     private static void minimapScaleCalibration() {
