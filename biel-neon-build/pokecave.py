@@ -803,6 +803,9 @@ class App:
      previous_deviation=step if off_segment else None
     else:
      previous_deviation=None
+    if matches and key_held:
+     pyautogui.keyUp(key,_pause=False)
+     key_held=False
     if matches and previous_match:
      tracker.anchor(destination,scene)
      self.remember_tile(destination,scene)
