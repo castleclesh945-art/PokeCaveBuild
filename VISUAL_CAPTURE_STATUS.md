@@ -28,7 +28,9 @@ em SQMs depende de deslocamentos conhecidos no jogo. A posição relativa perde
 validade após lacunas ou leituras inválidas. O núcleo pode restaurar a origem
 anterior quando dois quadros consecutivos confirmam a mesma referência visual
 verificada. Esse fluxo ainda depende de uma fonte de posições conhecidas no
-aplicativo para registrar as referências iniciais.
+aplicativo para registrar as referências iniciais. O serviço MediaProjection
+já entrega os recortes ao núcleo. A leitura ao vivo continua em pixels enquanto
+não houver deslocamentos conhecidos para calibrar a escala em SQMs.
 
 Para ligar a navegação ao jogo é preciso obter capturas reais com a cruz central
 e movimento de distância conhecida, em mais de uma geometria. Para validar

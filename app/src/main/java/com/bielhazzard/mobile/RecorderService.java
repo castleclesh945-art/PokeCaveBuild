@@ -20,6 +20,8 @@ import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import com.bielhazzard.mobile.nav.MinimapMotionEstimator;
 import java.util.ArrayList;
 
 public final class RecorderService extends AccessibilityService {
@@ -139,7 +141,7 @@ public final class RecorderService extends AccessibilityService {
         if (status == null) return;
         ScreenCaptureService.Frame frame = ScreenCaptureService.latestFrame;
         ScreenCaptureService.MotionSnapshot motion = ScreenCaptureService.latestMotion;
-        ScreenCaptureService.MinimapMotionSnapshot minimap = ScreenCaptureService.latestMinimapMotion;
+        ScreenCaptureService.MinimapSnapshot minimap = ScreenCaptureService.latestMinimap;
         String visual = ScreenCaptureService.captureStatus;
         if (frame != null) visual += " · tela " + frame.width + "x" + frame.height;
         if (frame != null && !captureIsFresh()) visual += " · frames desatualizados";
@@ -157,16 +159,18 @@ public final class RecorderService extends AccessibilityService {
             if (!snapshotIsFresh(minimap.timestampNanos)) {
                 visual += " · leitura do minimapa desatualizada";
             } else {
-                visual += minimap.valid
-                        ? " · mapa " + minimap.mapDxPixels + "," + minimap.mapDyPixels
-                            + " px (" + Math.round(minimap.confidence * 100) + "%, "
-                            + minimap.matchedBlocks + " blocos)"
-                        : " · minimapa sem correspondência confiável";
+                MinimapMotionEstimator.Estimate scroll = minimap.update.motion;
+                if (scroll != null && scroll.valid) {
+                    visual += " · mapa " + scroll.mapDxPixels + "," + scroll.mapDyPixels
+                            + " px (" + Math.round(scroll.confidence * 100) + "%)";
+                }
+                if (minimap.update.accepted) {
+                    visual += " · posição relativa " + minimap.update.playerX + ","
+                            + minimap.update.playerY + " SQM";
+                }
+                visual += " · " + minimap.update.message;
             }
-        } else if (frame != null && frame.minimapCandidate == null) {
-            visual += " · layout do minimapa não reconhecido";
         }
-        visual += " · SQM ainda não calibrado";
         status.setText(statusMessage + "\n" + visual);
     }
 

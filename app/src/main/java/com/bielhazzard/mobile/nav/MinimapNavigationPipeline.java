@@ -5,12 +5,13 @@ import java.util.Map;
 
 /**
  * Joins minimap artwork motion, calibrated relative position, and conservative
- * terrain observations. This is a reusable core pipeline; screen-capture
- * wiring and a validated visual terrain classifier are separate requirements.
+ * terrain observations. Position is available only after calibration and a
+ * trustworthy sequence of frames.
  */
 public final class MinimapNavigationPipeline {
     private final MinimapPositionTracker position;
     private final MinimapMapBuilder mapBuilder;
+    private static final long MAX_FRAME_GAP_NANOS = 1_500_000_000L;
     private static final int MAX_LANDMARKS = 32;
     private static final double MAX_LANDMARK_ERROR = 5.0;
     private final Map<AStarPlanner.Cell, MinimapRegion.Crop> landmarks = new LinkedHashMap<>();
@@ -19,6 +20,8 @@ public final class MinimapNavigationPipeline {
     private double confidence;
     private AStarPlanner.Cell pendingLandmark;
     private long pendingLandmarkTime;
+    private MinimapRegion.Crop previousStreamCrop;
+    private long previousStreamTime;
 
     public MinimapNavigationPipeline(MinimapScaleCalibration calibration,
                                      int mapWidth, int mapHeight) {
@@ -26,6 +29,40 @@ public final class MinimapNavigationPipeline {
         this.position = new MinimapPositionTracker(calibration);
         this.mapBuilder = new MinimapMapBuilder(
                 mapWidth, mapHeight, mapWidth / 2, mapHeight / 2);
+    }
+
+    /**
+     * Consumes a capture frame. A missing crop, changed geometry, or a long gap
+     * breaks the chain. The next frame can start a new pair, but cannot restore
+     * the old position without landmark evidence.
+     */
+    public synchronized Update acceptFrame(MinimapRegion.Crop crop, long timestampNanos) {
+        if (timestampNanos <= previousStreamTime) return unavailable(null, "Quadro antigo descartado.");
+        MinimapRegion.Crop previous = previousStreamCrop;
+        long gap = timestampNanos - previousStreamTime;
+        previousStreamCrop = crop;
+        previousStreamTime = timestampNanos;
+        if (crop == null || previous == null || gap > MAX_FRAME_GAP_NANOS
+                || !MinimapMotionEstimator.sameGeometry(previous, crop)) {
+            invalidatePosition();
+            pendingLandmark = null;
+            pendingLandmarkTime = 0;
+            return unavailable(null, crop == null
+                    ? "Minimapa indisponível." : "Aguardando sequência estável do minimapa.");
+        }
+
+        Update result = update(previous, crop, timestampNanos);
+        if (result.accepted || !relocalize(crop, timestampNanos)) return result;
+        return new Update(true, position.x(), position.y(), confidence, result.motion,
+                "Posição recuperada por referência visual.");
+    }
+
+    public synchronized void interruptCapture() {
+        invalidatePosition();
+        previousStreamCrop = null;
+        previousStreamTime = 0;
+        pendingLandmark = null;
+        pendingLandmarkTime = 0;
     }
 
     /** Processes two consecutive minimap crops. Invalid samples disable tile observation. */
@@ -38,15 +75,17 @@ public final class MinimapNavigationPipeline {
                 motion.mapDyPixels, motion.confidence,
                 motion.matchedBlocks, timestampNanos)) {
             invalidatePosition();
-            return new Update(false, position.x(), position.y(),
-                    motion.valid ? motion.confidence : 0.0,
-                    "Posição sem referência confiável.");
+            return unavailable(motion, "Posição sem referência confiável.");
         }
         positionFresh = true;
         latestCrop = current;
         confidence = motion.confidence;
-        return new Update(true, position.x(), position.y(), confidence,
+        return new Update(true, position.x(), position.y(), confidence, motion,
                 "Posição relativa atualizada.");
+    }
+
+    private Update unavailable(MinimapMotionEstimator.Estimate motion, String message) {
+        return new Update(false, position.x(), position.y(), 0, motion, message);
     }
 
     /**
@@ -124,13 +163,10 @@ public final class MinimapNavigationPipeline {
         latestCrop = null;
     }
     public synchronized void resetPosition() {
+        interruptCapture();
         position.reset();
         mapBuilder.clear();
         landmarks.clear();
-        pendingLandmark = null;
-        pendingLandmarkTime = 0;
-        positionFresh = false;
-        latestCrop = null;
     }
     public synchronized boolean hasFreshPosition() { return positionFresh; }
     public synchronized int playerX() { return position.x(); }
@@ -142,13 +178,15 @@ public final class MinimapNavigationPipeline {
         public final boolean accepted;
         public final int playerX, playerY;
         public final double confidence;
+        public final MinimapMotionEstimator.Estimate motion;
         public final String message;
-        private Update(boolean accepted, int playerX, int playerY,
-                       double confidence, String message) {
+        private Update(boolean accepted, int playerX, int playerY, double confidence,
+                       MinimapMotionEstimator.Estimate motion, String message) {
             this.accepted = accepted;
             this.playerX = playerX;
             this.playerY = playerY;
             this.confidence = confidence;
+            this.motion = motion;
             this.message = message;
         }
     }

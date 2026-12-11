@@ -25,7 +25,8 @@ import android.view.WindowManager;
 import java.nio.ByteBuffer;
 import com.bielhazzard.mobile.nav.BlockMotionEstimator;
 import com.bielhazzard.mobile.nav.MinimapRegion;
-import com.bielhazzard.mobile.nav.MinimapMotionEstimator;
+import com.bielhazzard.mobile.nav.MinimapNavigationPipeline;
+import com.bielhazzard.mobile.nav.MinimapScaleCalibration;
 
 /**
  * User-consented, on-device screen capture. Frames are downsampled to grayscale
@@ -37,9 +38,11 @@ public final class ScreenCaptureService extends Service {
     private static final int NOTIFICATION_ID = 7402;
     public static volatile Frame latestFrame;
     public static volatile MotionSnapshot latestMotion;
-    public static volatile MinimapMotionSnapshot latestMinimapMotion;
+    public static volatile MinimapSnapshot latestMinimap;
     public static volatile String captureStatus = "Captura desligada";
     public static volatile long latestFrameAtMillis;
+    private final MinimapNavigationPipeline navigationPipeline =
+            new MinimapNavigationPipeline(new MinimapScaleCalibration(), 256, 256);
     private Frame previousMotionFrame;
     private long lastMotionAt;
     private HandlerThread worker;
@@ -82,6 +85,7 @@ public final class ScreenCaptureService extends Service {
         captureStatus = "Iniciando captura...";
         // Release any prior session before accepting a fresh user consent result.
         releaseProjectionSession();
+        navigationPipeline.resetPosition();
         // A new MediaProjection session must never reuse a previous frame pair.
         try {
             int resultCode = intent.getIntExtra("resultCode", 0);
@@ -178,7 +182,8 @@ public final class ScreenCaptureService extends Service {
                         || previousMotionFrame.height != frame.height
                         || frame.timestampNanos - lastMotionAt > 2_000_000_000L) {
                     latestMotion = null;
-                    latestMinimapMotion = null;
+                    navigationPipeline.interruptCapture();
+                    updateMinimap(frame);
                     previousMotionFrame = frame;
                     lastMotionAt = frame.timestampNanos;
                 } else if (frame.timestampNanos - lastMotionAt >= 500_000_000L) {
@@ -186,12 +191,11 @@ public final class ScreenCaptureService extends Service {
                             previousMotionFrame.grayscale, frame.grayscale,
                             frame.width, frame.height, 16, 4);
                     latestMotion = new MotionSnapshot(estimate, frame.timestampNanos);
-                    MinimapMotionEstimator.Estimate minimapEstimate =
-                            MinimapMotionEstimator.estimate(previousMotionFrame.minimapCandidate,
-                                    frame.minimapCandidate);
-                    latestMinimapMotion = new MinimapMotionSnapshot(minimapEstimate, frame.timestampNanos);
+                    updateMinimap(frame);
                     previousMotionFrame = frame;
                     lastMotionAt = frame.timestampNanos;
+                } else if (frame.minimapCandidate == null) {
+                    updateMinimap(frame);
                 }
             }
         } catch (RuntimeException error) {
@@ -309,10 +313,17 @@ public final class ScreenCaptureService extends Service {
                 .setOngoing(true).build();
     }
 
+    private void updateMinimap(Frame frame) {
+        MinimapNavigationPipeline.Update update = navigationPipeline.acceptFrame(
+                frame.minimapCandidate, frame.timestampNanos);
+        latestMinimap = new MinimapSnapshot(update, frame.timestampNanos);
+    }
+
     private void invalidateFrames() {
+        navigationPipeline.interruptCapture();
         latestFrame = null;
         latestMotion = null;
-        latestMinimapMotion = null;
+        latestMinimap = null;
         latestFrameAtMillis = 0L;
         previousMotionFrame = null;
         lastMotionAt = 0L;
@@ -369,15 +380,13 @@ public final class ScreenCaptureService extends Service {
         }
     }
 
-    public static final class MinimapMotionSnapshot {
-        public final boolean valid;
-        public final int mapDxPixels, mapDyPixels, matchedBlocks;
-        public final double confidence, meanError;
+    public static final class MinimapSnapshot {
+        public final MinimapNavigationPipeline.Update update;
         public final long timestampNanos;
-        MinimapMotionSnapshot(MinimapMotionEstimator.Estimate e, long timestamp) {
-            valid=e.valid; mapDxPixels=e.mapDxPixels; mapDyPixels=e.mapDyPixels;
-            matchedBlocks=e.matchedBlocks; confidence=e.confidence;
-            meanError=e.meanError; timestampNanos=timestamp;
+
+        MinimapSnapshot(MinimapNavigationPipeline.Update update, long timestampNanos) {
+            this.update = update;
+            this.timestampNanos = timestampNanos;
         }
     }
 

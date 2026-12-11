@@ -344,8 +344,15 @@ public final class NavigationEngineTest {
             after[y*w+x]=before[(y-1)*w+x-2];
         MinimapRegion.Crop a=MinimapRegion.isolate(before,w,h);
         MinimapRegion.Crop b=MinimapRegion.isolate(after,w,h);
-        MinimapNavigationPipeline.Update update =
-                pipeline.update(a,b,1_000_000_000L);
+        MinimapNavigationPipeline uncalibrated = new MinimapNavigationPipeline(
+                new MinimapScaleCalibration(), 64, 64);
+        uncalibrated.acceptFrame(a, 600_000_000L);
+        MinimapNavigationPipeline.Update diagnostic = uncalibrated.acceptFrame(b, 1_000_000_000L);
+        check(!diagnostic.accepted && diagnostic.motion.valid,
+                "capture may show artwork motion without claiming a position before calibration");
+        check(!pipeline.acceptFrame(a, 600_000_000L).accepted,
+                "the first capture frame is only a reference for comparison");
+        MinimapNavigationPipeline.Update update = pipeline.acceptFrame(b, 1_000_000_000L);
         check(update.accepted && pipeline.hasFreshPosition(),
                 "valid calibrated minimap scroll updates relative position");
         check(update.playerX==-1 && update.playerY==0,
@@ -383,6 +390,21 @@ public final class NavigationEngineTest {
         check(map.terrain(31,32)==GridMap.FREE
                         && next.equals(pipeline.navigate(engine,3_300_000_000L,0).nextCell),
                 "relocalization retains terrain and permits continuing the route");
+        check(!pipeline.acceptFrame(null,3_350_000_000L).accepted
+                        && !pipeline.navigate(engine,3_400_000_000L,0).mayMove(),
+                "a missing crop immediately clears movement authorization");
+        check(!pipeline.acceptFrame(b,3_450_000_000L).accepted
+                        && !pipeline.acceptFrame(b,3_500_000_000L).accepted,
+                "neither a new baseline nor one landmark match can restore position");
+        pipeline.interruptCapture();
+        check(!pipeline.acceptFrame(b,3_550_000_000L).accepted
+                        && !pipeline.acceptFrame(b,3_600_000_000L).accepted
+                        && pipeline.acceptFrame(b,3_650_000_000L).accepted,
+                "capture restart discards an unconfirmed match and requires two new observations");
+        byte[] resized = Arrays.copyOf(before, 720 * 346);
+        MinimapRegion.Crop rotated = MinimapRegion.isolate(resized, 720, 346);
+        check(rotated != null && !pipeline.acceptFrame(rotated,3_700_000_000L).accepted,
+                "a changed capture cannot keep the old localization fresh");
         pipeline.resetPosition();
         check(pipeline.map().terrain(31,32)==GridMap.UNKNOWN,
                 "a new origin discards terrain tied to the old origin");

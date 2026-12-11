@@ -13,10 +13,7 @@ public final class MinimapMotionEstimator {
 
     public static Estimate estimate(MinimapRegion.Crop previous,
                                      MinimapRegion.Crop current) {
-        if (previous == null || current == null
-                || previous.left != current.left || previous.top != current.top
-                || previous.width != current.width
-                || previous.height != current.height) return Estimate.invalid();
+        if (!sameGeometry(previous, current)) return Estimate.invalid();
         try {
             // BlockMotionEstimator searches current at (x + dx, y + dy) for
             // previous content, which is the artwork's actual scroll direction.
@@ -29,6 +26,12 @@ public final class MinimapMotionEstimator {
         } catch (IllegalArgumentException invalidCrop) {
             return Estimate.invalid();
         }
+    }
+
+    static boolean sameGeometry(MinimapRegion.Crop previous, MinimapRegion.Crop current) {
+        return previous != null && current != null
+                && previous.left == current.left && previous.top == current.top
+                && previous.width == current.width && previous.height == current.height;
     }
 
     public static final class Estimate {
