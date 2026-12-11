@@ -7,7 +7,7 @@ import java.util.List;
 public final class NavigationEngineTest {
     private static int assertions;
     public static void main(String[] args) {
-        unknownTerrainIsBlocked(); recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); repeatedWaypointRoute(); movingObstacleExpiry();
+        unknownTerrainIsBlocked(); recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); repeatedWaypointRoute(); movingObstacleExpiry(); movementProgressLimits();
         fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll(); minimapScaleCalibration(); minimapPositionTracking(); conservativeMinimapMapping(); minimapNavigationPipeline();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
@@ -80,9 +80,37 @@ public final class NavigationEngineTest {
 
     private static void movingObstacleExpiry() {
         GridMap m=map(5,5); m.blockTemporarily(1,2,10);
-        check(!m.isWalkable(1,2,9),"moving obstacle blocks before expiry");
+        m.blockTemporarily(1,2,5);
+        check(!m.isWalkable(1,2,9),"an older observation cannot shorten an obstacle's expiry");
         check(m.isWalkable(1,2,10),"moving obstacle expires");
     }
+    private static void movementProgressLimits() {
+        GridMap m = map(6, 5);
+        AStarPlanner.Cell origin = route().get(0);
+        NavigationEngine idle = new NavigationEngine(route());
+        check(idle.update(m, origin, .99, 0).mayMove(), "initial movement is permitted");
+        check(idle.update(m, origin, .99, 4000).state == NavigationEngine.State.STALLED,
+                "prolonged lack of movement blocks more commands");
+        check(!idle.update(m, route().get(1), .99, 4500).mayMove(),
+                "a stalled execution cannot spontaneously resume");
+
+        NavigationEngine detour = new NavigationEngine(route());
+        m.blockTemporarily(1, 2, 10000);
+        AStarPlanner.Cell offRoute = new AStarPlanner.Cell(0, 1);
+        NavigationEngine.Decision decision = null;
+        for (int i = 0; i < 7; i++) {
+            decision = detour.update(m, i % 2 == 0 ? origin : offRoute, .99, i * 100);
+        }
+        check(decision.state == NavigationEngine.State.STALLED && !decision.mayMove(),
+                "cycling between two cells cannot indefinitely continue the detour");
+
+        NavigationEngine paused = new NavigationEngine(route());
+        paused.update(m, origin, .99, 0);
+        paused.update(m, null, 0, 1000);
+        check(paused.update(m, origin, .99, 7000).mayMove(),
+                "time spent waiting for localization is not counted as attempted movement");
+    }
+
     private static void fullBlockAndLocalizationLoss() {
         GridMap m=map(5,5); NavigationEngine e=new NavigationEngine(route());
         for(int y=0;y<5;y++) m.setTerrain(1,y,GridMap.WALL);
@@ -369,7 +397,12 @@ public final class NavigationEngineTest {
         AStarPlanner.Cell start = new AStarPlanner.Cell(31,32);
         AStarPlanner.Cell next = new AStarPlanner.Cell(32,32);
         NavigationEngine engine = new NavigationEngine(Arrays.asList(start, next));
-        check(next.equals(pipeline.navigate(engine,1_100_000_000L,0).nextCell),
+        check(!pipeline.observeTemporaryObstacle(2,0,.99,100),
+                "temporary occupancy cannot confirm unknown terrain");
+        check(pipeline.observeTemporaryObstacle(1,0,.99,100)
+                        && !pipeline.navigate(engine,1_100_000_000L,99).mayMove(),
+                "confirmed occupancy blocks a known cell without overwriting it");
+        check(next.equals(pipeline.navigate(engine,1_100_000_000L,100).nextCell),
                 "pipeline converts relative position into the planner's grid coordinates");
         check(!pipeline.navigate(engine,3_000_000_000L,0).mayMove(),
                 "stale capture data cannot authorize movement");

@@ -3,15 +3,24 @@ package com.bielhazzard.mobile.nav;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Safety-first route follower. The recorded route is immutable.
  * Temporary obstacles create a transient path to a later original waypoint.
  */
 public final class NavigationEngine {
-    public enum State { WAITING_FOR_LOCALIZATION, FOLLOWING_ROUTE, DETOUR, RECOVERING, ARRIVED, NO_PATH }
+    public enum State { WAITING_FOR_LOCALIZATION, FOLLOWING_ROUTE, DETOUR, RECOVERING, ARRIVED, NO_PATH, STALLED }
     public static final double MIN_CONFIDENCE = 0.82;
+    private static final long MAX_IDLE_MILLIS = 4_000;
+    private static final int MAX_CELLS_WITHOUT_WAYPOINT = 64;
+    private static final int MAX_VISITS_TO_SAME_CELL = 3;
     private final List<AStarPlanner.Cell> originalRoute;
+    private final Map<AStarPlanner.Cell, Integer> visits = new HashMap<>();
+    private AStarPlanner.Cell lastMovementCell;
+    private int transitionsWithoutWaypoint;
+    private long lastMovementMillis = -1;
     private State state=State.WAITING_FOR_LOCALIZATION;
     private int waypointIndex=0;
     private int rejoinIndex=-1;
@@ -25,24 +34,33 @@ public final class NavigationEngine {
     public synchronized Decision update(GridMap map, AStarPlanner.Cell observedPosition,
                                         double confidence, long nowMillis) {
         if(map==null) throw new IllegalArgumentException("Map is required");
+        if (state == State.STALLED) return stalled();
         if(!Double.isFinite(confidence) || confidence<MIN_CONFIDENCE || confidence>1.0 || observedPosition==null) {
             state=State.WAITING_FOR_LOCALIZATION;
+            lastMovementMillis = -1;
             return new Decision(state,null,"Localização incerta: movimento bloqueado.");
         }
         if(!map.contains(observedPosition.x,observedPosition.y)
                 || !map.isWalkable(observedPosition.x,observedPosition.y,nowMillis)) {
             state=State.RECOVERING;
+            lastMovementMillis = -1;
             activePath=Collections.emptyList();
             return new Decision(state,null,"Posição observada inválida; aguardando nova localização.");
         }
 
         int exact=exactRouteIndex(observedPosition);
         if(exact>=0) {
-            if(exact>waypointIndex) waypointIndex=exact;
+            if (exact > waypointIndex) {
+                waypointIndex = exact;
+                visits.clear();
+                transitionsWithoutWaypoint = 0;
+                lastMovementCell = null;
+            }
             if(rejoinIndex>=0 && exact>=rejoinIndex) rejoinIndex=-1;
         } else if((rejoinIndex<0 && nearestRouteDistanceSquared(observedPosition)>4)
                 || (rejoinIndex>=0 && nearestActivePathDistanceSquared(observedPosition)>4)) {
             state=State.RECOVERING;
+            lastMovementMillis = -1;
             rejoinIndex=-1;
             activePath=Collections.emptyList();
             return new Decision(state,null,"Fora da rota conhecida; aguardando relocalização segura.");
@@ -74,17 +92,39 @@ public final class NavigationEngine {
         }
         if(path.isEmpty()) {
             state=State.NO_PATH;
+            lastMovementMillis = -1;
             rejoinIndex=-1;
             activePath=Collections.emptyList();
             return new Decision(state,null,"Sem caminho seguro; rota original preservada.");
         }
 
+        if (progressTimedOut(observedPosition, nowMillis)) return stalled();
         rejoinIndex=chosen;
         activePath=path;
         boolean direct=chosen==waypointIndex+1 && path.size()<=2;
         state=direct?State.FOLLOWING_ROUTE:State.DETOUR;
         AStarPlanner.Cell next=path.get(1);
         return new Decision(state,next,direct?"Seguindo rota gravada.":"Desvio temporário; retornando a um ponto original da hunt.");
+    }
+
+    private boolean progressTimedOut(AStarPlanner.Cell position, long nowMillis) {
+        if (position.equals(lastMovementCell)) {
+            if (lastMovementMillis < 0) lastMovementMillis = nowMillis;
+            return nowMillis >= lastMovementMillis && nowMillis - lastMovementMillis >= MAX_IDLE_MILLIS;
+        }
+        lastMovementCell = position;
+        lastMovementMillis = nowMillis;
+        int cellVisits = visits.getOrDefault(position, 0) + 1;
+        visits.put(position, cellVisits);
+        return ++transitionsWithoutWaypoint > MAX_CELLS_WITHOUT_WAYPOINT
+                || cellVisits > MAX_VISITS_TO_SAME_CELL;
+    }
+
+    private Decision stalled() {
+        state = State.STALLED;
+        activePath = Collections.emptyList();
+        rejoinIndex = -1;
+        return new Decision(state, null, "Percurso sem progresso. Inicie uma nova execução após verificar a posição.");
     }
 
     private int exactRouteIndex(AStarPlanner.Cell position) {

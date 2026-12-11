@@ -61,3 +61,22 @@ controladas para movimento e navegação. O teste dentro do Pokétibia/PokeXJuni
 No Android, a referência visual precisa bater em dois quadros antes de restaurar
 a posição. O planejador recebe a posição convertida para a grade e só pode usar
 células confirmadas. A rota original continua imutável durante o desvio.
+
+
+## Limites de progresso e obstáculos temporários
+
+O núcleo interrompe uma execução se continuar indicando movimento sem observar
+deslocamento por quatro segundos, se voltar repetidamente à mesma célula ou se
+percorrer mais de 64 transições sem alcançar outro ponto da rota. A espera por
+posição confiável ou passagem livre não conta no limite de quatro segundos.
+Esses valores iniciais precisam ser medidos com o jogo em execução.
+
+Uma classificação confiável de ocupação temporária pode bloquear uma célula
+já confirmada como livre até o vencimento do registro. A remoção desse bloqueio
+preserva o terreno original. A detecção automática de Stands ainda precisa de
+quadros reais para alimentar essa classificação.
+
+Referências para essas regras
+- [Nav2 SimpleProgressChecker](https://github.com/ros-navigation/navigation2/blob/main/nav2_controller/plugins/simple_progress_checker.cpp)
+- [ROS 2 OccupancyGrid](https://github.com/ros2/common_interfaces/blob/rolling/nav_msgs/msg/OccupancyGrid.msg)
+- [OpenCV Template Matching](https://docs.opencv.org/4.x/de/da9/tutorial_template_matching.html)

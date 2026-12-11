@@ -99,6 +99,18 @@ public final class MinimapNavigationPipeline {
                 position.y() + offsetY, terrain, confidence);
     }
 
+    /** Records confirmed occupancy on previously walkable terrain. */
+    public synchronized boolean observeTemporaryObstacle(int offsetX, int offsetY,
+            double confidence, long expiresAtMillis) {
+        if (!positionFresh || !Double.isFinite(confidence)
+                || confidence < MinimapMapBuilder.MIN_TERRAIN_CONFIDENCE
+                || confidence > 1 || expiresAtMillis < 0 || (offsetX == 0 && offsetY == 0)) return false;
+        AStarPlanner.Cell cell = mapBuilder.cell(position.x() + offsetX, position.y() + offsetY);
+        if (map().terrain(cell.x, cell.y) != GridMap.FREE) return false;
+        map().blockTemporarily(cell.x, cell.y, expiresAtMillis);
+        return true;
+    }
+
     /** Call only after independent confirmation of the position and minimap geometry. */
     public synchronized boolean rememberVerifiedLandmark(int x, int y) {
         if (!positionFresh || latestCrop == null || confidence < NavigationEngine.MIN_CONFIDENCE

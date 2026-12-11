@@ -37,7 +37,7 @@ public final class GridMap {
     /** A dynamic obstacle expires at expiresAtMillis; it never changes permanent terrain. */
     public void blockTemporarily(int x, int y, long expiresAtMillis) {
         if (!contains(x,y) || expiresAtMillis < 0) throw new IllegalArgumentException("Invalid temporary obstacle");
-        temporaryBlocks.put(index(x,y), expiresAtMillis);
+        temporaryBlocks.merge(index(x,y), expiresAtMillis, Math::max);
     }
     public void clearTemporary(int x, int y) {
         if (contains(x,y)) temporaryBlocks.remove(index(x,y));
