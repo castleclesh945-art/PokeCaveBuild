@@ -53,6 +53,10 @@ public final class MinimapMapBuilder {
         return true;
     }
 
+    AStarPlanner.Cell cell(int relativeX, int relativeY) {
+        return new AStarPlanner.Cell(originX + relativeX, originY + relativeY);
+    }
+
     synchronized void clear() {
         map.clear();
         acceptedObservations = rejectedObservations = conflicts = 0;

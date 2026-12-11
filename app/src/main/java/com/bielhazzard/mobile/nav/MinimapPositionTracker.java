@@ -49,6 +49,17 @@ public final class MinimapPositionTracker {
         return true;
     }
 
+    boolean reanchor(int x, int y, long timestampNanos) {
+        if (!continuityLost || !calibration.isReady() || timestampNanos <= lastTimestampNanos) return false;
+        playerPixelX = x * calibration.pixelsPerSqmX();
+        playerPixelY = y * calibration.pixelsPerSqmY();
+        sqmX = x;
+        sqmY = y;
+        lastTimestampNanos = timestampNanos;
+        continuityLost = false;
+        return true;
+    }
+
     public int x() { return sqmX; }
     public int y() { return sqmY; }
     public long lastTimestampNanos() { return lastTimestampNanos; }

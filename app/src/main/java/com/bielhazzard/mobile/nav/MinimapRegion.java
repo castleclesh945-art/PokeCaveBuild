@@ -82,6 +82,9 @@ public final class MinimapRegion {
     public static final class Crop {
         public final byte[] grayscale;
         public final int width, height, left, top;
+        Crop snapshot() {
+            return new Crop(grayscale.clone(), width, height, left, top);
+        }
         private Crop(byte[] grayscale, int width, int height, int left, int top) {
             this.grayscale = grayscale; this.width = width; this.height = height;
             this.left = left; this.top = top;

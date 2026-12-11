@@ -43,6 +43,7 @@ public final class NavigationEngine {
         } else if((rejoinIndex<0 && nearestRouteDistanceSquared(observedPosition)>4)
                 || (rejoinIndex>=0 && nearestActivePathDistanceSquared(observedPosition)>4)) {
             state=State.RECOVERING;
+            rejoinIndex=-1;
             activePath=Collections.emptyList();
             return new Decision(state,null,"Fora da rota conhecida; aguardando relocalização segura.");
         }
@@ -67,11 +68,13 @@ public final class NavigationEngine {
         int chosen=-1;
         for(int i=candidateIndex;i<originalRoute.size();i++) {
             AStarPlanner.Cell candidate=originalRoute.get(i);
+            if (candidate.equals(observedPosition)) continue;
             path=AStarPlanner.findPath(map,observedPosition,candidate,nowMillis);
             if(!path.isEmpty()) { chosen=i; break; }
         }
         if(path.isEmpty()) {
             state=State.NO_PATH;
+            rejoinIndex=-1;
             activePath=Collections.emptyList();
             return new Decision(state,null,"Sem caminho seguro; rota original preservada.");
         }
@@ -80,13 +83,25 @@ public final class NavigationEngine {
         activePath=path;
         boolean direct=chosen==waypointIndex+1 && path.size()<=2;
         state=direct?State.FOLLOWING_ROUTE:State.DETOUR;
-        AStarPlanner.Cell next=path.size()>1?path.get(1):path.get(0);
+        AStarPlanner.Cell next=path.get(1);
         return new Decision(state,next,direct?"Seguindo rota gravada.":"Desvio temporário; retornando a um ponto original da hunt.");
     }
 
-    private int exactRouteIndex(AStarPlanner.Cell p) {
-        for(int i=0;i<originalRoute.size();i++) if(originalRoute.get(i).equals(p)) return i;
-        return -1;
+    private int exactRouteIndex(AStarPlanner.Cell position) {
+        int next = waypointIndex + 1;
+        if (next < originalRoute.size() && originalRoute.get(next).equals(position)) return next;
+        if (originalRoute.get(waypointIndex).equals(position)) return waypointIndex;
+        if (rejoinIndex >= 0 && originalRoute.get(rejoinIndex).equals(position)) return rejoinIndex;
+
+        // At a crossing, an observation alone cannot say which visit it represents.
+        int match = -1;
+        for (int i = 0; i < originalRoute.size(); i++) {
+            if (!originalRoute.get(i).equals(position)) continue;
+            if (match >= 0) return -1;
+            match = i;
+        }
+        // An unexpected fix at the destination does not complete the hunt.
+        return match == originalRoute.size() - 1 || match < waypointIndex ? -1 : match;
     }
     private long nearestActivePathDistanceSquared(AStarPlanner.Cell p) {
         if(activePath.isEmpty()) return Long.MAX_VALUE;

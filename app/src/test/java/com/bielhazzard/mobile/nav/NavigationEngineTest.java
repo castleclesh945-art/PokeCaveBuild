@@ -7,7 +7,7 @@ import java.util.List;
 public final class NavigationEngineTest {
     private static int assertions;
     public static void main(String[] args) {
-        unknownTerrainIsBlocked(); recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); movingObstacleExpiry();
+        unknownTerrainIsBlocked(); recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); repeatedWaypointRoute(); movingObstacleExpiry();
         fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll(); minimapScaleCalibration(); minimapPositionTracking(); conservativeMinimapMapping(); minimapNavigationPipeline();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
@@ -59,6 +59,25 @@ public final class NavigationEngineTest {
         check(e.originalRoute().get(1).equals(new AStarPlanner.Cell(1,2)),"recorded route remains unchanged after traversal");
         check(d.nextCell.equals(new AStarPlanner.Cell(3,2)),"next step follows original route");
     }
+    private static void repeatedWaypointRoute() {
+        GridMap m = map(6, 6);
+        AStarPlanner.Cell start = new AStarPlanner.Cell(1, 2);
+        AStarPlanner.Cell crossing = new AStarPlanner.Cell(2, 2);
+        AStarPlanner.Cell turnaround = new AStarPlanner.Cell(3, 2);
+        NavigationEngine engine = new NavigationEngine(Arrays.asList(start, crossing,
+                turnaround, crossing, start));
+        check(engine.update(m, start, .99, 0).nextCell.equals(crossing),
+                "a loop starts at the first waypoint");
+        check(engine.update(m, crossing, .99, 1).nextCell.equals(turnaround),
+                "first crossing visit follows the outgoing leg");
+        check(engine.update(m, turnaround, .99, 2).nextCell.equals(crossing),
+                "turnaround follows the return leg");
+        check(engine.update(m, crossing, .99, 3).nextCell.equals(start),
+                "second crossing visit advances the return leg");
+        check(engine.update(m, start, .99, 4).state == NavigationEngine.State.ARRIVED,
+                "the final visit to the start completes the loop");
+    }
+
     private static void movingObstacleExpiry() {
         GridMap m=map(5,5); m.blockTemporarily(1,2,10);
         check(!m.isWalkable(1,2,9),"moving obstacle blocks before expiry");
@@ -335,11 +354,35 @@ public final class NavigationEngineTest {
                 "fresh player position anchors explicit terrain observation");
         check(pipeline.map().isWalkable(31,32,0),
                 "observed player tile is written at tracked relative coordinates");
-        pipeline.invalidatePosition();
+        check(pipeline.observeTile(1,0,GridMap.FREE,.99),
+                "confirmed neighboring terrain is available to the planner");
+        check(pipeline.rememberVerifiedLandmark(-1,0),
+                "the current verified position can be saved as a landmark");
+        GridMap map = pipeline.map();
+        AStarPlanner.Cell start = new AStarPlanner.Cell(31,32);
+        AStarPlanner.Cell next = new AStarPlanner.Cell(32,32);
+        NavigationEngine engine = new NavigationEngine(Arrays.asList(start, next));
+        check(next.equals(pipeline.navigate(engine,1_100_000_000L,0).nextCell),
+                "pipeline converts relative position into the planner's grid coordinates");
+        check(!pipeline.navigate(engine,3_000_000_000L,0).mayMove(),
+                "stale capture data cannot authorize movement");
         check(!pipeline.observeTile(1,0,GridMap.FREE,.99),
                 "stale localization blocks further map observations");
         check(!pipeline.update(a,b,1_100_000_000L).accepted,
                 "motion cannot restore a lost position anchor");
+        check(!pipeline.relocalize(a,3_100_000_000L),
+                "a nonzero landmark offset cannot restore an exact position");
+        check(!pipeline.relocalize(b,1_000_000_000L),
+                "a stale landmark observation cannot restore position");
+        check(!pipeline.relocalize(b,3_200_000_000L),
+                "one matching frame alone cannot restore the old origin");
+        check(!pipeline.relocalize(b,3_200_000_000L),
+                "the same frame timestamp cannot count twice");
+        check(pipeline.relocalize(b,3_250_000_000L),
+                "a second unique matching frame restores the old origin");
+        check(map.terrain(31,32)==GridMap.FREE
+                        && next.equals(pipeline.navigate(engine,3_300_000_000L,0).nextCell),
+                "relocalization retains terrain and permits continuing the route");
         pipeline.resetPosition();
         check(pipeline.map().terrain(31,32)==GridMap.UNKNOWN,
                 "a new origin discards terrain tied to the old origin");

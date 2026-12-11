@@ -25,8 +25,10 @@ de hunts. A navegação automática permanece bloqueada por segurança.
 
 O recorte de diagnóstico ainda depende da geometria de referência. A calibração
 em SQMs depende de deslocamentos conhecidos no jogo. A posição relativa perde
-validade após lacunas ou leituras inválidas e exige uma nova origem. A posição
-anterior fica disponível apenas como referência histórica.
+validade após lacunas ou leituras inválidas. O núcleo pode restaurar a origem
+anterior quando dois quadros consecutivos confirmam a mesma referência visual
+verificada. Esse fluxo ainda depende de uma fonte de posições conhecidas no
+aplicativo para registrar as referências iniciais.
 
 Para ligar a navegação ao jogo é preciso obter capturas reais com a cruz central
 e movimento de distância conhecida, em mais de uma geometria. Para validar
@@ -39,3 +41,21 @@ O workflow `Biel Hazzard Android` executa os testes do núcleo Java e gera o APK
 com SDK 35, Android mínimo 7.0 (API 24) e alvo API 34. A suíte cobre entradas
 controladas para movimento e navegação. O teste dentro do Pokétibia/PokeXJunior
 é necessário para verificar o comportamento com os dados reais.
+
+
+## Referências comparadas
+
+- [PyTibiaBot](https://github.com/jmjp/PyTibiaBot) usa marcas visíveis do minimapa
+  como pontos de referência e depende de recursos da interface do Tibia.
+- [Tibia Bot 12](https://github.com/leoee/Tibia-Bot-12-) usa configuração visual
+  da interface e [tibia_bot](https://github.com/blade1143/tibia_bot) usa
+  correspondência de imagens para ações pontuais.
+- [Biel Neon para desktop](https://github.com/castleclesh945-art/PokeCaveBuild/tree/codex/biel-sqm-route-recovery/biel-neon-build)
+  combina regiões da imagem para estimar movimento e guarda conexões percorridas.
+- [ORB-SLAM3](https://github.com/UZ-SLAMLab/ORB_SLAM3) e
+  [SLAM Toolbox](https://github.com/stevemacenski/slam_toolbox) ilustram a
+  recuperação de pose a partir de referências já mapeadas.
+
+No Android, a referência visual precisa bater em dois quadros antes de restaurar
+a posição. O planejador recebe a posição convertida para a grade e só pode usar
+células confirmadas. A rota original continua imutável durante o desvio.
