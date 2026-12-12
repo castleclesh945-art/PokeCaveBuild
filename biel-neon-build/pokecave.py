@@ -517,6 +517,7 @@ class App:
   deadline=time.monotonic()+1.5
   candidate=None
   while not self.stop_event.wait(.05):
+   if not self.window_ready():return None,None
    scene=tracker.crop()
    delta=tracker.displacement(before,scene)
    if delta is not None and candidate==delta:
@@ -607,7 +608,9 @@ class App:
         continue
        tracker.anchor(position,after)
        self.remember_tile(position,after)
-      if actual!=delta and self.pause_event.is_set() and self.lure_hold.is_set():
+      # A sideways displacement changes the starting tile but does not prove
+      # the intended edge is blocked. Replan from the visually observed tile.
+      if actual==(0,0) and self.pause_event.is_set() and self.lure_hold.is_set():
        edge=(p,n);failures[edge]=failures.get(edge,0)+1
        self.tilemap.block(p,n,seconds=120 if failures[edge]>=3 else 15)
      if self.stop_event.is_set():break

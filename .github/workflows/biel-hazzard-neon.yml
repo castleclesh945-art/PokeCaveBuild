@@ -1,5 +1,10 @@
 name: Build Biel Hazzard Neon EXE
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "biel-neon-build/**"
+      - ".github/workflows/biel-hazzard-neon.yml"
   workflow_dispatch:
   push:
     branches: [main]
