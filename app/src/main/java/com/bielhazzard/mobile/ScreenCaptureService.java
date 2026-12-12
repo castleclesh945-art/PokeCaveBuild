@@ -23,7 +23,6 @@ import android.util.Log;
 import android.view.WindowManager;
 
 import java.nio.ByteBuffer;
-import com.bielhazzard.mobile.nav.BlockMotionEstimator;
 import com.bielhazzard.mobile.nav.MinimapRegion;
 import com.bielhazzard.mobile.nav.MinimapNavigationPipeline;
 import com.bielhazzard.mobile.nav.MinimapScaleCalibration;
@@ -36,15 +35,16 @@ import com.bielhazzard.mobile.nav.MinimapScaleCalibration;
 public final class ScreenCaptureService extends Service {
     private static final String CHANNEL = "biel_screen_capture";
     private static final int NOTIFICATION_ID = 7402;
+    private static volatile ScreenCaptureService activeService;
     public static volatile Frame latestFrame;
-    public static volatile MotionSnapshot latestMotion;
+    private static final long MIN_MINIMAP_INTERVAL_NANOS = 80_000_000L;
     public static volatile MinimapSnapshot latestMinimap;
+    static volatile String rehearsalStatus = "";
     public static volatile String captureStatus = "Captura desligada";
     public static volatile long latestFrameAtMillis;
     private final MinimapNavigationPipeline navigationPipeline =
             new MinimapNavigationPipeline(new MinimapScaleCalibration(), 256, 256);
-    private Frame previousMotionFrame;
-    private long lastMotionAt;
+    private long lastMinimapAt;
     private HandlerThread worker;
     private Handler handler;
     private MediaProjection projection;
@@ -69,6 +69,7 @@ public final class ScreenCaptureService extends Service {
         worker.start();
         handler = new Handler(worker.getLooper());
         createChannel();
+        activeService = this;
     }
 
     @Override public synchronized int onStartCommand(Intent intent, int flags, int startId) {
@@ -85,7 +86,6 @@ public final class ScreenCaptureService extends Service {
         captureStatus = "Iniciando captura...";
         // Release any prior session before accepting a fresh user consent result.
         releaseProjectionSession();
-        navigationPipeline.resetPosition();
         // A new MediaProjection session must never reuse a previous frame pair.
         try {
             int resultCode = intent.getIntExtra("resultCode", 0);
@@ -168,7 +168,9 @@ public final class ScreenCaptureService extends Service {
             }
             image = source.acquireLatestImage();
             if (image == null) return;
-            Frame frame = convert(image);
+            long sampledAt = System.nanoTime();
+            if (lastMinimapAt != 0 && sampledAt - lastMinimapAt < MIN_MINIMAP_INTERVAL_NANOS) return;
+            Frame frame = convert(image, sampledAt);
             if (frame == null) {
                 invalidateFrames();
                 captureStatus = "Quadro inválido. Aguardando nova leitura.";
@@ -177,26 +179,8 @@ public final class ScreenCaptureService extends Service {
                 latestFrameAtMillis = android.os.SystemClock.elapsedRealtime();
                 handler.removeCallbacks(firstFrameTimeout);
                 captureStatus = "Captura ativa";
-                if (previousMotionFrame == null
-                        || previousMotionFrame.width != frame.width
-                        || previousMotionFrame.height != frame.height
-                        || frame.timestampNanos - lastMotionAt > 2_000_000_000L) {
-                    latestMotion = null;
-                    navigationPipeline.interruptCapture();
-                    updateMinimap(frame);
-                    previousMotionFrame = frame;
-                    lastMotionAt = frame.timestampNanos;
-                } else if (frame.timestampNanos - lastMotionAt >= 500_000_000L) {
-                    BlockMotionEstimator.Estimate estimate = BlockMotionEstimator.estimate(
-                            previousMotionFrame.grayscale, frame.grayscale,
-                            frame.width, frame.height, 16, 4);
-                    latestMotion = new MotionSnapshot(estimate, frame.timestampNanos);
-                    updateMinimap(frame);
-                    previousMotionFrame = frame;
-                    lastMotionAt = frame.timestampNanos;
-                } else if (frame.minimapCandidate == null) {
-                    updateMinimap(frame);
-                }
+                lastMinimapAt = sampledAt;
+                updateMinimap(frame);
             }
         } catch (RuntimeException error) {
             invalidateFrames();
@@ -266,7 +250,7 @@ public final class ScreenCaptureService extends Service {
         }
     }
 
-    private Frame convert(Image image) {
+    private Frame convert(Image image, long sampledAt) {
         Image.Plane[] planes = image.getPlanes();
         if (planes.length == 0) return null;
         Image.Plane plane = planes[0];
@@ -278,21 +262,16 @@ public final class ScreenCaptureService extends Service {
         int width = crop.width(), height = crop.height();
         if (pixelStride < 3 || rowStride <= 0 || width <= 0 || height <= 0) return null;
         int outWidth = (width + 1) / 2, outHeight = (height + 1) / 2;
-        byte[] gray = new byte[outWidth * outHeight];
-        for (int y = 0; y < outHeight; y++) {
-            int sourceY = Math.min(height - 1, y * 2);
-            for (int x = 0; x < outWidth; x++) {
-                int sourceX = Math.min(width - 1, x * 2);
-                int offset = base + (sourceY + top) * rowStride + (sourceX + left) * pixelStride;
-                if (offset < base || offset + 2 >= buffer.limit()) return null;
-                int r = buffer.get(offset) & 255;
-                int g = buffer.get(offset + 1) & 255;
-                int b = buffer.get(offset + 2) & 255;
-                gray[y * outWidth + x] = (byte)((77 * r + 150 * g + 29 * b) >> 8);
-            }
-        }
-        MinimapRegion.Crop minimap = MinimapRegion.isolate(gray, outWidth, outHeight);
-        return new Frame(gray, outWidth, outHeight, System.nanoTime(), minimap);
+        MinimapRegion.Crop minimap = MinimapRegion.isolate(outWidth, outHeight, (x, y) -> {
+            long offset = base + (2L * y + top) * rowStride + (2L * x + left) * pixelStride;
+            if (offset < base || offset + 2 >= buffer.limit()) return -1;
+            int index = (int) offset;
+            int r = buffer.get(index) & 255;
+            int g = buffer.get(index + 1) & 255;
+            int b = buffer.get(index + 2) & 255;
+            return (77 * r + 150 * g + 29 * b) >> 8;
+        });
+        return new Frame(outWidth, outHeight, sampledAt, minimap);
     }
 
     private void createChannel() {
@@ -313,20 +292,63 @@ public final class ScreenCaptureService extends Service {
                 .setOngoing(true).build();
     }
 
+    static String calibrateMinimap() {
+        ScreenCaptureService service = activeService;
+        if (service == null) return "Ative a captura visual primeiro.";
+        synchronized (service) {
+            Frame frame = latestFrame;
+            if (service.projection == null || frame == null) return "Aguardando quadro do minimapa.";
+            return service.navigationPipeline.calibrationStep(
+                    frame.minimapCandidate, frame.timestampNanos, System.nanoTime());
+        }
+    }
+
+    static String rehearse(String action) {
+        ScreenCaptureService service = activeService;
+        if (service == null) return "Ative a captura visual primeiro.";
+        synchronized (service) {
+            if (service.projection == null) return "Ative a captura visual primeiro.";
+            rehearsalStatus = service.navigationPipeline.rehearse(action, System.nanoTime());
+            return rehearsalStatus;
+        }
+    }
+
+    static boolean startDriving() {
+        ScreenCaptureService service = activeService;
+        return service != null && service.navigationPipeline.startDriving(System.nanoTime());
+    }
+
+    static boolean drive(java.util.function.IntPredicate send) {
+        ScreenCaptureService service = activeService;
+        if (service == null) return false;
+        synchronized (service) {
+            boolean active = service.navigationPipeline.drive(System.nanoTime(),
+                    android.os.SystemClock.elapsedRealtime(), send);
+            rehearsalStatus = service.navigationPipeline.rehearsalStatus();
+            return active;
+        }
+    }
+
+    static void stopDriving() {
+        ScreenCaptureService service = activeService;
+        if (service != null) service.navigationPipeline.stopDriving();
+    }
+
     private void updateMinimap(Frame frame) {
         MinimapNavigationPipeline.Update update = navigationPipeline.acceptFrame(
                 frame.minimapCandidate, frame.timestampNanos);
         latestMinimap = new MinimapSnapshot(update, frame.timestampNanos);
+        rehearsalStatus = navigationPipeline.updateRehearsal(frame.timestampNanos,
+                android.os.SystemClock.elapsedRealtime());
     }
 
     private void invalidateFrames() {
-        navigationPipeline.interruptCapture();
+        navigationPipeline.resetCalibration();
         latestFrame = null;
-        latestMotion = null;
         latestMinimap = null;
+        rehearsalStatus = "";
         latestFrameAtMillis = 0L;
-        previousMotionFrame = null;
-        lastMotionAt = 0L;
+        lastMinimapAt = 0L;
     }
 
     private void releaseProjectionSession() {
@@ -361,6 +383,7 @@ public final class ScreenCaptureService extends Service {
     }
 
     @Override public synchronized void onDestroy() {
+        if (activeService == this) activeService = null;
         captureStatus = "Captura desligada";
         releaseProjectionSession();
         if (worker != null) { worker.quitSafely(); worker = null; }
@@ -368,17 +391,6 @@ public final class ScreenCaptureService extends Service {
     }
 
     @Override public IBinder onBind(Intent intent) { return null; }
-
-    public static final class MotionSnapshot {
-        public final boolean valid;
-        public final int dx, dy, matchedBlocks;
-        public final double confidence, meanError;
-        public final long timestampNanos;
-        MotionSnapshot(BlockMotionEstimator.Estimate e, long timestamp) {
-            valid=e.valid; dx=e.dx; dy=e.dy; matchedBlocks=e.matchedBlocks;
-            confidence=e.confidence; meanError=e.meanError; timestampNanos=timestamp;
-        }
-    }
 
     public static final class MinimapSnapshot {
         public final MinimapNavigationPipeline.Update update;
@@ -391,12 +403,11 @@ public final class ScreenCaptureService extends Service {
     }
 
     public static final class Frame {
-        public final byte[] grayscale;
         public final int width, height;
         public final long timestampNanos;
         public final MinimapRegion.Crop minimapCandidate;
-        Frame(byte[] grayscale, int width, int height, long timestampNanos, MinimapRegion.Crop minimapCandidate) {
-            this.grayscale = grayscale; this.width = width; this.height = height;
+        Frame(int width, int height, long timestampNanos, MinimapRegion.Crop minimapCandidate) {
+            this.width = width; this.height = height;
             this.timestampNanos = timestampNanos; this.minimapCandidate = minimapCandidate;
         }
     }

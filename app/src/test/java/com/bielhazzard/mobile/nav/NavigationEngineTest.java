@@ -9,6 +9,10 @@ public final class NavigationEngineTest {
     public static void main(String[] args) {
         unknownTerrainIsBlocked(); recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); repeatedWaypointRoute(); movingObstacleExpiry(); movementProgressLimits();
         fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll(); minimapScaleCalibration(); minimapPositionTracking(); conservativeMinimapMapping(); minimapNavigationPipeline();
+        liveCalibration();
+        routeRehearsal();
+        movementFeedback();
+        autonomousRouteSegments();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
     private static GridMap map(int w,int h) {
@@ -126,7 +130,19 @@ public final class NavigationEngineTest {
         NavigationEngine.Decision d=e.update(m,new AStarPlanner.Cell(3,2),.97,0);
         check(d.nextCell.equals(new AStarPlanner.Cell(4,2)),"relocalize on known route ahead");
         d=e.update(m,new AStarPlanner.Cell(6,4),.99,1);
-        check(d.state==NavigationEngine.State.RECOVERING && !d.mayMove(),"unknown displacement waits safely");
+        check(d.state==NavigationEngine.State.DETOUR && d.mayMove(),"mapped distant displacement can return to route");
+        AStarPlanner.Cell position = new AStarPlanner.Cell(6,4);
+        for (int i=0; i<12 && d.mayMove(); i++) {
+            position=d.nextCell;
+            d=e.update(m,position,.99,i+2);
+        }
+        check(d.state==NavigationEngine.State.ARRIVED && position.equals(route().get(4)),
+                "distant mapped displacement reaches the original destination");
+        NavigationEngine unknown = new NavigationEngine(route());
+        m.setTerrain(6,4,GridMap.UNKNOWN);
+        d=unknown.update(m,new AStarPlanner.Cell(6,4),.99,20);
+        check(d.state==NavigationEngine.State.RECOVERING && !d.mayMove(),
+                "unmapped displacement still waits safely");
     }
     private static void standArrivalAndLongHunt() {
         GridMap m=map(6,5); NavigationEngine e=new NavigationEngine(route());
@@ -210,6 +226,16 @@ public final class NavigationEngineTest {
         check(crop.grayscale[0]==pixels[crop.top*w+crop.left],"interior crop copies source pixels");
         check(crop.grayscale[(crop.height/2)*crop.width+crop.width/2]==0,
                 "fixed center marker is neutralized before map matching");
+        int[] sampled = {0};
+        MinimapRegion.Crop direct = MinimapRegion.isolate(w,h,(x,y) -> {
+            sampled[0]++;
+            return pixels[y*w+x] & 255;
+        });
+        check(direct != null && Arrays.equals(crop.grayscale,direct.grayscale)
+                        && sampled[0] == crop.width * crop.height,
+                "direct screen sampling reads only the minimap and preserves its pixels");
+        check(MinimapRegion.isolate(w,h,(x,y) -> -1) == null,
+                "unreadable source pixels cannot become a minimap crop");
         check(MinimapRegion.isolate(pixels,h,w)==null,"portrait frame does not assume a top-right minimap layout");
         check(MinimapRegion.isolate(new byte[10],10,1)==null,"invalid frame dimensions are rejected");
         check(MinimapRegion.isolate(new byte[w*h],w,h)==null,
@@ -441,6 +467,153 @@ public final class NavigationEngineTest {
         pipeline.resetPosition();
         check(pipeline.map().terrain(31,32)==GridMap.UNKNOWN,
                 "a new origin discards terrain tied to the old origin");
+    }
+
+    private static void liveCalibration() {
+        int width = 768, height = 346;
+        byte[] texture = new byte[width * height];
+        new java.util.Random(123).nextBytes(texture);
+        MinimapRegion.Crop start = shiftedCrop(texture, width, height, 0, 0);
+        MinimapRegion.Crop east = shiftedCrop(texture, width, height, 3, 0);
+        MinimapRegion.Crop south = shiftedCrop(texture, width, height, 3, 3);
+        MinimapRegion.Crop step = shiftedCrop(texture, width, height, 6, 3);
+        MinimapScaleCalibration scale = new MinimapScaleCalibration();
+        MinimapNavigationPipeline pipeline = new MinimapNavigationPipeline(scale, 64, 64);
+        pipeline.calibrationStep(start, 1, 2_000_000_000L);
+        pipeline.calibrationStep(east, 2, 3);
+        check(scale.pixelsPerSqmX() == 0, "a stale frame cannot establish a calibration baseline");
+        pipeline.resetCalibration();
+        pipeline.calibrationStep(start, 4, 4);
+        pipeline.calibrationStep(east, 4, 5);
+        check(scale.pixelsPerSqmX() == 0, "calibration requires two distinct captured frames");
+        pipeline.calibrationStep(east, 5, 5);
+        check(scale.pixelsPerSqmX() == 3 && !scale.isReady(), "only the east axis is calibrated");
+        pipeline.calibrationStep(east, 6, 6);
+        pipeline.interruptCapture();
+        pipeline.calibrationStep(south, 7, 7);
+        check(!scale.isReady(), "an interruption discards an unfinished pair");
+        pipeline.calibrationStep(east, 8, 8);
+        check(!scale.isReady(), "a step in the wrong direction cannot calibrate");
+        pipeline.calibrationStep(east, 9, 9);
+        pipeline.calibrationStep(south, 10, 10);
+        check(scale.isReady() && pipeline.hasFreshPosition() && pipeline.playerX() == 0
+                && pipeline.playerY() == 0, "completing both axes anchors the relative origin");
+        MinimapNavigationPipeline.Update movement = pipeline.acceptFrame(step, 11);
+        check(movement.accepted && movement.playerX == 1 && movement.playerY == 0,
+                "live frames use the calibrated scale");
+        pipeline.interruptCapture();
+        check(!pipeline.acceptFrame(south, 12).accepted && !pipeline.acceptFrame(south, 13).accepted
+                && pipeline.acceptFrame(south, 14).accepted && pipeline.playerX() == 0,
+                "two matching frames recover the calibration origin after interruption");
+        pipeline.resetCalibration();
+        check(!scale.isReady() && !pipeline.hasFreshPosition(),
+                "a new capture session must recalibrate and discard its origin");
+    }
+
+    private static MinimapRegion.Crop shiftedCrop(byte[] texture, int width, int height,
+                                                  int left, int up) {
+        byte[] shifted = new byte[texture.length];
+        for (int y = 0; y < height - up; y++) {
+            System.arraycopy(texture, (y + up) * width + left, shifted, y * width, width - left);
+        }
+        return MinimapRegion.isolate(shifted, width, height);
+    }
+
+    private static void routeRehearsal() {
+        RouteRehearsal rehearsal = new RouteRehearsal(8, 8);
+        AStarPlanner.Cell a = new AStarPlanner.Cell(2, 2);
+        AStarPlanner.Cell b = new AStarPlanner.Cell(3, 2);
+        AStarPlanner.Cell c = new AStarPlanner.Cell(3, 3);
+        rehearsal.toggleRecording(a);
+        rehearsal.observe(c, 1, 0);
+        check(rehearsal.status().contains("salto"), "unobserved intervening cells abort the trace");
+
+        rehearsal.toggleRecording(a);
+        rehearsal.observe(b, 1, 100);
+        rehearsal.markStand(b);
+        rehearsal.observe(c, 1, 200);
+        rehearsal.toggleRecording(c);
+        rehearsal.simulate(c);
+        check(rehearsal.status().contains("primeiro SQM"), "simulation starts only at the recorded origin");
+        rehearsal.simulate(a);
+        rehearsal.observe(a, 1, 300);
+        check(rehearsal.status().contains("leste"), "first instruction follows the walked grid");
+        rehearsal.observe(null, 0, 500);
+        check(rehearsal.status().contains("incerta"), "localization loss suspends the simulation");
+        rehearsal.observe(b, 1, 700);
+        check(rehearsal.status().contains("Stand alcançado"), "manual Stand splits the route into segments");
+        rehearsal.observe(b, 1, 900);
+        check(rehearsal.status().contains("sul"), "simulation resumes with the next segment");
+        rehearsal.observe(c, 1, 1000);
+        check(rehearsal.status().contains("concluída"), "final observed cell completes the simulation");
+
+        rehearsal.reset();
+        rehearsal.simulate(a);
+        check(rehearsal.status().contains("Trace"), "reset discards rehearsal data tied to the previous map");
+    }
+
+    private static void movementFeedback() {
+        GridMap map = map(6, 6);
+        NavigationEngine engine = new NavigationEngine(route());
+        AStarPlanner.Cell start = new AStarPlanner.Cell(0, 2);
+        AStarPlanner.Cell blocked = new AStarPlanner.Cell(1, 2);
+        check(blocked.equals(engine.updateWithFeedback(map, start, 1, 10, 0).nextCell),
+                "feedback starts with the next adjacent waypoint");
+        engine.stepDispatched(start, blocked, 10, 0);
+        check(!engine.updateWithFeedback(map, start, 1, 10, 500).mayMove(),
+                "the frame used for dispatch cannot confirm a blocked step");
+        check(!engine.updateWithFeedback(map, start, 1, 11, 80).mayMove(),
+                "duplicate commands are withheld while the game responds");
+        check(!engine.updateWithFeedback(map, null, 0, 12, 200).mayMove(),
+                "no dispatch during lost localization");
+        check(!engine.updateWithFeedback(map, start, 1, 13, 800).mayMove()
+                        && map.isWalkable(1, 2, 800),
+                "unobserved time cannot count as evidence of a blockage");
+        NavigationEngine.Decision detour = engine.updateWithFeedback(map, start, 1, 14, 1250);
+        check(detour.state == NavigationEngine.State.DETOUR && detour.mayMove()
+                        && !blocked.equals(detour.nextCell) && !map.isWalkable(1, 2, 1250),
+                "an observed failed step triggers a temporary detour");
+        check(map.isWalkable(1, 2, 2750), "the failed step does not erase mapped terrain");
+
+        NavigationEngine interrupted = new NavigationEngine(route());
+        interrupted.updateWithFeedback(map, start, 1, 1_000_000_000L, 3000);
+        interrupted.stepDispatched(start, blocked, 1_000_000_000L, 3000);
+        check(!interrupted.updateWithFeedback(map, start, 1, 1_700_000_000L, 3700).mayMove()
+                        && map.isWalkable(1, 2, 3700),
+                "a gap without any captured frames cannot be classified as a blocked step");
+        check(new AStarPlanner.Cell(2, 2).equals(
+                interrupted.updateWithFeedback(map, blocked, 1, 1_780_000_000L, 3780).nextCell),
+                "movement confirmed after a gap still advances immediately");
+
+        NavigationEngine direct = new NavigationEngine(route());
+        direct.updateWithFeedback(map, start, 1, 20, 3000);
+        direct.stepDispatched(start, blocked, 20, 3000);
+        check(new AStarPlanner.Cell(2, 2).equals(
+                direct.updateWithFeedback(map, blocked, 1, 21, 3080).nextCell),
+                "a successful step can issue the next command on the first fresh frame");
+    }
+
+    private static void autonomousRouteSegments() {
+        RouteRehearsal route = new RouteRehearsal(8, 8);
+        AStarPlanner.Cell start = new AStarPlanner.Cell(2, 2);
+        AStarPlanner.Cell stand = new AStarPlanner.Cell(3, 2);
+        AStarPlanner.Cell end = new AStarPlanner.Cell(3, 3);
+        route.toggleRecording(start);
+        route.observe(stand, 1, 100);
+        route.markStand(stand);
+        route.observe(end, 1, 200);
+        route.toggleRecording(end);
+        check(!route.startDriving(end) && route.startDriving(start),
+                "autonomous traversal starts only at the traced origin");
+        java.util.List<Integer> commands = new java.util.ArrayList<>();
+        route.drive(start, 1, 1, 300, commands::add);
+        route.drive(start, 1, 1, 340, commands::add);
+        check(commands.equals(Arrays.asList(1)), "the same frame cannot send a duplicate east tap");
+        route.drive(stand, 1, 2, 380, commands::add);
+        route.drive(stand, 1, 3, 460, commands::add);
+        check(commands.equals(Arrays.asList(1, 2)), "a Stand advances automatically to the south segment");
+        check(!route.drive(end, 1, 4, 540, commands::add) && route.status().contains("concluída"),
+                "observed arrival completes the route without additional taps");
     }
 
     private static void check(boolean value,String message) {

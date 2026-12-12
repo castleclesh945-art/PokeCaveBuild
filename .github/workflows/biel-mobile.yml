@@ -4,6 +4,8 @@ name: Biel Hazzard Android
 on:
   push:
     branches: [codex/biel-hazzard-mobile, biel-mobile-navigation-rebuild]
+  pull_request:
+    branches: [biel-mobile-navigation-rebuild]
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,7 +34,7 @@ jobs:
           sed 's/<manifest xmlns:/<manifest package="com.bielhazzard.mobile.hunts" xmlns:/' "$src/AndroidManifest.xml" > "$out/AndroidManifest.xml"
           "$tools/aapt2" compile --dir "$src/res" -o "$out/resources.zip"
           "$tools/aapt2" link -I "$platform" --manifest "$out/AndroidManifest.xml" \
-            --min-sdk-version 24 --target-sdk-version 34 --version-code 1 --version-name 0.2.0 \
+            --min-sdk-version 24 --target-sdk-version 34 --version-code 2 --version-name 0.3.0 \
             -o "$out/package.apk" "$out/resources.zip"
           mapfile -t java_files < <(find "$src/java" -name '*.java' -print)
           javac -encoding UTF-8 -source 8 -target 8 -classpath "$platform" -d "$out/classes" "${java_files[@]}"
@@ -41,6 +43,7 @@ jobs:
             app/src/main/java/com/bielhazzard/mobile/nav/GridMap.java \
             app/src/main/java/com/bielhazzard/mobile/nav/AStarPlanner.java \
             app/src/main/java/com/bielhazzard/mobile/nav/NavigationEngine.java \
+            app/src/main/java/com/bielhazzard/mobile/nav/RouteRehearsal.java \
             app/src/main/java/com/bielhazzard/mobile/nav/BlockMotionEstimator.java \
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapRegion.java \
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapMotionEstimator.java \

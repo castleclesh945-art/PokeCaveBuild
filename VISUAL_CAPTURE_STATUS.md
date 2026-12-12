@@ -1,7 +1,18 @@
 # Biel Hazzard Mobile — diagnóstico de captura no Android
 
-Esta compilação permite testar a captura da tela, o controle flutuante e a gestão
-de hunts. A navegação automática permanece bloqueada por segurança.
+Esta compilação reproduz os gestos de uma hunt gravada e permite testar a
+captura da tela e a simulação de rotas em SQMs.
+
+## Reproduzir uma hunt gravada
+
+1. Selecione a hunt em **Minhas hunts** e toque em **Mostrar controles**.
+2. Abra o jogo na mesma resolução e orientação da gravação e volte ao ponto
+   inicial. Toque em **Start** para reproduzir os gestos.
+3. Em um Stand, confira a posição no jogo e toque em **Continuar**. Use
+   **Parar** para impedir os próximos gestos. Por padrão, a rota roda uma vez.
+
+A reprodução segue os toques e tempos salvos. O planejamento por SQMs permanece
+disponível como simulação manual e depende de validação para comandar o jogo.
 
 ## Instalação e teste no Android 15
 
@@ -23,21 +34,58 @@ de hunts. A navegação automática permanece bloqueada por segurança.
 
 ## Validação da navegação
 
-O recorte de diagnóstico ainda depende da geometria de referência. A calibração
-em SQMs depende de deslocamentos conhecidos no jogo. A posição relativa perde
-validade após lacunas ou leituras inválidas. O núcleo pode restaurar a origem
-anterior quando dois quadros consecutivos confirmam a mesma referência visual
-verificada. Esse fluxo ainda depende de uma fonte de posições conhecidas no
-aplicativo para registrar as referências iniciais. O serviço MediaProjection
-já entrega os recortes ao núcleo. A leitura ao vivo continua em pixels enquanto
-não houver deslocamentos conhecidos para calibrar a escala em SQMs.
+A análise lê os pixels do recorte diretamente da captura, com intervalo mínimo
+de 80 ms entre amostras. A frequência real depende dos quadros que o Android
+entrega e do tempo de processamento no aparelho.
 
-Para ligar a navegação ao jogo é preciso obter capturas reais com a cruz central
-e movimento de distância conhecida, em mais de uma geometria. Para validar
-terreno e Stands, são necessárias sequências rotuladas com piso, paredes,
-passagens bloqueadas e liberadas, efeitos e animações. Ainda precisam de
-validação no POCO F5 Pro a posição, os desvios, o retorno à rota e a estabilidade
-durante uma hunt prolongada.
+O recorte de diagnóstico depende da geometria de referência do minimapa. Em
+paisagem, pare em um local onde seja possível andar um SQM para leste e um
+para sul. Toque em **Calibrar**, ande exatamente um SQM para leste, espere o
+personagem parar e toque em **Calibrar** de novo. Toque mais uma vez para
+registrar o início do eixo vertical e repita o procedimento andando um SQM para
+sul. Faça cada passo em até 30 segundos. Se o recorte estiver indisponível ou o
+movimento for rejeitado, siga a instrução exibida no controle flutuante.
+
+O fim da calibração registra a origem relativa `0,0` e sua referência visual
+em memória. O controle passa a exibir a posição em SQMs enquanto a sequência
+de quadros for confiável. Após uma lacuna, retorne à origem e mantenha o
+personagem parado até dois quadros confirmarem a referência. Reinicie a captura
+para recalibrar se mudar o zoom do minimapa. Redimensionar, girar ou encerrar
+a captura descarta a calibração.
+
+### Traçar e simular uma rota em SQMs
+
+1. Depois da calibração, toque em **Traçar SQM** no ponto inicial. Ande devagar,
+   um SQM cardinal por vez, e aguarde a leitura após cada passo.
+2. Em cada ponto de parada, pare e toque em **Marcar SQM**. Toque em
+   **Traçar SQM** novamente para concluir o traçado.
+3. Volte manualmente ao primeiro SQM e toque em **Simular**. Siga as direções
+   que aparecem no controle. O ensaio indica a chegada aos Stands marcados
+   e ao fim da rota. Cada passo ainda é feito manualmente. Um Stand registrado
+   também pode servir de referência visual para recuperar a posição na sessão.
+4. Teste uma perda de leitura e um salto de mais de um SQM durante o traçado.
+   O app deve pedir para recomeçar. A simulação usa apenas células percorridas
+   com posição confiável. O traçado fica em memória durante a captura.
+
+### Validação da execução experimental em SQMs
+
+Em um jogo com quatro botões direcionais, toque em **Direções** e indique os
+botões de norte, leste, sul e oeste na ordem exibida. Os toques de configuração
+são interceptados pelo app. Calibre, trace a rota, volte à origem e toque em
+**Rodar SQM**. O app usa os botões configurados para emitir um passo por vez.
+Um quadro novo confirma o deslocamento ou permite recalcular por um trecho
+alternativo já percorrido. As direções precisam ser configuradas novamente
+quando o serviço for reiniciado.
+
+Antes de considerar a navegação automática validada, falta verificar a posição em capturas
+reais e ligar o reconhecimento de terreno ao planejador. No POCO F5 Pro,
+registre o minimapa em duas geometrias, com a cruz central visível. Inclua
+passos de distância conhecida nos quatro sentidos e uma volta ao ponto inicial.
+Para terreno e Stands, registre piso livre, paredes, uma passagem bloqueada e
+depois liberada, efeitos e animações. Identifique em cada trecho o que se moveu
+e onde o personagem realmente parou. Essas amostras permitem medir erros de
+posição e distinguir bloqueios temporários de paredes antes de testar desvios,
+retorno à rota e estabilidade durante uma hunt prolongada.
 
 O workflow `Biel Hazzard Android` executa os testes do núcleo Java e gera o APK
 com SDK 35, Android mínimo 7.0 (API 24) e alvo API 34. A suíte cobre entradas

@@ -41,6 +41,11 @@ public final class MinimapScaleCalibration {
         return oldValue * 0.75 + sample * 0.25;
     }
 
+    void reset() {
+        pixelsPerSqmX = 0;
+        pixelsPerSqmY = 0;
+    }
+
     public boolean isReady() { return pixelsPerSqmX > 0 && pixelsPerSqmY > 0; }
     public double pixelsPerSqmX() { return pixelsPerSqmX; }
     public double pixelsPerSqmY() { return pixelsPerSqmY; }

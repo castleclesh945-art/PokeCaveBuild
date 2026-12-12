@@ -48,10 +48,10 @@ public final class MainActivity extends Activity {
         scroll.addView(page);
         setContentView(scroll);
 
-        TextView title = label("Biel Hazzard Mobile", 28);
+        TextView title = label("Biel Hazzard Mobile 0.3.0", 28);
         title.setTextColor(0xff63d8ff);
         page.addView(title);
-        TextView limitation = label("Versão de diagnóstico. Você pode gravar hunts e testar a captura da tela. A navegação automática está bloqueada até a validação da posição e do terreno.", 14);
+        TextView limitation = label("Selecione uma hunt e toque em Start no controle flutuante, com o jogo aberto no ponto inicial. Start repete os gestos gravados. Use Simular para testar o traçado em SQMs.", 14);
         limitation.setTextColor(0xffffc66d);
         page.addView(limitation);
         page.addView(label("Minhas hunts", 19));

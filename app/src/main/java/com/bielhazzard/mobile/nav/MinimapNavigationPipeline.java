@@ -9,8 +9,13 @@ import java.util.Map;
  * trustworthy sequence of frames.
  */
 public final class MinimapNavigationPipeline {
+    private final MinimapScaleCalibration calibration;
     private final MinimapPositionTracker position;
+    private MinimapRegion.Crop calibrationBaseline;
+    private long calibrationBaselineTime;
+    private static final long MAX_CALIBRATION_STEP_NANOS = 30_000_000_000L;
     private final MinimapMapBuilder mapBuilder;
+    private final RouteRehearsal rehearsal;
     private static final long MAX_FRAME_GAP_NANOS = 1_500_000_000L;
     private static final int MAX_LANDMARKS = 32;
     private static final double MAX_LANDMARK_ERROR = 5.0;
@@ -26,9 +31,55 @@ public final class MinimapNavigationPipeline {
     public MinimapNavigationPipeline(MinimapScaleCalibration calibration,
                                      int mapWidth, int mapHeight) {
         if (calibration == null) throw new IllegalArgumentException("calibration");
+        this.calibration = calibration;
+        this.rehearsal = new RouteRehearsal(mapWidth, mapHeight);
         this.position = new MinimapPositionTracker(calibration);
         this.mapBuilder = new MinimapMapBuilder(
                 mapWidth, mapHeight, mapWidth / 2, mapHeight / 2);
+    }
+
+    /**
+     * Takes before/after snapshots around one user-confirmed step east, then
+     * one south. The final sample also establishes a relative origin.
+     */
+    public synchronized String calibrationStep(MinimapRegion.Crop crop, long frameTime, long now) {
+        if (calibration.isReady()) return "Escala calibrada. Reinicie a captura para recalibrar.";
+        if (crop == null || frameTime <= 0 || now < frameTime || now - frameTime > MAX_FRAME_GAP_NANOS) {
+            calibrationBaseline = null;
+            return "Aguardando quadro recente do minimapa.";
+        }
+        boolean horizontal = calibration.pixelsPerSqmX() == 0;
+        String direction = horizontal ? "leste" : "sul";
+        if (calibrationBaseline == null || frameTime - calibrationBaselineTime > MAX_CALIBRATION_STEP_NANOS) {
+            calibrationBaseline = crop.snapshot();
+            calibrationBaselineTime = frameTime;
+            return "Ande exatamente 1 SQM para " + direction + " e toque em Calibrar.";
+        }
+        if (frameTime <= calibrationBaselineTime) return "Aguarde um novo quadro do minimapa.";
+        MinimapMotionEstimator.Estimate motion = MinimapMotionEstimator.estimate(calibrationBaseline, crop);
+        calibrationBaseline = null;
+        if (!motion.valid || motion.confidence < NavigationEngine.MIN_CONFIDENCE
+                || !calibration.addSample(motion.mapDxPixels, motion.mapDyPixels,
+                        horizontal ? 1 : 0, horizontal ? 0 : 1, motion.confidence, motion.matchedBlocks)) {
+            return "Passo sem leitura confiável. Toque em Calibrar para tentar " + direction + " novamente.";
+        }
+        if (!calibration.isReady()) {
+            return "Eixo horizontal calibrado. Toque em Calibrar para iniciar o eixo vertical.";
+        }
+        resetPosition();
+        previousStreamCrop = crop;
+        previousStreamTime = frameTime;
+        position.update(0, 0, motion.confidence, motion.matchedBlocks, frameTime);
+        positionFresh = true;
+        latestCrop = crop;
+        confidence = motion.confidence;
+        rememberVerifiedLandmark(0, 0);
+        return "Escala calibrada. Origem relativa 0,0 registrada.";
+    }
+
+    public synchronized void resetCalibration() {
+        calibration.reset();
+        resetPosition();
     }
 
     /**
@@ -58,6 +109,7 @@ public final class MinimapNavigationPipeline {
     }
 
     public synchronized void interruptCapture() {
+        calibrationBaseline = null;
         invalidatePosition();
         previousStreamCrop = null;
         previousStreamTime = 0;
@@ -169,6 +221,47 @@ public final class MinimapNavigationPipeline {
         return engine.update(map(), mapBuilder.cell(position.x(), position.y()), confidence, nowMillis);
     }
 
+    public synchronized String updateRehearsal(long nowNanos, long nowMillis) {
+        rehearsal.observe(rehearsalCell(nowNanos), confidence, nowMillis);
+        return rehearsal.status();
+    }
+
+    public synchronized String rehearse(String action, long nowNanos) {
+        AStarPlanner.Cell cell = rehearsalCell(nowNanos);
+        switch (action) {
+            case "trace": rehearsal.toggleRecording(cell); break;
+            case "stand":
+                if (rehearsal.markStand(cell)) rememberVerifiedLandmark(position.x(), position.y());
+                break;
+            case "simulate": rehearsal.simulate(cell); break;
+            default: throw new IllegalArgumentException("Unknown rehearsal action");
+        }
+        return rehearsal.status();
+    }
+
+    public synchronized boolean startDriving(long nowNanos) {
+        return rehearsal.startDriving(rehearsalCell(nowNanos));
+    }
+
+    public synchronized boolean drive(long nowNanos, long nowMillis, java.util.function.IntPredicate send) {
+        return rehearsal.drive(rehearsalCell(nowNanos), confidence, previousStreamTime, nowMillis, send);
+    }
+
+    public synchronized void stopDriving() {
+        rehearsal.stopDriving();
+    }
+
+    public synchronized String rehearsalStatus() {
+        return rehearsal.status();
+    }
+
+    private AStarPlanner.Cell rehearsalCell(long nowNanos) {
+        long observed = position.lastTimestampNanos();
+        if (!positionFresh || confidence < MinimapMapBuilder.MIN_TERRAIN_CONFIDENCE
+                || nowNanos < observed || nowNanos - observed > MAX_FRAME_GAP_NANOS) return null;
+        return mapBuilder.cell(position.x(), position.y());
+    }
+
     public synchronized void invalidatePosition() {
         position.invalidate();
         positionFresh = false;
@@ -179,6 +272,7 @@ public final class MinimapNavigationPipeline {
         position.reset();
         mapBuilder.clear();
         landmarks.clear();
+        rehearsal.reset();
     }
     public synchronized boolean hasFreshPosition() { return positionFresh; }
     public synchronized int playerX() { return position.x(); }
