@@ -11,7 +11,7 @@ import java.util.Map;
  * Temporary obstacles create a transient path to a later original waypoint.
  */
 public final class NavigationEngine {
-    public enum State { WAITING_FOR_LOCALIZATION, FOLLOWING_ROUTE, DETOUR, RECOVERING, ARRIVED, NO_PATH, STALLED }
+    public enum State { WAITING_FOR_LOCALIZATION, FOLLOWING_ROUTE, DETOUR, RECOVERING, ARRIVED, NO_PATH, STALLED, WAITING_FOR_STEP }
     public static final double MIN_CONFIDENCE = 0.82;
     private static final long MAX_IDLE_MILLIS = 4_000;
     private static final int MAX_CELLS_WITHOUT_WAYPOINT = 64;
@@ -29,6 +29,63 @@ public final class NavigationEngine {
     public NavigationEngine(List<AStarPlanner.Cell> route) {
         if(route==null || route.size()<2) throw new IllegalArgumentException("Route requires at least two cells");
         originalRoute=Collections.unmodifiableList(new ArrayList<>(route));
+    }
+
+    private AStarPlanner.Cell dispatchedFrom, dispatchedTo;
+    private long dispatchedAtMillis;
+    private long lastFeedbackFrame = Long.MIN_VALUE;
+    private boolean feedbackInterrupted;
+
+    /**
+     * Records a movement command after the actuator accepts it. The next
+     * command must come from a newer observation than the one used here.
+     */
+    public synchronized void stepDispatched(AStarPlanner.Cell from, AStarPlanner.Cell to,
+                                              long frameNanos, long nowMillis) {
+        if (dispatchedTo != null || from == null || to == null || nowMillis < 0
+                || frameNanos != lastFeedbackFrame
+                || Math.abs((long) from.x - to.x) + Math.abs((long) from.y - to.y) != 1) {
+            throw new IllegalArgumentException("Invalid step dispatch");
+        }
+        dispatchedFrom = from;
+        dispatchedTo = to;
+        dispatchedAtMillis = nowMillis;
+        feedbackInterrupted = false;
+    }
+
+    /**
+     * Plans only from a fresh observation. A command that leaves the player
+     * in the same tile temporarily blocks its destination, allowing A* to
+     * find an alternate route through mapped terrain.
+     */
+    public synchronized Decision updateWithFeedback(GridMap map, AStarPlanner.Cell observedPosition,
+                                                     double confidence, long frameNanos, long nowMillis) {
+        if (frameNanos <= lastFeedbackFrame) {
+            return new Decision(State.WAITING_FOR_STEP, null, "Aguardando novo quadro do minimapa.");
+        }
+        lastFeedbackFrame = frameNanos;
+        if (dispatchedTo != null) {
+            boolean localized = observedPosition != null && Double.isFinite(confidence)
+                    && confidence >= MIN_CONFIDENCE && confidence <= 1;
+            if (!localized) {
+                feedbackInterrupted = true;
+                return update(map, null, confidence, nowMillis);
+            }
+            if (observedPosition.equals(dispatchedFrom)) {
+                if (feedbackInterrupted) {
+                    dispatchedAtMillis = nowMillis;
+                    feedbackInterrupted = false;
+                }
+                if (nowMillis - dispatchedAtMillis < 450) {
+                    return new Decision(State.WAITING_FOR_STEP, null, "Aguardando deslocamento do personagem.");
+                }
+                if (map.terrain(dispatchedTo.x, dispatchedTo.y) == GridMap.FREE) {
+                    map.blockTemporarily(dispatchedTo.x, dispatchedTo.y, nowMillis + 1500);
+                }
+            }
+            dispatchedFrom = dispatchedTo = null;
+        }
+        return update(map, observedPosition, confidence, nowMillis);
     }
 
     public synchronized Decision update(GridMap map, AStarPlanner.Cell observedPosition,

@@ -11,6 +11,7 @@ public final class NavigationEngineTest {
         fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll(); minimapScaleCalibration(); minimapPositionTracking(); conservativeMinimapMapping(); minimapNavigationPipeline();
         liveCalibration();
         routeRehearsal();
+        movementFeedback();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
     private static GridMap map(int w,int h) {
@@ -536,6 +537,37 @@ public final class NavigationEngineTest {
         rehearsal.reset();
         rehearsal.simulate(a);
         check(rehearsal.status().contains("Trace"), "reset discards rehearsal data tied to the previous map");
+    }
+
+    private static void movementFeedback() {
+        GridMap map = map(6, 6);
+        NavigationEngine engine = new NavigationEngine(route());
+        AStarPlanner.Cell start = new AStarPlanner.Cell(0, 2);
+        AStarPlanner.Cell blocked = new AStarPlanner.Cell(1, 2);
+        check(blocked.equals(engine.updateWithFeedback(map, start, 1, 10, 0).nextCell),
+                "feedback starts with the next adjacent waypoint");
+        engine.stepDispatched(start, blocked, 10, 0);
+        check(!engine.updateWithFeedback(map, start, 1, 10, 500).mayMove(),
+                "the frame used for dispatch cannot confirm a blocked step");
+        check(!engine.updateWithFeedback(map, start, 1, 11, 80).mayMove(),
+                "duplicate commands are withheld while the game responds");
+        check(!engine.updateWithFeedback(map, null, 0, 12, 200).mayMove(),
+                "no dispatch during lost localization");
+        check(!engine.updateWithFeedback(map, start, 1, 13, 800).mayMove()
+                        && map.isWalkable(1, 2, 800),
+                "unobserved time cannot count as evidence of a blockage");
+        NavigationEngine.Decision detour = engine.updateWithFeedback(map, start, 1, 14, 1250);
+        check(detour.state == NavigationEngine.State.DETOUR && detour.mayMove()
+                        && !blocked.equals(detour.nextCell) && !map.isWalkable(1, 2, 1250),
+                "an observed failed step triggers a temporary detour");
+        check(map.isWalkable(1, 2, 2750), "the failed step does not erase mapped terrain");
+
+        NavigationEngine direct = new NavigationEngine(route());
+        direct.updateWithFeedback(map, start, 1, 20, 3000);
+        direct.stepDispatched(start, blocked, 20, 3000);
+        check(new AStarPlanner.Cell(2, 2).equals(
+                direct.updateWithFeedback(map, blocked, 1, 21, 3080).nextCell),
+                "a successful step can issue the next command on the first fresh frame");
     }
 
     private static void check(boolean value,String message) {
