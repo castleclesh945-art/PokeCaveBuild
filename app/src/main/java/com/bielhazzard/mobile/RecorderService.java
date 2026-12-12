@@ -29,8 +29,6 @@ public final class RecorderService extends AccessibilityService {
     private enum Mode { IDLE, RECORDING, PLAYING, AT_STAND }
     private static final int TOUCH_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
-    // Safety interlock: recorded screen gestures are not map-aware navigation.
-    // Keep autonomous playback disabled until localization and terrain are validated.
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayList<Float> points = new ArrayList<>();
     private WindowManager windows;
@@ -42,6 +40,11 @@ public final class RecorderService extends AccessibilityService {
     private final Runnable captureMonitor = new Runnable() {
         @Override public void run() {
             if (controls == null || status == null) return;
+            if ((mode == Mode.PLAYING || mode == Mode.AT_STAND)
+                    && (!inTarget(route) || !layoutMatches(route))) {
+                finish("Reprodução interrompida: o jogo saiu da tela ou mudou de orientação.");
+                return;
+            }
             renderStatus();
             main.postDelayed(this, 1000);
         }
@@ -85,7 +88,7 @@ public final class RecorderService extends AccessibilityService {
         LinearLayout buttons = new LinearLayout(this);
         record = button(buttons, "Gravar", v -> beginRecord());
         stand = button(buttons, "Stand", v -> markStand());
-        play = button(buttons, "Rodar", v -> beginPlayback());
+        play = button(buttons, "Start", v -> beginPlayback());
         calibrate = button(buttons, "Calibrar", v -> label(ScreenCaptureService.calibrateMinimap()));
         stop = button(buttons, "Parar", v -> finish("Parado."));
         button(buttons, "Fechar", v -> { finish("Parado."); removeControls(); });
@@ -140,9 +143,8 @@ public final class RecorderService extends AccessibilityService {
         calibrate.setEnabled(mode == Mode.IDLE);
         rehearsalControls.setVisibility(mode == Mode.IDLE ? View.VISIBLE : View.GONE);
         stand.setEnabled(mode == Mode.RECORDING);
-        // Do not present an enabled "Rodar" control while autonomous navigation is interlocked.
-        play.setEnabled(false);
-        play.setText("Navegação bloqueada");
+        play.setEnabled(mode == Mode.IDLE || mode == Mode.AT_STAND);
+        play.setText(mode == Mode.AT_STAND ? "Continuar" : "Start");
         stop.setEnabled(mode != Mode.IDLE);
     }
 
@@ -339,23 +341,13 @@ public final class RecorderService extends AccessibilityService {
         return timestampNanos > 0L && age >= 0L && age <= 1_500_000_000L;
     }
 
-    private boolean automationReady() {
-        // Re-enable only after live minimap localization and terrain classification are validated.
-        return false;
-    }
-
     private void beginPlayback() {
         if (mode != Mode.IDLE && mode != Mode.AT_STAND) return;
-        if (!automationReady()) {
-            label("Reprodução automática bloqueada: localização por SQM e reconhecimento de terreno ainda não foram validados.");
-            return;
-        }
-        if (!captureIsFresh()) {
-            label("Reprodução bloqueada: ative a captura visual e mantenha frames atualizados.");
-            return;
-        }
         if (mode == Mode.IDLE) route = hunts.selectedRoute();
-        if (route == null) return;
+        if (route == null || !route.hasGestures()) {
+            label("Selecione uma hunt gravada em Minhas hunts.");
+            return;
+        }
         if (!inTarget(route)) {
             label("Volte ao jogo em que a rota foi gravada.");
             return;
@@ -367,7 +359,7 @@ public final class RecorderService extends AccessibilityService {
         if (mode == Mode.IDLE) cursor = 0;
         mode = Mode.PLAYING;
         int run = ++epoch;
-        label("Reproduzindo.");
+        label("Reproduzindo os gestos da hunt.");
         next(run);
     }
 
@@ -389,14 +381,17 @@ public final class RecorderService extends AccessibilityService {
                 finish("Rota parada: o jogo saiu da tela ou girou.");
                 return;
             }
-            if (!captureIsFresh()) {
-                finish("Rota parada: captura visual interrompida ou sem frames recentes.");
-                return;
-            }
             cursor++;
             if (step.duration == 0) {
                 mode = Mode.AT_STAND;
                 label("Stand detectado na gravação. Confirme a posição e toque em Continuar.");
+                return;
+            }
+            int[] location = new int[2];
+            controls.getLocationOnScreen(location);
+            if (step.xy[0] >= location[0] && step.xy[0] < location[0] + controls.getWidth()
+                    && step.xy[1] >= location[1] && step.xy[1] < location[1] + controls.getHeight()) {
+                finish("Rota parada: o próximo gesto começa sobre o controle flutuante.");
                 return;
             }
             inject(step, run, () -> next(run));
@@ -442,6 +437,7 @@ public final class RecorderService extends AccessibilityService {
         }
         draft = null;
         label(message);
+        if (controls != null) main.post(captureMonitor);
     }
 
     private void removeControls() {
