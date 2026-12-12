@@ -614,6 +614,14 @@ public final class NavigationEngineTest {
         check(commands.equals(Arrays.asList(1, 2)), "a Stand advances automatically to the south segment");
         check(!route.drive(end, 1, 4, 540, commands::add) && route.status().contains("concluída"),
                 "observed arrival completes the route without additional taps");
+        check(route.startDriving(start), "a completed trace can be started again");
+        route.drive(start, 1, 10, 600, commands::add);
+        int dispatched = commands.size();
+        check(route.drive(null, 0, 11, 12599, commands::add),
+                "localization can recover within the no-progress window");
+        check(!route.drive(null, 0, 11, 12600, commands::add)
+                        && route.status().contains("12 segundos") && commands.size() == dispatched,
+                "unrecoverable localization ends the run even if fresh frames stop");
     }
 
     private static void check(boolean value,String message) {

@@ -6,12 +6,15 @@ import java.util.List;
 /** In-memory route diagnostic driven by observed player cells. */
 final class RouteRehearsal {
     private static final int MAX_CELLS = 2048;
+    private static final long MAX_NO_PROGRESS_MILLIS = 12_000;
     private final GridMap traversed;
     private final List<AStarPlanner.Cell> trail = new ArrayList<>();
     private final List<Integer> stands = new ArrayList<>();
     private boolean recording;
     private boolean ready;
     private boolean driving;
+    private AStarPlanner.Cell lastDrivePosition;
+    private long lastDriveProgressAt;
     private NavigationEngine engine;
     private int segmentStart;
     private int nextStand;
@@ -100,6 +103,8 @@ final class RouteRehearsal {
         segmentStart = nextStand = 0;
         startSegment();
         driving = true;
+        lastDrivePosition = position;
+        lastDriveProgressAt = -1;
         status = "Navegando pelos SQMs observados.";
         return true;
     }
@@ -107,6 +112,16 @@ final class RouteRehearsal {
     boolean drive(AStarPlanner.Cell cell, double confidence, long frameNanos,
                   long nowMillis, java.util.function.IntPredicate send) {
         if (!driving) return false;
+        if (lastDriveProgressAt < 0 || (inside(cell) && !cell.equals(lastDrivePosition)
+                && Double.isFinite(confidence) && confidence >= NavigationEngine.MIN_CONFIDENCE
+                && confidence <= 1)) {
+            if (inside(cell)) lastDrivePosition = cell;
+            lastDriveProgressAt = nowMillis;
+        } else if (nowMillis - lastDriveProgressAt >= MAX_NO_PROGRESS_MILLIS) {
+            stopDriving();
+            status = "Rota SQM parada: sem avanço ou posição recuperada por 12 segundos.";
+            return false;
+        }
         NavigationEngine.Decision decision = engine.updateWithFeedback(
                 traversed, cell, confidence, frameNanos, nowMillis);
         if (decision.state == NavigationEngine.State.ARRIVED) {
@@ -126,6 +141,8 @@ final class RouteRehearsal {
                 engine.stepDispatched(cell, next, frameNanos, nowMillis);
                 status = decision.reason;
             }
+        } else if (decision.state != NavigationEngine.State.WAITING_FOR_STEP) {
+            status = decision.reason;
         }
         return driving;
     }
