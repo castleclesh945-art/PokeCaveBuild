@@ -56,8 +56,9 @@ public final class MinimapNavigationPipeline {
         if (frameTime <= calibrationBaselineTime) return "Aguarde um novo quadro do minimapa.";
         MinimapMotionEstimator.Estimate motion = MinimapMotionEstimator.estimate(calibrationBaseline, crop);
         calibrationBaseline = null;
-        if (!motion.valid || !calibration.addSample(motion.mapDxPixels, motion.mapDyPixels,
-                horizontal ? 1 : 0, horizontal ? 0 : 1, motion.confidence, motion.matchedBlocks)) {
+        if (!motion.valid || motion.confidence < NavigationEngine.MIN_CONFIDENCE
+                || !calibration.addSample(motion.mapDxPixels, motion.mapDyPixels,
+                        horizontal ? 1 : 0, horizontal ? 0 : 1, motion.confidence, motion.matchedBlocks)) {
             return "Passo sem leitura confiável. Toque em Calibrar para tentar " + direction + " novamente.";
         }
         if (!calibration.isReady()) {
