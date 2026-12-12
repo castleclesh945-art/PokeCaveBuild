@@ -130,7 +130,19 @@ public final class NavigationEngineTest {
         NavigationEngine.Decision d=e.update(m,new AStarPlanner.Cell(3,2),.97,0);
         check(d.nextCell.equals(new AStarPlanner.Cell(4,2)),"relocalize on known route ahead");
         d=e.update(m,new AStarPlanner.Cell(6,4),.99,1);
-        check(d.state==NavigationEngine.State.RECOVERING && !d.mayMove(),"unknown displacement waits safely");
+        check(d.state==NavigationEngine.State.DETOUR && d.mayMove(),"mapped distant displacement can return to route");
+        AStarPlanner.Cell position = new AStarPlanner.Cell(6,4);
+        for (int i=0; i<12 && d.mayMove(); i++) {
+            position=d.nextCell;
+            d=e.update(m,position,.99,i+2);
+        }
+        check(d.state==NavigationEngine.State.ARRIVED && position.equals(route().get(4)),
+                "distant mapped displacement reaches the original destination");
+        NavigationEngine unknown = new NavigationEngine(route());
+        m.setTerrain(6,4,GridMap.UNKNOWN);
+        d=unknown.update(m,new AStarPlanner.Cell(6,4),.99,20);
+        check(d.state==NavigationEngine.State.RECOVERING && !d.mayMove(),
+                "unmapped displacement still waits safely");
     }
     private static void standArrivalAndLongHunt() {
         GridMap m=map(6,5); NavigationEngine e=new NavigationEngine(route());
