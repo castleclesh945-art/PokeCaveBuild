@@ -138,6 +138,47 @@ class VisionTests(unittest.TestCase):
         self.assertIn((1, 0), app.tilemap.edges[(0, 0)])
         self.assertEqual(app.tilemap.export()['pending'], [])
 
+    def test_play_detours_around_failed_step_and_rejoins_original_stand(self):
+        from threading import Event
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from navigation import TileMap
+        from pokecave import App
+
+        app = App.__new__(App)
+        origin, blocked, stand = (0, 0), (1, 0), (2, 0)
+        detour = [origin, (0, 1), (1, 1), (2, 1), stand]
+        app.tilemap = TileMap()
+        for a, b in zip(detour, detour[1:]):
+            app.tilemap.observe(a, b)
+        app.tilemap.observe(origin, blocked)
+        app.tilemap.observe(blocked, stand)
+        app.route = [{'type': 'stand', 'position': stand, 'wait': 0}]
+        app.tracker = SimpleNamespace(pos=origin, crop=lambda: self.scene,
+                                      confirm_stationary=lambda scene: True)
+        app.tracker.anchor = lambda position, scene: setattr(app.tracker, 'pos', position)
+        app.remember_tile = Mock()
+        app.target = SimpleNamespace(isActive=True)
+        app.window_ready = lambda: True
+        app.stop_event, app.pause_event, app.lure_hold = Event(), Event(), Event()
+        app.pause_event.set()
+        app.lure_hold.set()
+        app.run_delay, app.run_repeat, app.run_correct = 0, False, False
+        app.status = Mock()
+        app.root = SimpleNamespace(after=lambda delay, callback: callback())
+        app.send_step = Mock()
+        observations = [(0, 0), (0, 1), (1, 0), (1, 0), (0, -1)]
+        app.verify_move = Mock(side_effect=[(delta, self.scene) for delta in observations])
+
+        app.play()
+
+        self.assertEqual([call.args[0] for call in app.send_step.call_args_list],
+                         ['right', 'down', 'right', 'right', 'up'])
+        self.assertEqual(app.tracker.pos, stand)
+        app.status.set.assert_called_with('Destino alcançado: ' + str(stand))
+        self.assertEqual(app.route[0]['position'], stand)
+        self.assertIn(blocked, app.tilemap.edges[origin])
+
     def test_step_confirmation_requires_continuous_stationary_evidence(self):
         from unittest.mock import Mock
         from pokecave import App
