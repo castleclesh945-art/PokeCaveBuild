@@ -9,7 +9,11 @@ import java.util.Map;
  * trustworthy sequence of frames.
  */
 public final class MinimapNavigationPipeline {
+    private final MinimapScaleCalibration calibration;
     private final MinimapPositionTracker position;
+    private MinimapRegion.Crop calibrationBaseline;
+    private long calibrationBaselineTime;
+    private static final long MAX_CALIBRATION_STEP_NANOS = 30_000_000_000L;
     private final MinimapMapBuilder mapBuilder;
     private static final long MAX_FRAME_GAP_NANOS = 1_500_000_000L;
     private static final int MAX_LANDMARKS = 32;
@@ -26,9 +30,53 @@ public final class MinimapNavigationPipeline {
     public MinimapNavigationPipeline(MinimapScaleCalibration calibration,
                                      int mapWidth, int mapHeight) {
         if (calibration == null) throw new IllegalArgumentException("calibration");
+        this.calibration = calibration;
         this.position = new MinimapPositionTracker(calibration);
         this.mapBuilder = new MinimapMapBuilder(
                 mapWidth, mapHeight, mapWidth / 2, mapHeight / 2);
+    }
+
+    /**
+     * Takes before/after snapshots around one user-confirmed step east, then
+     * one south. The final sample also establishes a relative origin.
+     */
+    public synchronized String calibrationStep(MinimapRegion.Crop crop, long frameTime, long now) {
+        if (calibration.isReady()) return "Escala calibrada. Reinicie a captura para recalibrar.";
+        if (crop == null || frameTime <= 0 || now < frameTime || now - frameTime > MAX_FRAME_GAP_NANOS) {
+            calibrationBaseline = null;
+            return "Aguardando quadro recente do minimapa.";
+        }
+        boolean horizontal = calibration.pixelsPerSqmX() == 0;
+        String direction = horizontal ? "leste" : "sul";
+        if (calibrationBaseline == null || frameTime - calibrationBaselineTime > MAX_CALIBRATION_STEP_NANOS) {
+            calibrationBaseline = crop.snapshot();
+            calibrationBaselineTime = frameTime;
+            return "Ande exatamente 1 SQM para " + direction + " e toque em Calibrar.";
+        }
+        if (frameTime <= calibrationBaselineTime) return "Aguarde um novo quadro do minimapa.";
+        MinimapMotionEstimator.Estimate motion = MinimapMotionEstimator.estimate(calibrationBaseline, crop);
+        calibrationBaseline = null;
+        if (!motion.valid || !calibration.addSample(motion.mapDxPixels, motion.mapDyPixels,
+                horizontal ? 1 : 0, horizontal ? 0 : 1, motion.confidence, motion.matchedBlocks)) {
+            return "Passo sem leitura confiável. Toque em Calibrar para tentar " + direction + " novamente.";
+        }
+        if (!calibration.isReady()) {
+            return "Eixo horizontal calibrado. Toque em Calibrar para iniciar o eixo vertical.";
+        }
+        resetPosition();
+        previousStreamCrop = crop;
+        previousStreamTime = frameTime;
+        position.update(0, 0, motion.confidence, motion.matchedBlocks, frameTime);
+        positionFresh = true;
+        latestCrop = crop;
+        confidence = motion.confidence;
+        rememberVerifiedLandmark(0, 0);
+        return "Escala calibrada. Origem relativa 0,0 registrada.";
+    }
+
+    public synchronized void resetCalibration() {
+        calibration.reset();
+        resetPosition();
     }
 
     /**
@@ -58,6 +106,7 @@ public final class MinimapNavigationPipeline {
     }
 
     public synchronized void interruptCapture() {
+        calibrationBaseline = null;
         invalidatePosition();
         previousStreamCrop = null;
         previousStreamTime = 0;

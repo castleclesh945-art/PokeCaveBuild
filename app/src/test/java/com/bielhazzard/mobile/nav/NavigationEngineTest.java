@@ -9,6 +9,7 @@ public final class NavigationEngineTest {
     public static void main(String[] args) {
         unknownTerrainIsBlocked(); recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); repeatedWaypointRoute(); movingObstacleExpiry(); movementProgressLimits();
         fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll(); minimapScaleCalibration(); minimapPositionTracking(); conservativeMinimapMapping(); minimapNavigationPipeline();
+        liveCalibration();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
     private static GridMap map(int w,int h) {
@@ -441,6 +442,56 @@ public final class NavigationEngineTest {
         pipeline.resetPosition();
         check(pipeline.map().terrain(31,32)==GridMap.UNKNOWN,
                 "a new origin discards terrain tied to the old origin");
+    }
+
+    private static void liveCalibration() {
+        int width = 768, height = 346;
+        byte[] texture = new byte[width * height];
+        new java.util.Random(123).nextBytes(texture);
+        MinimapRegion.Crop start = shiftedCrop(texture, width, height, 0, 0);
+        MinimapRegion.Crop east = shiftedCrop(texture, width, height, 3, 0);
+        MinimapRegion.Crop south = shiftedCrop(texture, width, height, 3, 3);
+        MinimapRegion.Crop step = shiftedCrop(texture, width, height, 6, 3);
+        MinimapScaleCalibration scale = new MinimapScaleCalibration();
+        MinimapNavigationPipeline pipeline = new MinimapNavigationPipeline(scale, 64, 64);
+        pipeline.calibrationStep(start, 1, 2_000_000_000L);
+        pipeline.calibrationStep(east, 2, 3);
+        check(scale.pixelsPerSqmX() == 0, "a stale frame cannot establish a calibration baseline");
+        pipeline.resetCalibration();
+        pipeline.calibrationStep(start, 4, 4);
+        pipeline.calibrationStep(east, 4, 5);
+        check(scale.pixelsPerSqmX() == 0, "calibration requires two distinct captured frames");
+        pipeline.calibrationStep(east, 5, 5);
+        check(scale.pixelsPerSqmX() == 3 && !scale.isReady(), "only the east axis is calibrated");
+        pipeline.calibrationStep(east, 6, 6);
+        pipeline.interruptCapture();
+        pipeline.calibrationStep(south, 7, 7);
+        check(!scale.isReady(), "an interruption discards an unfinished pair");
+        pipeline.calibrationStep(east, 8, 8);
+        check(!scale.isReady(), "a step in the wrong direction cannot calibrate");
+        pipeline.calibrationStep(east, 9, 9);
+        pipeline.calibrationStep(south, 10, 10);
+        check(scale.isReady() && pipeline.hasFreshPosition() && pipeline.playerX() == 0
+                && pipeline.playerY() == 0, "completing both axes anchors the relative origin");
+        MinimapNavigationPipeline.Update movement = pipeline.acceptFrame(step, 11);
+        check(movement.accepted && movement.playerX == 1 && movement.playerY == 0,
+                "live frames use the calibrated scale");
+        pipeline.interruptCapture();
+        check(!pipeline.acceptFrame(south, 12).accepted && !pipeline.acceptFrame(south, 13).accepted
+                && pipeline.acceptFrame(south, 14).accepted && pipeline.playerX() == 0,
+                "two matching frames recover the calibration origin after interruption");
+        pipeline.resetCalibration();
+        check(!scale.isReady() && !pipeline.hasFreshPosition(),
+                "a new capture session must recalibrate and discard its origin");
+    }
+
+    private static MinimapRegion.Crop shiftedCrop(byte[] texture, int width, int height,
+                                                  int left, int up) {
+        byte[] shifted = new byte[texture.length];
+        for (int y = 0; y < height - up; y++) {
+            System.arraycopy(texture, (y + up) * width + left, shifted, y * width, width - left);
+        }
+        return MinimapRegion.isolate(shifted, width, height);
     }
 
     private static void check(boolean value,String message) {

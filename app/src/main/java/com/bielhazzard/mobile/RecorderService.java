@@ -46,7 +46,7 @@ public final class RecorderService extends AccessibilityService {
             main.postDelayed(this, 1000);
         }
     };
-    private Button record, stand, play, stop;
+    private Button record, stand, play, stop, calibrate;
     private Hunts hunts;
     private String nextName = "";
     private String draftName = "";
@@ -85,6 +85,7 @@ public final class RecorderService extends AccessibilityService {
         record = button(buttons, "Gravar", v -> beginRecord());
         stand = button(buttons, "Stand", v -> markStand());
         play = button(buttons, "Rodar", v -> beginPlayback());
+        calibrate = button(buttons, "Calibrar", v -> label(ScreenCaptureService.calibrateMinimap()));
         stop = button(buttons, "Parar", v -> finish("Parado."));
         button(buttons, "Fechar", v -> { finish("Parado."); removeControls(); });
         controls.addView(buttons);
@@ -92,12 +93,12 @@ public final class RecorderService extends AccessibilityService {
         status.setTextColor(0xffb9e6ff);
         status.setTextSize(11);
         status.setPadding(dp(5), 0, dp(5), dp(4));
-        status.setMaxLines(2);
+        status.setMaxLines(4);
         controls.addView(status);
         WindowManager.LayoutParams params = overlay(WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
-        params.gravity = Gravity.TOP | Gravity.END;
+        params.gravity = Gravity.TOP | Gravity.START;
         windows.addView(controls, params);
         main.removeCallbacks(captureMonitor);
         main.post(captureMonitor);
@@ -130,6 +131,7 @@ public final class RecorderService extends AccessibilityService {
         statusMessage = message;
         renderStatus();
         record.setEnabled(mode == Mode.IDLE);
+        calibrate.setEnabled(mode == Mode.IDLE);
         stand.setEnabled(mode == Mode.RECORDING);
         // Do not present an enabled "Rodar" control while autonomous navigation is interlocked.
         play.setEnabled(false);

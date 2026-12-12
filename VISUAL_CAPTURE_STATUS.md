@@ -23,21 +23,30 @@ de hunts. A navegação automática permanece bloqueada por segurança.
 
 ## Validação da navegação
 
-O recorte de diagnóstico ainda depende da geometria de referência. A calibração
-em SQMs depende de deslocamentos conhecidos no jogo. A posição relativa perde
-validade após lacunas ou leituras inválidas. O núcleo pode restaurar a origem
-anterior quando dois quadros consecutivos confirmam a mesma referência visual
-verificada. Esse fluxo ainda depende de uma fonte de posições conhecidas no
-aplicativo para registrar as referências iniciais. O serviço MediaProjection
-já entrega os recortes ao núcleo. A leitura ao vivo continua em pixels enquanto
-não houver deslocamentos conhecidos para calibrar a escala em SQMs.
+O recorte de diagnóstico depende da geometria de referência do minimapa. Em
+paisagem, pare em um local onde seja possível andar um SQM para leste e um
+para sul. Toque em **Calibrar**, ande exatamente um SQM para leste, espere o
+personagem parar e toque em **Calibrar** de novo. Toque mais uma vez para
+registrar o início do eixo vertical e repita o procedimento andando um SQM para
+sul. Faça cada passo em até 30 segundos. Se o recorte estiver indisponível ou o
+movimento for rejeitado, siga a instrução exibida no controle flutuante.
 
-Para ligar a navegação ao jogo é preciso obter capturas reais com a cruz central
-e movimento de distância conhecida, em mais de uma geometria. Para validar
-terreno e Stands, são necessárias sequências rotuladas com piso, paredes,
-passagens bloqueadas e liberadas, efeitos e animações. Ainda precisam de
-validação no POCO F5 Pro a posição, os desvios, o retorno à rota e a estabilidade
-durante uma hunt prolongada.
+O fim da calibração registra a origem relativa `0,0` e sua referência visual
+em memória. O controle passa a exibir a posição em SQMs enquanto a sequência
+de quadros for confiável. Após uma lacuna, retorne à origem e mantenha o
+personagem parado até dois quadros confirmarem a referência. Reinicie a captura
+para recalibrar se mudar o zoom do minimapa. Redimensionar, girar ou encerrar
+a captura descarta a calibração.
+
+Antes de habilitar a navegação automática, falta validar a posição em capturas
+reais e ligar o reconhecimento de terreno ao planejador. No POCO F5 Pro,
+registre o minimapa em duas geometrias, com a cruz central visível. Inclua
+passos de distância conhecida nos quatro sentidos e uma volta ao ponto inicial.
+Para terreno e Stands, registre piso livre, paredes, uma passagem bloqueada e
+depois liberada, efeitos e animações. Identifique em cada trecho o que se moveu
+e onde o personagem realmente parou. Essas amostras permitem medir erros de
+posição e distinguir bloqueios temporários de paredes antes de testar desvios,
+retorno à rota e estabilidade durante uma hunt prolongada.
 
 O workflow `Biel Hazzard Android` executa os testes do núcleo Java e gera o APK
 com SDK 35, Android mínimo 7.0 (API 24) e alvo API 34. A suíte cobre entradas

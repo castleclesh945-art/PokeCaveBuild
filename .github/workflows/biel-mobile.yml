@@ -4,6 +4,8 @@ name: Biel Hazzard Android
 on:
   push:
     branches: [codex/biel-hazzard-mobile, biel-mobile-navigation-rebuild]
+  pull_request:
+    branches: [biel-mobile-navigation-rebuild]
   workflow_dispatch:
 permissions:
   contents: read

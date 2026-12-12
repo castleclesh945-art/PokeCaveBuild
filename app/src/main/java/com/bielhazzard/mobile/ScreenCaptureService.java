@@ -36,6 +36,7 @@ import com.bielhazzard.mobile.nav.MinimapScaleCalibration;
 public final class ScreenCaptureService extends Service {
     private static final String CHANNEL = "biel_screen_capture";
     private static final int NOTIFICATION_ID = 7402;
+    private static volatile ScreenCaptureService activeService;
     public static volatile Frame latestFrame;
     public static volatile MotionSnapshot latestMotion;
     public static volatile MinimapSnapshot latestMinimap;
@@ -69,6 +70,7 @@ public final class ScreenCaptureService extends Service {
         worker.start();
         handler = new Handler(worker.getLooper());
         createChannel();
+        activeService = this;
     }
 
     @Override public synchronized int onStartCommand(Intent intent, int flags, int startId) {
@@ -85,7 +87,6 @@ public final class ScreenCaptureService extends Service {
         captureStatus = "Iniciando captura...";
         // Release any prior session before accepting a fresh user consent result.
         releaseProjectionSession();
-        navigationPipeline.resetPosition();
         // A new MediaProjection session must never reuse a previous frame pair.
         try {
             int resultCode = intent.getIntExtra("resultCode", 0);
@@ -313,6 +314,17 @@ public final class ScreenCaptureService extends Service {
                 .setOngoing(true).build();
     }
 
+    static String calibrateMinimap() {
+        ScreenCaptureService service = activeService;
+        if (service == null) return "Ative a captura visual primeiro.";
+        synchronized (service) {
+            Frame frame = latestFrame;
+            if (service.projection == null || frame == null) return "Aguardando quadro do minimapa.";
+            return service.navigationPipeline.calibrationStep(
+                    frame.minimapCandidate, frame.timestampNanos, System.nanoTime());
+        }
+    }
+
     private void updateMinimap(Frame frame) {
         MinimapNavigationPipeline.Update update = navigationPipeline.acceptFrame(
                 frame.minimapCandidate, frame.timestampNanos);
@@ -320,7 +332,7 @@ public final class ScreenCaptureService extends Service {
     }
 
     private void invalidateFrames() {
-        navigationPipeline.interruptCapture();
+        navigationPipeline.resetCalibration();
         latestFrame = null;
         latestMotion = null;
         latestMinimap = null;
@@ -361,6 +373,7 @@ public final class ScreenCaptureService extends Service {
     }
 
     @Override public synchronized void onDestroy() {
+        if (activeService == this) activeService = null;
         captureStatus = "Captura desligada";
         releaseProjectionSession();
         if (worker != null) { worker.quitSafely(); worker = null; }
