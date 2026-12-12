@@ -315,17 +315,19 @@ class App:
   deadline=time.monotonic()+15
   while not self.stop_event.is_set():
    try:
-    if self.pause_event.is_set() and self.lure_hold.is_set() and self.window_ready():
+    if not self.pause_event.is_set() or not self.lure_hold.is_set():
+     deadline=time.monotonic()+15
+    elif self.window_ready():
      score,p=self.match_location()
      if score>=.96 and p in self.tilemap.edges:
       if self.stop_event.wait(.3):return False
+      if not self.pause_event.is_set() or not self.lure_hold.is_set() or not self.window_ready():
+       continue
       scene=tracker.crop()
       score2,p2=self.match_location(scene)
       if p2==p and score2>=.96:
        tracker.anchor(p,scene)
        return True
-    else:
-     deadline=time.monotonic()+15
    except Exception:
     pass
    if time.monotonic()>=deadline or self.stop_event.wait(.25):return False
@@ -554,9 +556,11 @@ class App:
      goal=tuple(action['position'])
      remaining=float(action.get('wait',0)) if action['type']=='stand' else 0
      explored=set();failures={};retry_until=None
+     no_progress_since=None
      while not self.stop_event.is_set():
       if not self.pause_event.is_set() or not self.lure_hold.is_set():
        retry_until=None
+       no_progress_since=None
        self.stop_event.wait(.1);continue
       before=None
       if self.window_ready():
@@ -570,6 +574,7 @@ class App:
        continue
       p=tuple(tracker.pos)
       if p==goal:
+       no_progress_since=None
        if remaining<=0:
         self.root.after(0,lambda g=goal:self.status.set('Destino alcançado: '+str(g)))
         break
@@ -577,6 +582,10 @@ class App:
        if not self.stop_event.wait(tick) and self.pause_event.is_set() and self.lure_hold.is_set():
         remaining-=tick
        continue
+      now=time.monotonic()
+      if no_progress_since is None:no_progress_since=now
+      if now-no_progress_since>=25:
+       raise RuntimeError('Sem avanço confirmado até '+str(goal))
       path=self.tilemap.path(p,goal)
       probing=False
       if path and len(path)>1:
@@ -620,6 +629,7 @@ class App:
         tracker.invalidate()
         continue
        tracker.anchor(position,after)
+       no_progress_since=None
        self.remember_tile(position,after)
       # A sideways displacement changes the starting tile but does not prove
       # the intended edge is blocked. Replan from the visually observed tile.

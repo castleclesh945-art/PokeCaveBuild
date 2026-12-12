@@ -179,6 +179,25 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(app.route[0]['position'], stand)
         self.assertIn(blocked, app.tilemap.edges[origin])
 
+    def test_recovery_expires_when_game_window_stays_unavailable(self):
+        from threading import Event
+        from unittest.mock import Mock
+        from pokecave import App
+        app = App.__new__(App)
+        app.tracker = Mock()
+        app.stop_event = Mock()
+        app.stop_event.is_set.return_value = False
+        app.stop_event.wait.return_value = False
+        app.pause_event, app.lure_hold = Event(), Event()
+        app.pause_event.set()
+        app.lure_hold.set()
+        app.window_ready = lambda: False
+        app.match_location = Mock()
+        with patch('pokecave.time.monotonic', side_effect=[0, 5, 10, 15]):
+            self.assertFalse(app.recover_location())
+        app.match_location.assert_not_called()
+        app.tracker.anchor.assert_not_called()
+
     def test_step_confirmation_requires_continuous_stationary_evidence(self):
         from unittest.mock import Mock
         from pokecave import App
