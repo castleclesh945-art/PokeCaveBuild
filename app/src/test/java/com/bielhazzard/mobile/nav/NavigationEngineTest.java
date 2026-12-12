@@ -12,6 +12,7 @@ public final class NavigationEngineTest {
         liveCalibration();
         routeRehearsal();
         movementFeedback();
+        autonomousRouteSegments();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
     private static GridMap map(int w,int h) {
@@ -568,6 +569,29 @@ public final class NavigationEngineTest {
         check(new AStarPlanner.Cell(2, 2).equals(
                 direct.updateWithFeedback(map, blocked, 1, 21, 3080).nextCell),
                 "a successful step can issue the next command on the first fresh frame");
+    }
+
+    private static void autonomousRouteSegments() {
+        RouteRehearsal route = new RouteRehearsal(8, 8);
+        AStarPlanner.Cell start = new AStarPlanner.Cell(2, 2);
+        AStarPlanner.Cell stand = new AStarPlanner.Cell(3, 2);
+        AStarPlanner.Cell end = new AStarPlanner.Cell(3, 3);
+        route.toggleRecording(start);
+        route.observe(stand, 1, 100);
+        route.markStand(stand);
+        route.observe(end, 1, 200);
+        route.toggleRecording(end);
+        check(!route.startDriving(end) && route.startDriving(start),
+                "autonomous traversal starts only at the traced origin");
+        java.util.List<Integer> commands = new java.util.ArrayList<>();
+        route.drive(start, 1, 1, 300, commands::add);
+        route.drive(start, 1, 1, 340, commands::add);
+        check(commands.equals(Arrays.asList(1)), "the same frame cannot send a duplicate east tap");
+        route.drive(stand, 1, 2, 380, commands::add);
+        route.drive(stand, 1, 3, 460, commands::add);
+        check(commands.equals(Arrays.asList(1, 2)), "a Stand advances automatically to the south segment");
+        check(!route.drive(end, 1, 4, 540, commands::add) && route.status().contains("concluída"),
+                "observed arrival completes the route without additional taps");
     }
 
     private static void check(boolean value,String message) {

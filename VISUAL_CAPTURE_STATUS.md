@@ -67,7 +67,17 @@ a captura descarta a calibração.
    O app deve pedir para recomeçar. A simulação usa apenas células percorridas
    com posição confiável. O traçado fica em memória durante a captura.
 
-Antes de habilitar a navegação automática, falta validar a posição em capturas
+### Validação da execução experimental em SQMs
+
+Em um jogo com quatro botões direcionais, toque em **Direções** e indique os
+botões de norte, leste, sul e oeste na ordem exibida. Os toques de configuração
+são interceptados pelo app. Calibre, trace a rota, volte à origem e toque em
+**Rodar SQM**. O app usa os botões configurados para emitir um passo por vez.
+Um quadro novo confirma o deslocamento ou permite recalcular por um trecho
+alternativo já percorrido. As direções precisam ser configuradas novamente
+quando o serviço for reiniciado.
+
+Antes de considerar a navegação automática validada, falta verificar a posição em capturas
 reais e ligar o reconhecimento de terreno ao planejador. No POCO F5 Pro,
 registre o minimapa em duas geometrias, com a cruz central visível. Inclua
 passos de distância conhecida nos quatro sentidos e uma volta ao ponto inicial.

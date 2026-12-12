@@ -26,7 +26,7 @@ import java.util.ArrayList;
 
 public final class RecorderService extends AccessibilityService {
     static RecorderService connected;
-    private enum Mode { IDLE, RECORDING, PLAYING, AT_STAND }
+    private enum Mode { IDLE, RECORDING, PLAYING, AT_STAND, BINDING, DRIVING }
     private static final int TOUCH_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -55,7 +55,10 @@ public final class RecorderService extends AccessibilityService {
     private String nextName = "";
     private String draftName = "";
     private Mode mode = Mode.IDLE;
-    private Route route, draft;
+    private Route route, draft, directionLayout;
+    private final float[][] directions = new float[4][];
+    private static final String[] DIRECTION_NAMES = {"norte", "leste", "sul", "oeste"};
+    private int directionToBind;
     private long startedAt, previousAt;
     private int epoch, cursor;
     private boolean finger, sending;
@@ -98,6 +101,10 @@ public final class RecorderService extends AccessibilityService {
         button(rehearsalControls, "Marcar SQM", v -> showRehearsal("stand"));
         button(rehearsalControls, "Simular", v -> showRehearsal("simulate"));
         controls.addView(rehearsalControls);
+        LinearLayout drivingControls = new LinearLayout(this);
+        button(drivingControls, "Direções", v -> bindDirections());
+        button(drivingControls, "Rodar SQM", v -> startDriving());
+        rehearsalControls.addView(drivingControls);
         status = new TextView(this);
         status.setTextColor(0xffb9e6ff);
         status.setTextSize(11);
@@ -211,6 +218,76 @@ public final class RecorderService extends AccessibilityService {
     private boolean layoutMatches(Route current) {
         Point size = displaySize();
         return size.x == current.width && size.y == current.height && rotation() == current.rotation;
+    }
+
+    private void bindDirections() {
+        if (mode != Mode.IDLE) return;
+        String target = foreground();
+        if (target.isEmpty() || target.equals(getPackageName()) || target.equals("com.android.settings")) {
+            label("Abra o jogo antes de configurar as direções.");
+            return;
+        }
+        Point size = displaySize();
+        directionLayout = new Route(target, size.x, size.y, rotation());
+        directionToBind = 0;
+        mode = Mode.BINDING;
+        epoch++;
+        capture = new View(this);
+        capture.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() != MotionEvent.ACTION_UP) return true;
+            if (!inTarget(directionLayout) || !layoutMatches(directionLayout)) {
+                finish("Configuração interrompida: o jogo saiu da tela ou girou.");
+                return true;
+            }
+            directions[directionToBind++] = new float[]{event.getRawX(), event.getRawY()};
+            if (directionToBind == directions.length) finish("Direções configuradas nesta sessão.");
+            else label("Toque no botão de movimento para " + DIRECTION_NAMES[directionToBind] + ".");
+            return true;
+        });
+        main.removeCallbacks(captureMonitor);
+        windows.removeViewImmediate(controls);
+        windows.addView(capture, overlay(-1, -1, TOUCH_FLAGS));
+        createControls();
+        label("Toque no botão de movimento para norte.");
+    }
+
+    private void startDriving() {
+        if (mode != Mode.IDLE) return;
+        if (directionToBind != directions.length || !inTarget(directionLayout)
+                || !layoutMatches(directionLayout)) {
+            label("Configure as direções no jogo e mantenha a mesma orientação.");
+            return;
+        }
+        if (!ScreenCaptureService.startDriving()) {
+            label("Trace a rota em SQMs e volte ao primeiro quadrado com a captura ativa.");
+            return;
+        }
+        mode = Mode.DRIVING;
+        int run = ++epoch;
+        label("");
+        drive(run);
+    }
+
+    private void drive(int run) {
+        if (mode != Mode.DRIVING || epoch != run) return;
+        if (!inTarget(directionLayout) || !layoutMatches(directionLayout) || !captureIsFresh()) {
+            finish("Navegação SQM parada: jogo, orientação ou captura alterada.");
+            return;
+        }
+        if (!sending && !ScreenCaptureService.drive(direction -> {
+            float[] point = directions[direction];
+            int[] location = new int[2];
+            controls.getLocationOnScreen(location);
+            if (point[0] >= location[0] && point[0] < location[0] + controls.getWidth()
+                    && point[1] >= location[1] && point[1] < location[1] + controls.getHeight()) return false;
+            sending = true;
+            return inject(new Route.Step(0, 40, point), run, () -> sending = false);
+        })) {
+            if (epoch == run) finish(ScreenCaptureService.rehearsalStatus.isEmpty()
+                    ? "Navegação SQM encerrada." : ScreenCaptureService.rehearsalStatus);
+            return;
+        }
+        main.postDelayed(() -> drive(run), 40);
     }
 
     private void beginRecord() {
@@ -389,7 +466,7 @@ public final class RecorderService extends AccessibilityService {
         }, step.wait);
     }
 
-    private void inject(Route.Step step, int run, Runnable completed) {
+    private boolean inject(Route.Step step, int run, Runnable completed) {
         Path path = new Path();
         path.moveTo(step.xy[0], step.xy[1]);
         for (int i = 2; i < step.xy.length; i += 2) path.lineTo(step.xy[i], step.xy[i + 1]);
@@ -404,12 +481,14 @@ public final class RecorderService extends AccessibilityService {
             }
         }, main);
         if (!accepted) finish("Android recusou o gesto.");
+        return accepted;
     }
 
     private void finish(String message) {
         epoch++;
         main.removeCallbacksAndMessages(null);
         Mode previous = mode;
+        if (previous == Mode.DRIVING) ScreenCaptureService.stopDriving();
         mode = Mode.IDLE;
         finger = sending = false;
         points.clear();
@@ -443,7 +522,8 @@ public final class RecorderService extends AccessibilityService {
             final int run = epoch;
             main.postDelayed(() -> {
                 if (epoch != run || mode == Mode.IDLE) return;
-                Route current = mode == Mode.RECORDING ? draft : route;
+                Route current = mode == Mode.RECORDING ? draft
+                        : (mode == Mode.BINDING || mode == Mode.DRIVING) ? directionLayout : route;
                 if (!inTarget(current)) finish("Parado: o jogo saiu da tela.");
             }, 120);
         }

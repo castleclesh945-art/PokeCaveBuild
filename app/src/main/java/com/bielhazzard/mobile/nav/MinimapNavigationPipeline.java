@@ -239,6 +239,22 @@ public final class MinimapNavigationPipeline {
         return rehearsal.status();
     }
 
+    public synchronized boolean startDriving(long nowNanos) {
+        return rehearsal.startDriving(rehearsalCell(nowNanos));
+    }
+
+    public synchronized boolean drive(long nowNanos, long nowMillis, java.util.function.IntPredicate send) {
+        return rehearsal.drive(rehearsalCell(nowNanos), confidence, previousStreamTime, nowMillis, send);
+    }
+
+    public synchronized void stopDriving() {
+        rehearsal.stopDriving();
+    }
+
+    public synchronized String rehearsalStatus() {
+        return rehearsal.status();
+    }
+
     private AStarPlanner.Cell rehearsalCell(long nowNanos) {
         long observed = position.lastTimestampNanos();
         if (!positionFresh || confidence < MinimapMapBuilder.MIN_TERRAIN_CONFIDENCE

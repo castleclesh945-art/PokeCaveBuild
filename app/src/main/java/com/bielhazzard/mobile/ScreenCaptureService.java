@@ -313,6 +313,27 @@ public final class ScreenCaptureService extends Service {
         }
     }
 
+    static boolean startDriving() {
+        ScreenCaptureService service = activeService;
+        return service != null && service.navigationPipeline.startDriving(System.nanoTime());
+    }
+
+    static boolean drive(java.util.function.IntPredicate send) {
+        ScreenCaptureService service = activeService;
+        if (service == null) return false;
+        synchronized (service) {
+            boolean active = service.navigationPipeline.drive(System.nanoTime(),
+                    android.os.SystemClock.elapsedRealtime(), send);
+            rehearsalStatus = service.navigationPipeline.rehearsalStatus();
+            return active;
+        }
+    }
+
+    static void stopDriving() {
+        ScreenCaptureService service = activeService;
+        if (service != null) service.navigationPipeline.stopDriving();
+    }
+
     private void updateMinimap(Frame frame) {
         MinimapNavigationPipeline.Update update = navigationPipeline.acceptFrame(
                 frame.minimapCandidate, frame.timestampNanos);

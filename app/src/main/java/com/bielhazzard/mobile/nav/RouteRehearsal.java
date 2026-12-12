@@ -11,6 +11,7 @@ final class RouteRehearsal {
     private final List<Integer> stands = new ArrayList<>();
     private boolean recording;
     private boolean ready;
+    private boolean driving;
     private NavigationEngine engine;
     private int segmentStart;
     private int nextStand;
@@ -78,18 +79,10 @@ final class RouteRehearsal {
                 return;
             }
             append(cell);
-        } else if (engine != null) {
+        } else if (engine != null && !driving) {
             NavigationEngine.Decision decision = engine.update(traversed, cell, confidence, nowMillis);
             if (decision.state == NavigationEngine.State.ARRIVED) {
-                int end = segmentEnd();
-                boolean stand = nextStand < stands.size();
-                engine = null;
-                status = stand ? "Stand alcançado." : "Simulação concluída.";
-                if (end < trail.size() - 1) {
-                    segmentStart = end;
-                    nextStand++;
-                    startSegment();
-                }
+                advanceSegment();
             } else if (decision.mayMove()) {
                 AStarPlanner.Cell next = decision.nextCell;
                 String direction = next.x > cell.x ? "leste" : next.x < cell.x ? "oeste"
@@ -99,6 +92,59 @@ final class RouteRehearsal {
                 status = decision.reason;
                 if (decision.state == NavigationEngine.State.STALLED) engine = null;
             }
+        }
+    }
+
+    boolean startDriving(AStarPlanner.Cell position) {
+        if (recording || driving || !ready || !trail.get(0).equals(position)) return false;
+        segmentStart = nextStand = 0;
+        startSegment();
+        driving = true;
+        status = "Navegando pelos SQMs observados.";
+        return true;
+    }
+
+    boolean drive(AStarPlanner.Cell cell, double confidence, long frameNanos,
+                  long nowMillis, java.util.function.IntPredicate send) {
+        if (!driving) return false;
+        NavigationEngine.Decision decision = engine.updateWithFeedback(
+                traversed, cell, confidence, frameNanos, nowMillis);
+        if (decision.state == NavigationEngine.State.ARRIVED) {
+            advanceSegment();
+            driving = engine != null;
+            if (!driving) status = "Rota SQM concluída.";
+        } else if (decision.state == NavigationEngine.State.STALLED) {
+            stopDriving();
+            status = decision.reason;
+        } else if (decision.mayMove()) {
+            AStarPlanner.Cell next = decision.nextCell;
+            int direction = next.y < cell.y ? 0 : next.x > cell.x ? 1 : next.y > cell.y ? 2 : 3;
+            if (!send.test(direction)) {
+                stopDriving();
+                status = "Comando direcional recusado.";
+            } else {
+                engine.stepDispatched(cell, next, frameNanos, nowMillis);
+                status = decision.reason;
+            }
+        }
+        return driving;
+    }
+
+    void stopDriving() {
+        if (!driving) return;
+        driving = false;
+        engine = null;
+    }
+
+    private void advanceSegment() {
+        int end = segmentEnd();
+        boolean stand = nextStand < stands.size();
+        engine = null;
+        status = stand ? "Stand alcançado." : "Simulação concluída.";
+        if (end < trail.size() - 1) {
+            segmentStart = end;
+            nextStand++;
+            startSegment();
         }
     }
 
@@ -126,7 +172,7 @@ final class RouteRehearsal {
         trail.clear();
         stands.clear();
         traversed.clear();
-        recording = ready = false;
+        recording = ready = driving = false;
         engine = null;
         status = "";
     }
