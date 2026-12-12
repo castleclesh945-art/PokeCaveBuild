@@ -23,6 +23,21 @@ class NavigationTests(unittest.TestCase):
         m.block((0,0),(1,-1))
         self.assertEqual(m.path((0,0),(2,0)),[(0,0),(1,1),(2,0)])
 
+    def test_prefers_walked_detour_over_unconfirmed_shortcut(self):
+        m = TileMap()
+        start, end = (0, 0), (2, 0)
+        shortcut = (1, 0)
+        detour = [start, (0, 1), (1, 2), (2, 1), end]
+        for a, b in zip(detour, detour[1:]):
+            m.observe(a, b)
+        m.suggest(start, shortcut)
+        m.suggest(shortcut, end)
+        self.assertEqual(m.path(start, end), detour)
+        m.block(start, detour[1])
+        self.assertEqual(m.path(start, end), [start, shortcut, end])
+        m.observe(start, detour[1])
+        self.assertEqual(m.path(start, end), detour)
+
     def test_exploration_does_not_invent_edges(self):
         m=TileMap()
         m.block((0,0),(1,0))
