@@ -138,6 +138,27 @@ class VisionTests(unittest.TestCase):
         self.assertIn((1, 0), app.tilemap.edges[(0, 0)])
         self.assertEqual(app.tilemap.export()['pending'], [])
 
+    def test_step_confirmation_requires_continuous_stationary_evidence(self):
+        from unittest.mock import Mock
+        from pokecave import App
+        app = App.__new__(App)
+        app.window_ready = lambda: True
+        app.stop_event = Mock()
+        app.stop_event.wait.return_value = False
+        app.tracker = Mock()
+        app.tracker.crop.return_value = self.scene
+        for times, displacements, expected in (
+            ([0, .08, .16], [(1, 0), (1, 0)], (1, 0)),
+            ([0, 1.18, 1.34, 1.51], [(0, 0)] * 3, (0, 0)),
+            ([0, 1.18, 1.34, 1.51], [None, (0, 0), (0, 0)], None),
+            ([0, 1.1, 1.51], [(0, 0)] * 2, None),
+        ):
+            with self.subTest(times=times, displacements=displacements):
+                app.tracker.displacement.side_effect = displacements
+                with patch('pokecave.time.monotonic', side_effect=times):
+                    delta, _ = app.verify_move(self.scene)
+                self.assertEqual(delta, expected)
+
     def test_snapshot_rejects_unrelated_terrain(self):
         from sqm_vision import SQMTracker
         tracker = SQMTracker.__new__(SQMTracker)

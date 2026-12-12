@@ -516,14 +516,27 @@ class App:
   tracker=self.tracker
   deadline=time.monotonic()+1.5
   candidate=None
+  stationary_since=None
+  previous_sample=None
   while not self.stop_event.wait(.05):
    if not self.window_ready():return None,None
    scene=tracker.crop()
    delta=tracker.displacement(before,scene)
+   now=time.monotonic()
+   # A stalled capture cannot provide continuous evidence of a blockage.
+   if previous_sample is not None and now-previous_sample>.25:
+    candidate=None
+    stationary_since=None
+   previous_sample=now
+   if delta==(0,0):
+    if stationary_since is None:stationary_since=now
+   else:
+    stationary_since=None
    if delta is not None and candidate==delta:
-    if delta!=(0,0) or time.monotonic()>=deadline:return delta,scene
+    if delta!=(0,0):return delta,scene
+    if now>=deadline and now-stationary_since>=.25:return delta,scene
    candidate=delta
-   if time.monotonic()>=deadline:return None,scene
+   if now>=deadline:return None,scene
   return None,None
  def send_step(self,direction):
   if self.target.isActive:
