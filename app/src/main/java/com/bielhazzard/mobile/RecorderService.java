@@ -47,6 +47,7 @@ public final class RecorderService extends AccessibilityService {
         }
     };
     private Button record, stand, play, stop, calibrate;
+    private LinearLayout rehearsalControls;
     private Hunts hunts;
     private String nextName = "";
     private String draftName = "";
@@ -89,6 +90,11 @@ public final class RecorderService extends AccessibilityService {
         stop = button(buttons, "Parar", v -> finish("Parado."));
         button(buttons, "Fechar", v -> { finish("Parado."); removeControls(); });
         controls.addView(buttons);
+        rehearsalControls = new LinearLayout(this);
+        button(rehearsalControls, "Traçar SQM", v -> showRehearsal("trace"));
+        button(rehearsalControls, "Marcar SQM", v -> showRehearsal("stand"));
+        button(rehearsalControls, "Simular", v -> showRehearsal("simulate"));
+        controls.addView(rehearsalControls);
         status = new TextView(this);
         status.setTextColor(0xffb9e6ff);
         status.setTextSize(11);
@@ -132,11 +138,17 @@ public final class RecorderService extends AccessibilityService {
         renderStatus();
         record.setEnabled(mode == Mode.IDLE);
         calibrate.setEnabled(mode == Mode.IDLE);
+        rehearsalControls.setVisibility(mode == Mode.IDLE ? View.VISIBLE : View.GONE);
         stand.setEnabled(mode == Mode.RECORDING);
         // Do not present an enabled "Rodar" control while autonomous navigation is interlocked.
         play.setEnabled(false);
         play.setText("Navegação bloqueada");
         stop.setEnabled(mode != Mode.IDLE);
+    }
+
+    private void showRehearsal(String action) {
+        String result = ScreenCaptureService.rehearse(action);
+        label(ScreenCaptureService.rehearsalStatus.equals(result) ? "" : result);
     }
 
     private void renderStatus() {
@@ -173,7 +185,9 @@ public final class RecorderService extends AccessibilityService {
                 visual += " · " + minimap.update.message;
             }
         }
-        status.setText(statusMessage + "\n" + visual);
+        String rehearsal = ScreenCaptureService.rehearsalStatus;
+        String headline = statusMessage.isEmpty() ? rehearsal : statusMessage;
+        status.setText(headline.isEmpty() ? visual : headline + "\n" + visual);
     }
 
     private String foreground() {

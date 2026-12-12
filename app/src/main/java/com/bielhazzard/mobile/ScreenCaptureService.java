@@ -40,6 +40,7 @@ public final class ScreenCaptureService extends Service {
     public static volatile Frame latestFrame;
     public static volatile MotionSnapshot latestMotion;
     public static volatile MinimapSnapshot latestMinimap;
+    static volatile String rehearsalStatus = "";
     public static volatile String captureStatus = "Captura desligada";
     public static volatile long latestFrameAtMillis;
     private final MinimapNavigationPipeline navigationPipeline =
@@ -325,10 +326,22 @@ public final class ScreenCaptureService extends Service {
         }
     }
 
+    static String rehearse(String action) {
+        ScreenCaptureService service = activeService;
+        if (service == null) return "Ative a captura visual primeiro.";
+        synchronized (service) {
+            if (service.projection == null) return "Ative a captura visual primeiro.";
+            rehearsalStatus = service.navigationPipeline.rehearse(action, System.nanoTime());
+            return rehearsalStatus;
+        }
+    }
+
     private void updateMinimap(Frame frame) {
         MinimapNavigationPipeline.Update update = navigationPipeline.acceptFrame(
                 frame.minimapCandidate, frame.timestampNanos);
         latestMinimap = new MinimapSnapshot(update, frame.timestampNanos);
+        rehearsalStatus = navigationPipeline.updateRehearsal(frame.timestampNanos,
+                android.os.SystemClock.elapsedRealtime());
     }
 
     private void invalidateFrames() {
@@ -336,6 +349,7 @@ public final class ScreenCaptureService extends Service {
         latestFrame = null;
         latestMotion = null;
         latestMinimap = null;
+        rehearsalStatus = "";
         latestFrameAtMillis = 0L;
         previousMotionFrame = null;
         lastMotionAt = 0L;

@@ -1,0 +1,132 @@
+package com.bielhazzard.mobile.nav;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** In-memory route diagnostic driven by observed player cells. */
+final class RouteRehearsal {
+    private static final int MAX_CELLS = 2048;
+    private final GridMap traversed;
+    private final List<AStarPlanner.Cell> trail = new ArrayList<>();
+    private final List<Integer> stands = new ArrayList<>();
+    private boolean recording;
+    private boolean ready;
+    private NavigationEngine engine;
+    private int segmentStart;
+    private int nextStand;
+    private String status = "";
+
+    RouteRehearsal(int width, int height) {
+        traversed = new GridMap(width, height);
+    }
+
+    void toggleRecording(AStarPlanner.Cell cell) {
+        if (recording) {
+            recording = false;
+            ready = trail.size() >= 2 && trail.get(trail.size() - 1).equals(cell);
+            status = ready ? "Rota SQM pronta. Volte ao início e toque em Simular."
+                    : "Traçado incompleto. Percorra dois SQMs ou mais com leitura contínua.";
+            return;
+        }
+        if (!inside(cell)) {
+            status = "Posição em SQMs indisponível para traçar.";
+            return;
+        }
+        reset();
+        recording = true;
+        append(cell);
+    }
+
+    void markStand(AStarPlanner.Cell cell) {
+        if (!recording || !trail.get(trail.size() - 1).equals(cell)) return;
+        int index = trail.size() - 1;
+        if (index == 0 || (!stands.isEmpty() && stands.get(stands.size() - 1) == index)) return;
+        stands.add(index);
+        status = "Stand registrado no SQM atual.";
+    }
+
+    void simulate(AStarPlanner.Cell cell) {
+        if (recording) return;
+        if (engine != null) {
+            engine = null;
+            status = "Simulação interrompida.";
+            return;
+        }
+        if (!ready || !trail.get(0).equals(cell)) {
+            status = "Trace uma rota e volte ao primeiro SQM para simular.";
+            return;
+        }
+        segmentStart = nextStand = 0;
+        startSegment();
+        status = "Simulação iniciada. Faça os movimentos indicados.";
+    }
+
+    void observe(AStarPlanner.Cell cell, double confidence, long nowMillis) {
+        if (recording) {
+            if (!inside(cell)) {
+                recording = false;
+                status = "Traçado interrompido: posição perdida. Recomece o traçado.";
+                return;
+            }
+            AStarPlanner.Cell previous = trail.get(trail.size() - 1);
+            if (previous.equals(cell)) return;
+            if (Math.abs(cell.x - previous.x) + Math.abs(cell.y - previous.y) != 1
+                    || trail.size() >= MAX_CELLS) {
+                recording = false;
+                status = "Traçado interrompido: salto de SQM ou limite atingido.";
+                return;
+            }
+            append(cell);
+        } else if (engine != null) {
+            NavigationEngine.Decision decision = engine.update(traversed, cell, confidence, nowMillis);
+            if (decision.state == NavigationEngine.State.ARRIVED) {
+                int end = segmentEnd();
+                boolean stand = nextStand < stands.size();
+                engine = null;
+                status = stand ? "Stand alcançado." : "Simulação concluída.";
+                if (end < trail.size() - 1) {
+                    segmentStart = end;
+                    nextStand++;
+                    startSegment();
+                }
+            } else if (decision.mayMove()) {
+                AStarPlanner.Cell next = decision.nextCell;
+                String direction = next.x > cell.x ? "leste" : next.x < cell.x ? "oeste"
+                        : next.y > cell.y ? "sul" : "norte";
+                status = "Simulação: ande 1 SQM para " + direction + ".";
+            } else {
+                status = decision.reason;
+                if (decision.state == NavigationEngine.State.STALLED) engine = null;
+            }
+        }
+    }
+
+    private int segmentEnd() {
+        return nextStand < stands.size() ? stands.get(nextStand) : trail.size() - 1;
+    }
+
+    private void startSegment() {
+        engine = new NavigationEngine(trail.subList(segmentStart, segmentEnd() + 1));
+    }
+
+    private boolean inside(AStarPlanner.Cell cell) {
+        return cell != null && traversed.contains(cell.x, cell.y);
+    }
+
+    private void append(AStarPlanner.Cell cell) {
+        trail.add(cell);
+        traversed.setTerrain(cell.x, cell.y, GridMap.FREE);
+        status = "Traçando rota SQM: " + trail.size() + " posições. Toque em Traçar para concluir.";
+    }
+
+    String status() { return status; }
+
+    void reset() {
+        trail.clear();
+        stands.clear();
+        traversed.clear();
+        recording = ready = false;
+        engine = null;
+        status = "";
+    }
+}

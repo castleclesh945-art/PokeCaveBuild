@@ -15,6 +15,7 @@ public final class MinimapNavigationPipeline {
     private long calibrationBaselineTime;
     private static final long MAX_CALIBRATION_STEP_NANOS = 30_000_000_000L;
     private final MinimapMapBuilder mapBuilder;
+    private final RouteRehearsal rehearsal;
     private static final long MAX_FRAME_GAP_NANOS = 1_500_000_000L;
     private static final int MAX_LANDMARKS = 32;
     private static final double MAX_LANDMARK_ERROR = 5.0;
@@ -31,6 +32,7 @@ public final class MinimapNavigationPipeline {
                                      int mapWidth, int mapHeight) {
         if (calibration == null) throw new IllegalArgumentException("calibration");
         this.calibration = calibration;
+        this.rehearsal = new RouteRehearsal(mapWidth, mapHeight);
         this.position = new MinimapPositionTracker(calibration);
         this.mapBuilder = new MinimapMapBuilder(
                 mapWidth, mapHeight, mapWidth / 2, mapHeight / 2);
@@ -219,6 +221,29 @@ public final class MinimapNavigationPipeline {
         return engine.update(map(), mapBuilder.cell(position.x(), position.y()), confidence, nowMillis);
     }
 
+    public synchronized String updateRehearsal(long nowNanos, long nowMillis) {
+        rehearsal.observe(rehearsalCell(nowNanos), confidence, nowMillis);
+        return rehearsal.status();
+    }
+
+    public synchronized String rehearse(String action, long nowNanos) {
+        AStarPlanner.Cell cell = rehearsalCell(nowNanos);
+        switch (action) {
+            case "trace": rehearsal.toggleRecording(cell); break;
+            case "stand": rehearsal.markStand(cell); break;
+            case "simulate": rehearsal.simulate(cell); break;
+            default: throw new IllegalArgumentException("Unknown rehearsal action");
+        }
+        return rehearsal.status();
+    }
+
+    private AStarPlanner.Cell rehearsalCell(long nowNanos) {
+        long observed = position.lastTimestampNanos();
+        if (!positionFresh || confidence < MinimapMapBuilder.MIN_TERRAIN_CONFIDENCE
+                || nowNanos < observed || nowNanos - observed > MAX_FRAME_GAP_NANOS) return null;
+        return mapBuilder.cell(position.x(), position.y());
+    }
+
     public synchronized void invalidatePosition() {
         position.invalidate();
         positionFresh = false;
@@ -229,6 +254,7 @@ public final class MinimapNavigationPipeline {
         position.reset();
         mapBuilder.clear();
         landmarks.clear();
+        rehearsal.reset();
     }
     public synchronized boolean hasFreshPosition() { return positionFresh; }
     public synchronized int playerX() { return position.x(); }

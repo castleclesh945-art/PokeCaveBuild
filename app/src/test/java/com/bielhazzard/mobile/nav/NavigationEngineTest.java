@@ -10,6 +10,7 @@ public final class NavigationEngineTest {
         unknownTerrainIsBlocked(); recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); repeatedWaypointRoute(); movingObstacleExpiry(); movementProgressLimits();
         fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll(); minimapScaleCalibration(); minimapPositionTracking(); conservativeMinimapMapping(); minimapNavigationPipeline();
         liveCalibration();
+        routeRehearsal();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
     private static GridMap map(int w,int h) {
@@ -492,6 +493,39 @@ public final class NavigationEngineTest {
             System.arraycopy(texture, (y + up) * width + left, shifted, y * width, width - left);
         }
         return MinimapRegion.isolate(shifted, width, height);
+    }
+
+    private static void routeRehearsal() {
+        RouteRehearsal rehearsal = new RouteRehearsal(8, 8);
+        AStarPlanner.Cell a = new AStarPlanner.Cell(2, 2);
+        AStarPlanner.Cell b = new AStarPlanner.Cell(3, 2);
+        AStarPlanner.Cell c = new AStarPlanner.Cell(3, 3);
+        rehearsal.toggleRecording(a);
+        rehearsal.observe(c, 1, 0);
+        check(rehearsal.status().contains("salto"), "unobserved intervening cells abort the trace");
+
+        rehearsal.toggleRecording(a);
+        rehearsal.observe(b, 1, 100);
+        rehearsal.markStand(b);
+        rehearsal.observe(c, 1, 200);
+        rehearsal.toggleRecording(c);
+        rehearsal.simulate(c);
+        check(rehearsal.status().contains("primeiro SQM"), "simulation starts only at the recorded origin");
+        rehearsal.simulate(a);
+        rehearsal.observe(a, 1, 300);
+        check(rehearsal.status().contains("leste"), "first instruction follows the walked grid");
+        rehearsal.observe(null, 0, 500);
+        check(rehearsal.status().contains("incerta"), "localization loss suspends the simulation");
+        rehearsal.observe(b, 1, 700);
+        check(rehearsal.status().contains("Stand alcançado"), "manual Stand splits the route into segments");
+        rehearsal.observe(b, 1, 900);
+        check(rehearsal.status().contains("sul"), "simulation resumes with the next segment");
+        rehearsal.observe(c, 1, 1000);
+        check(rehearsal.status().contains("concluída"), "final observed cell completes the simulation");
+
+        rehearsal.reset();
+        rehearsal.simulate(a);
+        check(rehearsal.status().contains("Trace"), "reset discards rehearsal data tied to the previous map");
     }
 
     private static void check(boolean value,String message) {

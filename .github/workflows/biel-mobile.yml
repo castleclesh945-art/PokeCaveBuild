@@ -43,6 +43,7 @@ jobs:
             app/src/main/java/com/bielhazzard/mobile/nav/GridMap.java \
             app/src/main/java/com/bielhazzard/mobile/nav/AStarPlanner.java \
             app/src/main/java/com/bielhazzard/mobile/nav/NavigationEngine.java \
+            app/src/main/java/com/bielhazzard/mobile/nav/RouteRehearsal.java \
             app/src/main/java/com/bielhazzard/mobile/nav/BlockMotionEstimator.java \
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapRegion.java \
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapMotionEstimator.java \

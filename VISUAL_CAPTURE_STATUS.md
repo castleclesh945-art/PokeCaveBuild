@@ -38,6 +38,19 @@ personagem parado até dois quadros confirmarem a referência. Reinicie a captur
 para recalibrar se mudar o zoom do minimapa. Redimensionar, girar ou encerrar
 a captura descarta a calibração.
 
+### Traçar e simular uma rota em SQMs
+
+1. Depois da calibração, toque em **Traçar SQM** no ponto inicial. Ande devagar,
+   um SQM cardinal por vez, e aguarde a leitura após cada passo.
+2. Em cada ponto de parada, pare e toque em **Marcar SQM**. Toque em
+   **Traçar SQM** novamente para concluir o traçado.
+3. Volte manualmente ao primeiro SQM e toque em **Simular**. Siga as direções
+   que aparecem no controle. O ensaio indica a chegada aos Stands marcados
+   e ao fim da rota. Cada passo ainda é feito manualmente.
+4. Teste uma perda de leitura e um salto de mais de um SQM durante o traçado.
+   O app deve pedir para recomeçar. A simulação usa apenas células percorridas
+   com posição confiável. O traçado fica em memória durante a captura.
+
 Antes de habilitar a navegação automática, falta validar a posição em capturas
 reais e ligar o reconhecimento de terreno ao planejador. No POCO F5 Pro,
 registre o minimapa em duas geometrias, com a cruz central visível. Inclua
