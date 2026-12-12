@@ -230,7 +230,9 @@ public final class MinimapNavigationPipeline {
         AStarPlanner.Cell cell = rehearsalCell(nowNanos);
         switch (action) {
             case "trace": rehearsal.toggleRecording(cell); break;
-            case "stand": rehearsal.markStand(cell); break;
+            case "stand":
+                if (rehearsal.markStand(cell)) rememberVerifiedLandmark(position.x(), position.y());
+                break;
             case "simulate": rehearsal.simulate(cell); break;
             default: throw new IllegalArgumentException("Unknown rehearsal action");
         }

@@ -46,7 +46,7 @@ public final class RecorderService extends AccessibilityService {
                 return;
             }
             renderStatus();
-            main.postDelayed(this, 1000);
+            main.postDelayed(this, 250);
         }
     };
     private Button record, stand, play, stop, calibrate;
@@ -156,21 +156,11 @@ public final class RecorderService extends AccessibilityService {
     private void renderStatus() {
         if (status == null) return;
         ScreenCaptureService.Frame frame = ScreenCaptureService.latestFrame;
-        ScreenCaptureService.MotionSnapshot motion = ScreenCaptureService.latestMotion;
         ScreenCaptureService.MinimapSnapshot minimap = ScreenCaptureService.latestMinimap;
         String visual = ScreenCaptureService.captureStatus;
         if (frame != null) visual += " · tela " + frame.width + "x" + frame.height;
         if (frame != null && !captureIsFresh()) visual += " · frames desatualizados";
         if (frame != null && frame.minimapCandidate != null) visual += " · recorte experimental do minimapa";
-        if (motion != null) {
-            if (!snapshotIsFresh(motion.timestampNanos)) {
-                visual += " · movimento geral desatualizado";
-            } else {
-                visual += motion.valid ? " · tela " + motion.dx + "," + motion.dy
-                        + " (" + Math.round(motion.confidence * 100) + "%)"
-                        : " · movimento geral sem confiança";
-            }
-        }
         if (minimap != null) {
             if (!snapshotIsFresh(minimap.timestampNanos)) {
                 visual += " · leitura do minimapa desatualizada";
@@ -189,7 +179,8 @@ public final class RecorderService extends AccessibilityService {
         }
         String rehearsal = ScreenCaptureService.rehearsalStatus;
         String headline = statusMessage.isEmpty() ? rehearsal : statusMessage;
-        status.setText(headline.isEmpty() ? visual : headline + "\n" + visual);
+        String text = headline.isEmpty() ? visual : headline + "\n" + visual;
+        if (!text.contentEquals(status.getText())) status.setText(text);
     }
 
     private String foreground() {

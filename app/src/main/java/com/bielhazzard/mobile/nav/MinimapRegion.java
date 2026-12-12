@@ -20,9 +20,18 @@ public final class MinimapRegion {
 
     private MinimapRegion() { }
 
+    @FunctionalInterface
+    public interface PixelReader {
+        int grayscaleAt(int x, int y);
+    }
+
     public static Crop isolate(byte[] grayscale, int width, int height) {
-        if (grayscale == null || width < 64 || height < 64
-                || (long) width * height != grayscale.length || width < height) return null;
+        if (grayscale == null || (long) width * height != grayscale.length) return null;
+        return isolate(width, height, (x, y) -> grayscale[y * width + x] & 255);
+    }
+
+    public static Crop isolate(int width, int height, PixelReader reader) {
+        if (width < 64 || height < 64 || width < height) return null;
 
         int panelLeft = Math.round(width * LEFT_FRACTION);
         int panelTop = Math.round(height * TOP_FRACTION);
@@ -40,8 +49,11 @@ public final class MinimapRegion {
 
         byte[] pixels = new byte[cropWidth * cropHeight];
         for (int y = 0; y < cropHeight; y++) {
-            System.arraycopy(grayscale, (top + y) * width + left,
-                    pixels, y * cropWidth, cropWidth);
+            for (int x = 0; x < cropWidth; x++) {
+                int grayscale = reader.grayscaleAt(left + x, top + y);
+                if (grayscale < 0 || grayscale > 255) return null;
+                pixels[y * cropWidth + x] = (byte) grayscale;
+            }
         }
 
         // The white cross/player marker is stationary at the center. A neutral

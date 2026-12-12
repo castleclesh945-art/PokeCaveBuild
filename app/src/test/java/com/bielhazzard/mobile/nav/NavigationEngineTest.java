@@ -212,6 +212,16 @@ public final class NavigationEngineTest {
         check(crop.grayscale[0]==pixels[crop.top*w+crop.left],"interior crop copies source pixels");
         check(crop.grayscale[(crop.height/2)*crop.width+crop.width/2]==0,
                 "fixed center marker is neutralized before map matching");
+        int[] sampled = {0};
+        MinimapRegion.Crop direct = MinimapRegion.isolate(w,h,(x,y) -> {
+            sampled[0]++;
+            return pixels[y*w+x] & 255;
+        });
+        check(direct != null && Arrays.equals(crop.grayscale,direct.grayscale)
+                        && sampled[0] == crop.width * crop.height,
+                "direct screen sampling reads only the minimap and preserves its pixels");
+        check(MinimapRegion.isolate(w,h,(x,y) -> -1) == null,
+                "unreadable source pixels cannot become a minimap crop");
         check(MinimapRegion.isolate(pixels,h,w)==null,"portrait frame does not assume a top-right minimap layout");
         check(MinimapRegion.isolate(new byte[10],10,1)==null,"invalid frame dimensions are rejected");
         check(MinimapRegion.isolate(new byte[w*h],w,h)==null,

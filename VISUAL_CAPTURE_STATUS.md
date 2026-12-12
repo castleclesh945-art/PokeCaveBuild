@@ -34,6 +34,10 @@ disponível como simulação manual e depende de validação para comandar o jog
 
 ## Validação da navegação
 
+A análise lê os pixels do recorte diretamente da captura, com intervalo mínimo
+de 80 ms entre amostras. A frequência real depende dos quadros que o Android
+entrega e do tempo de processamento no aparelho.
+
 O recorte de diagnóstico depende da geometria de referência do minimapa. Em
 paisagem, pare em um local onde seja possível andar um SQM para leste e um
 para sul. Toque em **Calibrar**, ande exatamente um SQM para leste, espere o
@@ -57,7 +61,8 @@ a captura descarta a calibração.
    **Traçar SQM** novamente para concluir o traçado.
 3. Volte manualmente ao primeiro SQM e toque em **Simular**. Siga as direções
    que aparecem no controle. O ensaio indica a chegada aos Stands marcados
-   e ao fim da rota. Cada passo ainda é feito manualmente.
+   e ao fim da rota. Cada passo ainda é feito manualmente. Um Stand registrado
+   também pode servir de referência visual para recuperar a posição na sessão.
 4. Teste uma perda de leitura e um salto de mais de um SQM durante o traçado.
    O app deve pedir para recomeçar. A simulação usa apenas células percorridas
    com posição confiável. O traçado fica em memória durante a captura.

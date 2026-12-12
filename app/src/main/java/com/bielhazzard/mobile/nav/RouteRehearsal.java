@@ -37,12 +37,13 @@ final class RouteRehearsal {
         append(cell);
     }
 
-    void markStand(AStarPlanner.Cell cell) {
-        if (!recording || !trail.get(trail.size() - 1).equals(cell)) return;
+    boolean markStand(AStarPlanner.Cell cell) {
+        if (!recording || !trail.get(trail.size() - 1).equals(cell)) return false;
         int index = trail.size() - 1;
-        if (index == 0 || (!stands.isEmpty() && stands.get(stands.size() - 1) == index)) return;
+        if (index == 0 || (!stands.isEmpty() && stands.get(stands.size() - 1) == index)) return false;
         stands.add(index);
         status = "Stand registrado no SQM atual.";
+        return true;
     }
 
     void simulate(AStarPlanner.Cell cell) {
