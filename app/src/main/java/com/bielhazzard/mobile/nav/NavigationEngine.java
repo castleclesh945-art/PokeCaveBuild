@@ -14,6 +14,7 @@ public final class NavigationEngine {
     public enum State { WAITING_FOR_LOCALIZATION, FOLLOWING_ROUTE, DETOUR, RECOVERING, ARRIVED, NO_PATH, STALLED, WAITING_FOR_STEP }
     public static final double MIN_CONFIDENCE = 0.82;
     private static final long MAX_IDLE_MILLIS = 4_000;
+    private static final long MAX_FEEDBACK_GAP_NANOS = 250_000_000L;
     private static final int MAX_CELLS_WITHOUT_WAYPOINT = 64;
     private static final int MAX_VISITS_TO_SAME_CELL = 3;
     private final List<AStarPlanner.Cell> originalRoute;
@@ -63,6 +64,7 @@ public final class NavigationEngine {
         if (frameNanos <= lastFeedbackFrame) {
             return new Decision(State.WAITING_FOR_STEP, null, "Aguardando novo quadro do minimapa.");
         }
+        long previousFrame = lastFeedbackFrame;
         lastFeedbackFrame = frameNanos;
         if (dispatchedTo != null) {
             boolean localized = observedPosition != null && Double.isFinite(confidence)
@@ -72,7 +74,7 @@ public final class NavigationEngine {
                 return update(map, null, confidence, nowMillis);
             }
             if (observedPosition.equals(dispatchedFrom)) {
-                if (feedbackInterrupted) {
+                if (feedbackInterrupted || frameNanos - previousFrame > MAX_FEEDBACK_GAP_NANOS) {
                     dispatchedAtMillis = nowMillis;
                     feedbackInterrupted = false;
                 }

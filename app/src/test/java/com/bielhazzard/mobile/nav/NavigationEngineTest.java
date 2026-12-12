@@ -563,6 +563,16 @@ public final class NavigationEngineTest {
                 "an observed failed step triggers a temporary detour");
         check(map.isWalkable(1, 2, 2750), "the failed step does not erase mapped terrain");
 
+        NavigationEngine interrupted = new NavigationEngine(route());
+        interrupted.updateWithFeedback(map, start, 1, 1_000_000_000L, 3000);
+        interrupted.stepDispatched(start, blocked, 1_000_000_000L, 3000);
+        check(!interrupted.updateWithFeedback(map, start, 1, 1_700_000_000L, 3700).mayMove()
+                        && map.isWalkable(1, 2, 3700),
+                "a gap without any captured frames cannot be classified as a blocked step");
+        check(new AStarPlanner.Cell(2, 2).equals(
+                interrupted.updateWithFeedback(map, blocked, 1, 1_780_000_000L, 3780).nextCell),
+                "movement confirmed after a gap still advances immediately");
+
         NavigationEngine direct = new NavigationEngine(route());
         direct.updateWithFeedback(map, start, 1, 20, 3000);
         direct.stepDispatched(start, blocked, 20, 3000);
