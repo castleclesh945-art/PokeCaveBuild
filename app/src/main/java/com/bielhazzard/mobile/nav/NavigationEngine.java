@@ -193,6 +193,9 @@ public final class NavigationEngine {
         if (next < originalRoute.size() && originalRoute.get(next).equals(position)) return next;
         if (originalRoute.get(waypointIndex).equals(position)) return waypointIndex;
         if (rejoinIndex >= 0 && originalRoute.get(rejoinIndex).equals(position)) return rejoinIndex;
+        // A detour may cross tiles from a later part of the route. Crossing
+        // them on the planned path does not finish the current detour.
+        if (rejoinIndex >= 0 && activePath.contains(position)) return -1;
 
         // At a crossing, an observation alone cannot say which visit it represents.
         int match = -1;

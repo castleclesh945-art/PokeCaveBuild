@@ -13,6 +13,7 @@ public final class NavigationEngineTest {
         routeRehearsal();
         movementFeedback();
         autonomousRouteSegments();
+        autonomousDetourRejoinsPendingWaypoint();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
     private static GridMap map(int w,int h) {
@@ -622,6 +623,37 @@ public final class NavigationEngineTest {
         check(!route.drive(null, 0, 11, 12600, commands::add)
                         && route.status().contains("12 segundos") && commands.size() == dispatched,
                 "unrecoverable localization ends the run even if fresh frames stop");
+    }
+
+    private static void autonomousDetourRejoinsPendingWaypoint() {
+        RouteRehearsal route = new RouteRehearsal(8, 8);
+        AStarPlanner.Cell a = new AStarPlanner.Cell(2, 2);
+        AStarPlanner.Cell b = new AStarPlanner.Cell(3, 2);
+        AStarPlanner.Cell c = new AStarPlanner.Cell(4, 2);
+        AStarPlanner.Cell d = new AStarPlanner.Cell(4, 3);
+        AStarPlanner.Cell e = new AStarPlanner.Cell(3, 3);
+        AStarPlanner.Cell f = new AStarPlanner.Cell(2, 3);
+        route.toggleRecording(a);
+        for (AStarPlanner.Cell cell : Arrays.asList(b, c, d, e, f)) {
+            route.observe(cell, 1, 0);
+        }
+        route.toggleRecording(f);
+        check(route.startDriving(a), "the traced circuit starts at its origin");
+        java.util.List<Integer> commands = new java.util.ArrayList<>();
+        route.drive(a, 1, 1, 0, commands::add);
+        for (int i = 1; i <= 6; i++) {
+            route.drive(a, 1, 1 + i * 80_000_000L, i * 80L, commands::add);
+        }
+        check(commands.equals(Arrays.asList(1, 2)),
+                "a blocked east step dispatches a south detour over walked terrain");
+        AStarPlanner.Cell[] observations = {f, e, d, c, d, e, f};
+        for (int i = 0; i < observations.length; i++) {
+            int time = 560 + 80 * i;
+            route.drive(observations[i], 1, time * 1_000_000L + 1, time, commands::add);
+        }
+        check(commands.equals(Arrays.asList(1, 2, 1, 1, 0, 2, 3, 3))
+                        && route.status().contains("concluída"),
+                "crossing later waypoints during the detour does not skip the pending rejoin");
     }
 
     private static void check(boolean value,String message) {
