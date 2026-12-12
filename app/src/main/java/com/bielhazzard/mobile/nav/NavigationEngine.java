@@ -122,7 +122,9 @@ public final class NavigationEngine {
             lastMovementMillis = -1;
             rejoinIndex=-1;
             activePath=Collections.emptyList();
-            return new Decision(state,null,"Fora da rota conhecida; aguardando relocalização segura.");
+            // A reliable fix on mapped walkable terrain is sufficient to try A*.
+            // Unknown or blocked terrain is still rejected above.
+            // Do not stop merely because the player is far from the old path.
         }
 
         // If the immediate recorded waypoint becomes free again, prefer it over
