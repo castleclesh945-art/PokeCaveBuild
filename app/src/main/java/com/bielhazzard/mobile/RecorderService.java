@@ -90,10 +90,7 @@ public final class RecorderService extends AccessibilityService {
         controls.setBackground(bg);
         LinearLayout buttons = new LinearLayout(this);
         record = button(buttons, "Gravar", v -> beginRecord());
-        stand = button(buttons, "Stand", v -> {
-            if (mode == Mode.RECORDING) markStand();
-            else showRehearsal("stand");
-        });
+        stand = button(buttons, "Stand", v -> markStand());
         play = button(buttons, "Start", v -> beginPlayback());
         calibrate = button(buttons, "Calibrar", v -> label(ScreenCaptureService.calibrate(false)));
         stop = button(buttons, "Parar", v -> finish("Parado."));
@@ -101,6 +98,7 @@ public final class RecorderService extends AccessibilityService {
         controls.addView(buttons);
         rehearsalControls = new LinearLayout(this);
         button(rehearsalControls, "Traçar SQM", v -> showRehearsal("trace"));
+        button(rehearsalControls, "Stand SQM", v -> showRehearsal("stand"));
         button(rehearsalControls, "Simular", v -> showRehearsal("simulate"));
         controls.addView(rehearsalControls);
         LinearLayout drivingControls = new LinearLayout(this);
@@ -152,7 +150,7 @@ public final class RecorderService extends AccessibilityService {
         record.setEnabled(mode == Mode.IDLE);
         calibrate.setEnabled(mode == Mode.IDLE);
         rehearsalControls.setVisibility(mode == Mode.IDLE ? View.VISIBLE : View.GONE);
-        stand.setEnabled(mode == Mode.RECORDING || mode == Mode.IDLE);
+        stand.setEnabled(mode == Mode.RECORDING);
         play.setEnabled(mode == Mode.IDLE);
         stop.setEnabled(mode != Mode.IDLE);
     }

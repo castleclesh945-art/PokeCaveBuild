@@ -64,7 +64,7 @@ descarta a calibração e o traçado relativos à fonte anterior.
 
 1. Depois da calibração, toque em **Traçar SQM** no ponto inicial. Ande devagar,
    um SQM cardinal por vez, e aguarde a leitura após cada passo.
-2. Em cada ponto de parada, pare e toque em **Stand**. Toque em
+2. Em cada ponto de parada, pare e toque em **Stand SQM**. Toque em
    **Traçar SQM** novamente para concluir o traçado.
 3. Volte manualmente ao primeiro SQM e toque em **Simular**. Siga as direções
    que aparecem no controle. O ensaio indica a chegada aos Stands marcados
