@@ -65,12 +65,8 @@ public final class MinimapNavigationPipeline {
                     ? "Cena sem deslocamento (0 px). Tente em área onde a câmera acompanha o personagem."
                     : "Minimapa sem deslocamento (0 px). Tente Calibrar Cena.";
         }
-        if (!motion.valid) {
-            awaitingCalibrationMotion = true;
-            return "Aguardando leitura estável do deslocamento para " + direction + ".";
-        }
         calibrationBaseline = null;
-        if (motion.confidence < NavigationEngine.MIN_CONFIDENCE
+        if (!motion.valid || motion.confidence < NavigationEngine.MIN_CONFIDENCE
                 || !calibration.addSample(motion.mapDxPixels, motion.mapDyPixels,
                         horizontal ? 1 : 0, horizontal ? 0 : 1, motion.confidence, motion.matchedBlocks)) {
             return "Passo sem leitura confiável. Toque em Calibrar para tentar " + direction + " novamente.";
