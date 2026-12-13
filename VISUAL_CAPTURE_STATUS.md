@@ -116,6 +116,15 @@ controladas para movimento e navegação. O teste dentro do Pokétibia/PokeXJuni
 é necessário para verificar o comportamento com os dados reais.
 
 
+## Analisar uma gravação sem abrir o jogo
+
+Com FFmpeg e JDK instalados, execute
+`tools/replay-android-capture.sh gravacao.mp4 > leitura.csv`. O relatório
+compara quadros a 12 Hz no minimapa e na cena. `identical` indica pixels
+iguais, `changed_unmatched` indica que os pixels mudaram sem que o leitor
+encontrasse um deslocamento confiável. Os vetores são em pixels do recorte.
+A análise é local e não envia comandos de movimento.
+
 ## Referências comparadas
 
 - [PyTibiaBot](https://github.com/jmjp/PyTibiaBot) usa marcas visíveis do minimapa
