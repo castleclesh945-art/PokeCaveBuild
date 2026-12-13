@@ -8,8 +8,9 @@ captura da tela e a simulação de rotas em SQMs.
 1. Selecione a hunt em **Minhas hunts** e toque em **Mostrar controles**.
 2. Abra o jogo na mesma resolução e orientação da gravação e volte ao ponto
    inicial. Toque em **Start** para reproduzir os gestos.
-3. Em um Stand, confira a posição no jogo e toque em **Continuar**. Use
-   **Parar** para impedir os próximos gestos. Por padrão, a rota roda uma vez.
+3. Ao passar por um Stand, a reprodução respeita os tempos gravados e segue
+   automaticamente. Use **Parar** para impedir os próximos gestos. Por padrão,
+   a rota roda uma vez.
 
 A reprodução segue os toques e tempos salvos. O planejamento por SQMs permanece
 disponível como simulação manual e depende de validação para comandar o jogo.

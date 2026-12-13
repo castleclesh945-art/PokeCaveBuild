@@ -26,7 +26,7 @@ import java.util.ArrayList;
 
 public final class RecorderService extends AccessibilityService {
     static RecorderService connected;
-    private enum Mode { IDLE, RECORDING, PLAYING, AT_STAND, BINDING, DRIVING }
+    private enum Mode { IDLE, RECORDING, PLAYING, BINDING, DRIVING }
     private static final int TOUCH_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -40,7 +40,7 @@ public final class RecorderService extends AccessibilityService {
     private final Runnable captureMonitor = new Runnable() {
         @Override public void run() {
             if (controls == null || status == null) return;
-            if ((mode == Mode.PLAYING || mode == Mode.AT_STAND)
+            if (mode == Mode.PLAYING
                     && (!inTarget(route) || !layoutMatches(route))) {
                 finish("Reprodução interrompida: o jogo saiu da tela ou mudou de orientação.");
                 return;
@@ -151,8 +151,7 @@ public final class RecorderService extends AccessibilityService {
         calibrate.setEnabled(mode == Mode.IDLE);
         rehearsalControls.setVisibility(mode == Mode.IDLE ? View.VISIBLE : View.GONE);
         stand.setEnabled(mode == Mode.RECORDING);
-        play.setEnabled(mode == Mode.IDLE || mode == Mode.AT_STAND);
-        play.setText(mode == Mode.AT_STAND ? "Continuar" : "Start");
+        play.setEnabled(mode == Mode.IDLE);
         stop.setEnabled(mode != Mode.IDLE);
     }
 
@@ -424,8 +423,8 @@ public final class RecorderService extends AccessibilityService {
     }
 
     private void beginPlayback() {
-        if (mode != Mode.IDLE && mode != Mode.AT_STAND) return;
-        if (mode == Mode.IDLE) route = hunts.selectedRoute();
+        if (mode != Mode.IDLE) return;
+        route = hunts.selectedRoute();
         if (route == null || !route.hasGestures()) {
             label("Selecione uma hunt gravada em Minhas hunts.");
             return;
@@ -438,7 +437,7 @@ public final class RecorderService extends AccessibilityService {
             label("Use a orientação e a resolução da gravação.");
             return;
         }
-        if (mode == Mode.IDLE) cursor = 0;
+        cursor = 0;
         mode = Mode.PLAYING;
         int run = ++epoch;
         label("Reproduzindo os gestos da hunt.");
@@ -465,8 +464,8 @@ public final class RecorderService extends AccessibilityService {
             }
             cursor++;
             if (step.duration == 0) {
-                mode = Mode.AT_STAND;
-                label("Stand detectado na gravação. Confirme a posição e toque em Continuar.");
+                label("Stand alcançado. Seguindo a gravação automaticamente.");
+                next(run);
                 return;
             }
             int[] location = new int[2];
