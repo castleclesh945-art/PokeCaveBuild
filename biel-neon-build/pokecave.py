@@ -555,7 +555,7 @@ class App:
     for action in self.route:
      goal=tuple(action['position'])
      remaining=float(action.get('wait',0)) if action['type']=='stand' else 0
-     explored=set();failures={};retry_until=None
+     explored=set();failures={};traversals={};retry_until=None
      no_progress_since=None
      while not self.stop_event.is_set():
       if not self.pause_event.is_set() or not self.lure_hold.is_set():
@@ -629,6 +629,10 @@ class App:
         tracker.invalidate()
         continue
        tracker.anchor(position,after)
+       observed_edge=(p,position)
+       traversals[observed_edge]=traversals.get(observed_edge,0)+1
+       if traversals[observed_edge]>4:
+        raise RuntimeError('Desvio repetido sem alcançar '+str(goal))
        no_progress_since=None
        self.remember_tile(position,after)
       # A sideways displacement changes the starting tile but does not prove

@@ -179,6 +179,17 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(app.route[0]['position'], stand)
         self.assertIn(blocked, app.tilemap.edges[origin])
 
+        # Repeated drift between the same two SQMs must end the run even
+        # though every movement has valid visual feedback.
+        app.tracker.pos = origin
+        app.status.reset_mock()
+        app.send_step.reset_mock()
+        app.verify_move.side_effect = [(delta, self.scene) for delta in
+                                       [(0, 1), (0, -1)] * 4 + [(0, 1)]]
+        app.play()
+        self.assertEqual(app.send_step.call_count, 9)
+        app.status.set.assert_called_with('Rota interrompida: Desvio repetido sem alcançar ' + str(stand))
+
     def test_recovery_expires_when_game_window_stays_unavailable(self):
         from threading import Event
         from unittest.mock import Mock
