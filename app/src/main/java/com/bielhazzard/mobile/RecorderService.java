@@ -92,7 +92,7 @@ public final class RecorderService extends AccessibilityService {
         record = button(buttons, "Gravar", v -> beginRecord());
         stand = button(buttons, "Stand", v -> markStand());
         play = button(buttons, "Start", v -> beginPlayback());
-        calibrate = button(buttons, "Calibrar", v -> label(ScreenCaptureService.calibrateMinimap()));
+        calibrate = button(buttons, "Calibrar", v -> label(ScreenCaptureService.calibrate(false)));
         stop = button(buttons, "Parar", v -> finish("Parado."));
         button(buttons, "Fechar", v -> { finish("Parado."); removeControls(); });
         controls.addView(buttons);
@@ -102,6 +102,7 @@ public final class RecorderService extends AccessibilityService {
         button(rehearsalControls, "Simular", v -> showRehearsal("simulate"));
         controls.addView(rehearsalControls);
         LinearLayout drivingControls = new LinearLayout(this);
+        button(drivingControls, "Calibrar Cena", v -> label(ScreenCaptureService.calibrate(true)));
         button(drivingControls, "Direções", v -> bindDirections());
         button(drivingControls, "Rodar SQM", v -> startDriving());
         rehearsalControls.addView(drivingControls);
@@ -167,14 +168,14 @@ public final class RecorderService extends AccessibilityService {
         String visual = ScreenCaptureService.captureStatus;
         if (frame != null) visual += " · tela " + frame.width + "x" + frame.height;
         if (frame != null && !captureIsFresh()) visual += " · frames desatualizados";
-        if (frame != null && frame.minimapCandidate != null) visual += " · recorte experimental do minimapa";
+        if (frame != null && frame.minimapCandidate != null) visual += frame.scene ? " · leitura pela cena" : " · leitura pelo minimapa";
         if (minimap != null) {
             if (!snapshotIsFresh(minimap.timestampNanos)) {
                 visual += " · leitura do minimapa desatualizada";
             } else {
                 MinimapMotionEstimator.Estimate scroll = minimap.update.motion;
                 if (scroll != null && scroll.valid) {
-                    visual += " · mapa " + scroll.mapDxPixels + "," + scroll.mapDyPixels
+                    visual += " · deslocamento " + scroll.mapDxPixels + "," + scroll.mapDyPixels
                             + " px (" + Math.round(scroll.confidence * 100) + "%)";
                 }
                 if (minimap.update.accepted) {

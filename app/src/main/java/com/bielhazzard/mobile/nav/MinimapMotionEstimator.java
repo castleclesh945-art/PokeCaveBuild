@@ -20,7 +20,7 @@ public final class MinimapMotionEstimator {
             boolean largeCrop = Math.min(previous.width, previous.height) >= 160;
             BlockMotionEstimator.Estimate match = BlockMotionEstimator.estimate(
                     previous.grayscale, current.grayscale,
-                    previous.width, previous.height, largeCrop ? 12 : 8, largeCrop ? 8 : 4);
+                    previous.width, previous.height, largeCrop ? 12 : 8, previous.stride > 1 ? 16 : (largeCrop ? 8 : 4));
             if (!match.valid) return Estimate.invalid();
             return new Estimate(true, match.dx, match.dy,
                     match.confidence, match.meanError, match.matchedBlocks);
@@ -31,6 +31,7 @@ public final class MinimapMotionEstimator {
 
     static boolean sameGeometry(MinimapRegion.Crop previous, MinimapRegion.Crop current) {
         return previous != null && current != null
+                && previous.stride == current.stride
                 && previous.left == current.left && previous.top == current.top
                 && previous.width == current.width && previous.height == current.height;
     }

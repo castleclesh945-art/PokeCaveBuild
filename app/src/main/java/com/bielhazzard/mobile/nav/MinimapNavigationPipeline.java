@@ -59,7 +59,9 @@ public final class MinimapNavigationPipeline {
         MinimapMotionEstimator.Estimate motion = MinimapMotionEstimator.estimate(calibrationBaseline, crop);
         calibrationBaseline = null;
         if (motion.valid && motion.mapDxPixels == 0 && motion.mapDyPixels == 0) {
-            return "Minimapa sem deslocamento (0 px). Tente calibrar em uma área onde ele desliza ao andar.";
+            return crop.stride > 1
+                    ? "Cena sem deslocamento (0 px). Tente em área onde a câmera acompanha o personagem."
+                    : "Minimapa sem deslocamento (0 px). Tente Calibrar Cena.";
         }
         if (!motion.valid || motion.confidence < NavigationEngine.MIN_CONFIDENCE
                 || !calibration.addSample(motion.mapDxPixels, motion.mapDyPixels,

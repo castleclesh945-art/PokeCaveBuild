@@ -45,6 +45,7 @@ public final class ScreenCaptureService extends Service {
     private final MinimapNavigationPipeline navigationPipeline =
             new MinimapNavigationPipeline(new MinimapScaleCalibration(), 256, 256);
     private long lastMinimapAt;
+    private boolean sceneTracking;
     private HandlerThread worker;
     private Handler handler;
     private MediaProjection projection;
@@ -261,7 +262,7 @@ public final class ScreenCaptureService extends Service {
         int left = crop.left, top = crop.top;
         int width = crop.width(), height = crop.height();
         if (pixelStride < 3 || rowStride <= 0 || width <= 0 || height <= 0) return null;
-        MinimapRegion.Crop minimap = MinimapRegion.isolate(width, height, (x, y) -> {
+        MinimapRegion.PixelReader pixels = (x, y) -> {
             long offset = base + ((long) y + top) * rowStride + ((long) x + left) * pixelStride;
             if (offset < base || offset + 2 >= buffer.limit()) return -1;
             int index = (int) offset;
@@ -269,8 +270,10 @@ public final class ScreenCaptureService extends Service {
             int g = buffer.get(index + 1) & 255;
             int b = buffer.get(index + 2) & 255;
             return (77 * r + 150 * g + 29 * b) >> 8;
-        });
-        return new Frame(width, height, sampledAt, minimap);
+        };
+        MinimapRegion.Crop region = sceneTracking ? MinimapRegion.isolateScene(width, height, pixels)
+                : MinimapRegion.isolate(width, height, pixels);
+        return new Frame(width, height, sampledAt, region, sceneTracking);
     }
 
     private void createChannel() {
@@ -291,12 +294,19 @@ public final class ScreenCaptureService extends Service {
                 .setOngoing(true).build();
     }
 
-    static String calibrateMinimap() {
+    static String calibrate(boolean fromScene) {
         ScreenCaptureService service = activeService;
         if (service == null) return "Ative a captura visual primeiro.";
         synchronized (service) {
+            if (service.projection == null) return "Ative a captura visual primeiro.";
+            if (service.sceneTracking != fromScene) {
+                service.sceneTracking = fromScene;
+                service.invalidateFrames();
+                return fromScene ? "Leitura pela cena ativada. Toque em Calibrar Cena para iniciar."
+                        : "Leitura pelo minimapa ativada. Toque em Calibrar para iniciar.";
+            }
             Frame frame = latestFrame;
-            if (service.projection == null || frame == null) return "Aguardando quadro do minimapa.";
+            if (frame == null) return "Aguardando quadro da captura.";
             return service.navigationPipeline.calibrationStep(
                     frame.minimapCandidate, frame.timestampNanos, System.nanoTime());
         }
@@ -405,9 +415,11 @@ public final class ScreenCaptureService extends Service {
         public final int width, height;
         public final long timestampNanos;
         public final MinimapRegion.Crop minimapCandidate;
-        Frame(int width, int height, long timestampNanos, MinimapRegion.Crop minimapCandidate) {
+        public final boolean scene;
+        Frame(int width, int height, long timestampNanos, MinimapRegion.Crop minimapCandidate, boolean scene) {
             this.width = width; this.height = height;
             this.timestampNanos = timestampNanos; this.minimapCandidate = minimapCandidate;
+            this.scene = scene;
         }
     }
 }

@@ -11,6 +11,7 @@ public final class NavigationEngineTest {
         fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll(); minimapScaleCalibration(); minimapPositionTracking(); conservativeMinimapMapping(); minimapNavigationPipeline();
         liveCalibration();
         nativeResolutionCalibration();
+        sceneCalibration();
         routeRehearsal();
         movementFeedback();
         autonomousRouteSegments();
@@ -531,6 +532,28 @@ public final class NavigationEngineTest {
         pipeline.calibrationStep(south, 6, 6);
         check(scale.isReady() && scale.pixelsPerSqmX() == 1 && scale.pixelsPerSqmY() == 6,
                 "native resolution tracks fine and wide SQM motion");
+    }
+
+    private static void sceneCalibration() {
+        int width = 2400, height = 1080;
+        byte[] texture = new byte[width * height];
+        new java.util.Random(84).nextBytes(texture);
+        MinimapRegion.Crop origin = MinimapRegion.isolateScene(width, height,
+                (x, y) -> texture[y * width + x] & 255);
+        MinimapRegion.Crop east = MinimapRegion.isolateScene(width, height,
+                (x, y) -> texture[y * width + x + 96] & 255);
+        MinimapRegion.Crop south = MinimapRegion.isolateScene(width, height,
+                (x, y) -> texture[(y + 96) * width + x + 96] & 255);
+        MinimapScaleCalibration scale = new MinimapScaleCalibration();
+        MinimapNavigationPipeline pipeline = new MinimapNavigationPipeline(scale, 64, 64);
+        pipeline.calibrationStep(origin, 1, 1);
+        pipeline.calibrationStep(east, 2, 2);
+        pipeline.calibrationStep(east, 3, 3);
+        pipeline.calibrationStep(south, 4, 4);
+        check(scale.isReady() && scale.pixelsPerSqmX() == 12 && scale.pixelsPerSqmY() == 12,
+                "scene calibration uses world scroll even when the minimap is outside the crop");
+        check(pipeline.acceptFrame(east, 5).accepted && pipeline.playerY() == -1,
+                "scene scroll feeds the same SQM tracker after calibration");
     }
 
     private static MinimapRegion.Crop shiftedCrop(byte[] texture, int width, int height,

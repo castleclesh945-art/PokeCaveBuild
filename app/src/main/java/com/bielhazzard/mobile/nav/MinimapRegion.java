@@ -45,12 +45,25 @@ public final class MinimapRegion {
         int marginY = Math.round(panelHeight * INNER_MARGIN);
         int left = panelLeft + marginX, top = panelTop + marginY;
         int cropWidth = panelWidth - 2 * marginX, cropHeight = panelHeight - 2 * marginY;
+        return readCrop(left, top, cropWidth, cropHeight, 1, reader);
+    }
+
+    public static Crop isolateScene(int width, int height, PixelReader reader) {
+        if (width < 64 || height < 64 || width < height) return null;
+        int stride = Math.max(1, (width + 299) / 300);
+        return readCrop(Math.round(width * .22f), Math.round(height * .16f),
+                Math.round(width * .55f) / stride, Math.round(height * .68f) / stride,
+                stride, reader);
+    }
+
+    private static Crop readCrop(int left, int top, int cropWidth, int cropHeight,
+                                 int stride, PixelReader reader) {
         if (cropWidth < 32 || cropHeight < 32) return null;
 
         byte[] pixels = new byte[cropWidth * cropHeight];
         for (int y = 0; y < cropHeight; y++) {
             for (int x = 0; x < cropWidth; x++) {
-                int grayscale = reader.grayscaleAt(left + x, top + y);
+                int grayscale = reader.grayscaleAt(left + x * stride, top + y * stride);
                 if (grayscale < 0 || grayscale > 255) return null;
                 pixels[y * cropWidth + x] = (byte) grayscale;
             }
@@ -70,7 +83,7 @@ public final class MinimapRegion {
         // Reject blank/flat UI regions so the overlay cannot report a false
         // minimap candidate when the game is loading, covered, or not visible.
         if (countTexturedBlocks(pixels, cropWidth, cropHeight) < MIN_TEXTURED_BLOCKS) return null;
-        return new Crop(pixels, cropWidth, cropHeight, left, top);
+        return new Crop(pixels, cropWidth, cropHeight, left, top, stride);
     }
 
     private static int countTexturedBlocks(byte[] pixels, int width, int height) {
@@ -94,12 +107,14 @@ public final class MinimapRegion {
     public static final class Crop {
         public final byte[] grayscale;
         public final int width, height, left, top;
+        final int stride;
         Crop snapshot() {
-            return new Crop(grayscale.clone(), width, height, left, top);
+            return new Crop(grayscale.clone(), width, height, left, top, stride);
         }
-        private Crop(byte[] grayscale, int width, int height, int left, int top) {
+        private Crop(byte[] grayscale, int width, int height, int left, int top, int stride) {
             this.grayscale = grayscale; this.width = width; this.height = height;
             this.left = left; this.top = top;
+            this.stride = stride;
         }
     }
 }
