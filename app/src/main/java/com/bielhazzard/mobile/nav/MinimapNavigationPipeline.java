@@ -17,7 +17,7 @@ public final class MinimapNavigationPipeline {
     private final MinimapMapBuilder mapBuilder;
     private final RouteRehearsal rehearsal;
     private static final long MAX_FRAME_GAP_NANOS = 1_500_000_000L;
-    private static final int MAX_LANDMARKS = 32;
+    private static final int MAX_LANDMARKS = 128;
     private static final double MAX_LANDMARK_ERROR = 5.0;
     private final Map<AStarPlanner.Cell, MinimapRegion.Crop> landmarks = new LinkedHashMap<>();
     private boolean positionFresh;
@@ -151,6 +151,10 @@ public final class MinimapNavigationPipeline {
         positionFresh = true;
         latestCrop = current;
         confidence = motion.confidence;
+        if (confidence >= MinimapMapBuilder.MIN_TERRAIN_CONFIDENCE) {
+            AStarPlanner.Cell cell = new AStarPlanner.Cell(position.x(), position.y());
+            if (!landmarks.containsKey(cell)) rememberVerifiedLandmark(position.x(), position.y());
+        }
         return new Update(true, position.x(), position.y(), confidence, motion,
                 "Posição relativa atualizada.");
     }
