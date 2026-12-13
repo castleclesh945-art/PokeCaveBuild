@@ -125,6 +125,14 @@ iguais, `changed_unmatched` indica que os pixels mudaram sem que o leitor
 encontrasse um deslocamento confiável. Os vetores são em pixels do recorte.
 A análise é local e não envia comandos de movimento.
 
+## Testar localização por mapa de referência
+
+`tools/locate-minimap.py referencia.png recorte.png` usa OpenCV e NumPy para
+procurar o recorte do minimapa em uma imagem da mesma escala e do mesmo andar.
+O resultado localiza o centro do recorte em pixels da imagem de referência.
+O protótipo analisa imagens fora do jogo. A leitura do arquivo
+`preview.mmp` distribuído pelo cliente oficial ainda precisa ser verificada.
+
 ## Referências comparadas
 
 - [PyTibiaBot](https://github.com/jmjp/PyTibiaBot) usa marcas visíveis do minimapa
