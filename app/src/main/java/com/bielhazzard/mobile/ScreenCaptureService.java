@@ -323,8 +323,11 @@ public final class ScreenCaptureService extends Service {
                 calibrationStatus = "Ative a captura visual primeiro.";
                 return;
             }
-            if (!service.sceneTracking && fromScene) service.switchCalibrationToScene();
-            else if (!service.calibrationQueued) service.queueCalibration();
+            if (service.sceneTracking != fromScene) {
+                service.sceneTracking = fromScene;
+                service.invalidateFrames();
+            }
+            if (!service.calibrationQueued) service.queueCalibration();
         }
     }
 
@@ -361,14 +364,13 @@ public final class ScreenCaptureService extends Service {
 
     private void completeCalibration(Frame frame) {
         if (frame.minimapCandidate == null) {
-            if (!sceneTracking) switchCalibrationToScene();
+            calibrationStatus = "Aguardando região visual válida na captura.";
             return;
         }
         calibrationStatus = navigationPipeline.calibrationStep(
                 frame.minimapCandidate, frame.timestampNanos, System.nanoTime());
         if (navigationPipeline.awaitingCalibrationMotion()) {
-            if (!sceneTracking) switchCalibrationToScene();
-            else calibrationStatus = "Aguardando o movimento do personagem aparecer na captura.";
+            calibrationStatus = "Aguardando o movimento do personagem aparecer na captura.";
             return;
         }
         calibrationQueued = false;
