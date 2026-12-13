@@ -55,8 +55,8 @@ para recalibrar se mudar o zoom do minimapa. Redimensionar, girar ou encerrar
 a captura descarta a calibração.
 
 Se o minimapa fica parado enquanto o personagem anda, use **Calibrar Cena**.
-O primeiro toque seleciona a cena como fonte de posição. Toque novamente para
-começar e siga os mesmos passos de um SQM para leste e para sul. A câmera precisa
+Aguarde o app capturar o quadro e mostrar a direção antes de se mover. Siga os
+mesmos passos de um SQM para leste e para sul. A câmera precisa
 acompanhar o personagem para que a cena deslize na tela. Trocar entre as fontes
 descarta a calibração e o traçado relativos à fonte anterior.
 

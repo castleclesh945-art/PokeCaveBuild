@@ -37,6 +37,7 @@ public final class RecorderService extends AccessibilityService {
     private LinearLayout controls;
     private TextView status;
     private String statusMessage = "";
+    private boolean showingCalibration;
     private final Runnable captureMonitor = new Runnable() {
         @Override public void run() {
             if (controls == null || status == null) return;
@@ -92,7 +93,7 @@ public final class RecorderService extends AccessibilityService {
         record = button(buttons, "Gravar", v -> beginRecord());
         stand = button(buttons, "Stand", v -> markStand());
         play = button(buttons, "Start", v -> beginPlayback());
-        calibrate = button(buttons, "Calibrar", v -> label(ScreenCaptureService.calibrate(false)));
+        calibrate = button(buttons, "Calibrar", v -> calibrate(false));
         stop = button(buttons, "Parar", v -> finish("Parado."));
         button(buttons, "Fechar", v -> { finish("Parado."); removeControls(); });
         controls.addView(buttons);
@@ -102,7 +103,7 @@ public final class RecorderService extends AccessibilityService {
         button(rehearsalControls, "Simular", v -> showRehearsal("simulate"));
         controls.addView(rehearsalControls);
         LinearLayout drivingControls = new LinearLayout(this);
-        button(drivingControls, "Calibrar Cena", v -> label(ScreenCaptureService.calibrate(true)));
+        button(drivingControls, "Calibrar Cena", v -> calibrate(true));
         button(drivingControls, "Direções", v -> bindDirections());
         button(drivingControls, "Rodar SQM", v -> startDriving());
         rehearsalControls.addView(drivingControls);
@@ -145,6 +146,7 @@ public final class RecorderService extends AccessibilityService {
 
     private void label(String message) {
         if (controls == null) return;
+        showingCalibration = false;
         statusMessage = message;
         renderStatus();
         record.setEnabled(mode == Mode.IDLE);
@@ -153,6 +155,12 @@ public final class RecorderService extends AccessibilityService {
         stand.setEnabled(mode == Mode.RECORDING);
         play.setEnabled(mode == Mode.IDLE);
         stop.setEnabled(mode != Mode.IDLE);
+    }
+
+    private void calibrate(boolean fromScene) {
+        ScreenCaptureService.calibrate(fromScene);
+        showingCalibration = true;
+        renderStatus();
     }
 
     private void showRehearsal(String action) {
@@ -186,7 +194,8 @@ public final class RecorderService extends AccessibilityService {
             }
         }
         String rehearsal = ScreenCaptureService.rehearsalStatus;
-        String headline = statusMessage.isEmpty() ? rehearsal : statusMessage;
+        String headline = showingCalibration ? ScreenCaptureService.calibrationStatus
+                : statusMessage.isEmpty() ? rehearsal : statusMessage;
         String text = headline.isEmpty() ? visual : headline + "\n" + visual;
         if (!text.contentEquals(status.getText())) status.setText(text);
     }

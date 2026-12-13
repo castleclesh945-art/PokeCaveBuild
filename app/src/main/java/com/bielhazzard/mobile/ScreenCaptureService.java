@@ -40,6 +40,7 @@ public final class ScreenCaptureService extends Service {
     private static final long MIN_MINIMAP_INTERVAL_NANOS = 80_000_000L;
     public static volatile MinimapSnapshot latestMinimap;
     static volatile String rehearsalStatus = "";
+    static volatile String calibrationStatus = "";
     public static volatile String captureStatus = "Captura desligada";
     public static volatile long latestFrameAtMillis;
     private final MinimapNavigationPipeline navigationPipeline =
@@ -55,6 +56,13 @@ public final class ScreenCaptureService extends Service {
     private int captureWidth, captureHeight, captureDensity, captureRotation;
     private DisplayManager displayManager;
     private DisplayManager.DisplayListener displayListener;
+    private boolean calibrationQueued;
+    private final Runnable calibrationTimeout = () -> {
+        synchronized (ScreenCaptureService.this) {
+            calibrationQueued = false;
+            calibrationStatus = "A captura não entregou um quadro novo. Reinicie a captura visual se persistir.";
+        }
+    };
     private final Runnable firstFrameTimeout = () -> {
         synchronized (ScreenCaptureService.this) {
             if (latestFrame == null && projection != null) {
@@ -183,6 +191,7 @@ public final class ScreenCaptureService extends Service {
                 captureStatus = "Captura ativa";
                 lastMinimapAt = sampledAt;
                 updateMinimap(frame);
+                if (calibrationQueued) completeCalibration(frame);
             }
         } catch (RuntimeException error) {
             invalidateFrames();
@@ -295,29 +304,47 @@ public final class ScreenCaptureService extends Service {
                 .setOngoing(true).build();
     }
 
-    static String calibrate(boolean fromScene) {
+    static void calibrate(boolean fromScene) {
         ScreenCaptureService service = activeService;
-        if (service == null) return "Ative a captura visual primeiro.";
+        if (service == null) {
+            calibrationStatus = "Ative a captura visual primeiro.";
+            return;
+        }
         synchronized (service) {
-            if (service.projection == null) return "Ative a captura visual primeiro.";
-            Frame frame = latestFrame;
-            if (!service.sceneTracking && (fromScene || (frame != null && frame.minimapCandidate == null))) {
-                service.sceneTracking = true;
-                service.invalidateFrames();
-                return "Leitura pela cena ativada. Toque em Calibrar Cena para iniciar.";
+            if (service.projection == null) {
+                calibrationStatus = "Ative a captura visual primeiro.";
+                return;
             }
-            if (frame == null) return "Aguardando quadro da captura.";
-            if (frame.minimapCandidate == null) {
-                return "Cena indisponível. Feche menus do jogo e mantenha o personagem visível.";
-            }
-            String result = service.navigationPipeline.calibrationStep(
-                    frame.minimapCandidate, frame.timestampNanos, System.nanoTime());
-            if (!service.sceneTracking && result.startsWith("Minimapa sem deslocamento")) {
-                service.sceneTracking = true;
-                service.invalidateFrames();
-                return "Minimapa sem deslocamento. Toque em Calibrar Cena para iniciar pela câmera.";
-            }
-            return result;
+            if (!service.sceneTracking && fromScene) service.switchCalibrationToScene();
+            else if (!service.calibrationQueued) service.queueCalibration();
+        }
+    }
+
+    private void queueCalibration() {
+        calibrationQueued = true;
+        calibrationStatus = "Aguardando a captura de um quadro novo. Mantenha o personagem parado.";
+        handler.removeCallbacks(calibrationTimeout);
+        handler.postDelayed(calibrationTimeout, 4000);
+    }
+
+    private void switchCalibrationToScene() {
+        sceneTracking = true;
+        invalidateFrames();
+        queueCalibration();
+        calibrationStatus = "Minimapa indisponível para calibrar. Preparando leitura pela cena.";
+    }
+
+    private void completeCalibration(Frame frame) {
+        if (frame.minimapCandidate == null) {
+            if (!sceneTracking) switchCalibrationToScene();
+            return;
+        }
+        calibrationQueued = false;
+        handler.removeCallbacks(calibrationTimeout);
+        calibrationStatus = navigationPipeline.calibrationStep(
+                frame.minimapCandidate, frame.timestampNanos, System.nanoTime());
+        if (!sceneTracking && calibrationStatus.startsWith("Minimapa sem deslocamento")) {
+            switchCalibrationToScene();
         }
     }
 
@@ -361,6 +388,9 @@ public final class ScreenCaptureService extends Service {
     }
 
     private void invalidateFrames() {
+        calibrationQueued = false;
+        if (handler != null) handler.removeCallbacks(calibrationTimeout);
+        calibrationStatus = "";
         navigationPipeline.resetCalibration();
         latestFrame = null;
         latestMinimap = null;
