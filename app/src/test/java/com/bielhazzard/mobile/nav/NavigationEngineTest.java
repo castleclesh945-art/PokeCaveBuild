@@ -14,6 +14,7 @@ public final class NavigationEngineTest {
         movementFeedback();
         autonomousRouteSegments();
         autonomousDetourRejoinsPendingWaypoint();
+        capturedMinimapDrivesRoute();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
     private static GridMap map(int w,int h) {
@@ -654,6 +655,44 @@ public final class NavigationEngineTest {
         check(commands.equals(Arrays.asList(1, 2, 1, 1, 0, 2, 3, 3))
                         && route.status().contains("concluída"),
                 "crossing later waypoints during the detour does not skip the pending rejoin");
+    }
+
+    private static void capturedMinimapDrivesRoute() {
+        int width = 768, height = 346;
+        byte[] texture = new byte[width * height];
+        new java.util.Random(193).nextBytes(texture);
+        MinimapScaleCalibration scale = new MinimapScaleCalibration();
+        scale.addSample(-3, 0, 1, 0, 1, 8);
+        scale.addSample(0, -3, 0, 1, 1, 8);
+        MinimapNavigationPipeline pipeline = new MinimapNavigationPipeline(scale, 16, 16);
+        MinimapRegion.Crop origin = shiftedCrop(texture, width, height, 0, 0);
+        MinimapRegion.Crop east = shiftedCrop(texture, width, height, 3, 0);
+        MinimapRegion.Crop south = shiftedCrop(texture, width, height, 3, 3);
+        long frame = 80_000_000L;
+        pipeline.acceptFrame(origin, frame);
+        pipeline.acceptFrame(origin, frame += 80_000_000L);
+        pipeline.rehearse("trace", frame);
+        for (MinimapRegion.Crop crop : Arrays.asList(east, south)) {
+            pipeline.acceptFrame(crop, frame += 80_000_000L);
+            pipeline.updateRehearsal(frame, frame / 1_000_000L);
+        }
+        pipeline.rehearse("trace", frame);
+        pipeline.acceptFrame(east, frame += 80_000_000L);
+        pipeline.acceptFrame(origin, frame += 80_000_000L);
+        check(pipeline.startDriving(frame), "captured pixels trace a route and localize its origin");
+
+        java.util.List<Integer> commands = new java.util.ArrayList<>();
+        pipeline.drive(frame, frame / 1_000_000L, commands::add);
+        pipeline.drive(frame + 40_000_000L, frame / 1_000_000L + 40, commands::add);
+        check(commands.equals(Arrays.asList(1)), "no new capture means no duplicate directional command");
+        pipeline.acceptFrame(east, frame += 80_000_000L);
+        check(pipeline.drive(frame, frame / 1_000_000L, commands::add)
+                        && commands.equals(Arrays.asList(1, 2)),
+                "the observed eastward scroll triggers the next southward command");
+        pipeline.acceptFrame(south, frame += 80_000_000L);
+        check(!pipeline.drive(frame, frame / 1_000_000L, commands::add)
+                        && commands.size() == 2 && pipeline.rehearsalStatus().contains("concluída"),
+                "the observed final tile completes the route without another command");
     }
 
     private static void check(boolean value,String message) {
