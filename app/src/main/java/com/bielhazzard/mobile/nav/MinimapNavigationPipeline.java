@@ -198,7 +198,7 @@ public final class MinimapNavigationPipeline {
         return true;
     }
 
-    /** Restores a known cell only when precisely one verified landmark matches. */
+    /** Restores a cell when matching landmarks agree on its calibrated offset. */
     public synchronized boolean relocalize(MinimapRegion.Crop current, long timestampNanos) {
         if (positionFresh || timestampNanos <= position.lastTimestampNanos()
                 || timestampNanos <= pendingLandmarkTime) return false;
@@ -211,16 +211,24 @@ public final class MinimapNavigationPipeline {
         double matchConfidence = 0;
         for (Map.Entry<AStarPlanner.Cell, MinimapRegion.Crop> landmark : landmarks.entrySet()) {
             MinimapMotionEstimator.Estimate estimate = MinimapMotionEstimator.estimate(landmark.getValue(), current);
-            if (!estimate.valid || estimate.mapDxPixels != 0 || estimate.mapDyPixels != 0
-                    || estimate.confidence < NavigationEngine.MIN_CONFIDENCE
+            if (!estimate.valid || estimate.confidence < NavigationEngine.MIN_CONFIDENCE
                     || estimate.meanError > MAX_LANDMARK_ERROR) continue;
-            if (match != null) {
+            double dx = -estimate.mapDxPixels / calibration.pixelsPerSqmX();
+            double dy = -estimate.mapDyPixels / calibration.pixelsPerSqmY();
+            if (!Double.isFinite(dx) || !Double.isFinite(dy)
+                    || Math.abs(dx) > 4 || Math.abs(dy) > 4
+                    || Math.abs(dx - Math.round(dx)) > 0.15
+                    || Math.abs(dy - Math.round(dy)) > 0.15) continue;
+            AStarPlanner.Cell candidate = new AStarPlanner.Cell(
+                    landmark.getKey().x + (int)Math.round(dx),
+                    landmark.getKey().y + (int)Math.round(dy));
+            if (match != null && !match.equals(candidate)) {
                 pendingLandmark = null;
                 pendingLandmarkTime = timestampNanos;
                 return false;
             }
-            match = landmark.getKey();
-            matchConfidence = estimate.confidence;
+            match = candidate;
+            matchConfidence = Math.max(matchConfidence, estimate.confidence);
         }
         boolean confirmed = match != null && match.equals(pendingLandmark)
                 && timestampNanos - pendingLandmarkTime <= 1_500_000_000L;
