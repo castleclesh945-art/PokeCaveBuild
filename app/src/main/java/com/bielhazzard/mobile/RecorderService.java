@@ -239,7 +239,20 @@ public final class RecorderService extends AccessibilityService {
                 finish("Configuração interrompida: o jogo saiu da tela ou girou.");
                 return true;
             }
-            directions[directionToBind++] = new float[]{event.getRawX(), event.getRawY()};
+            float x = event.getRawX(), y = event.getRawY();
+            if (!(x >= 0 && x < directionLayout.width && y >= 0 && y < directionLayout.height)) {
+                label("Toque em " + DIRECTION_NAMES[directionToBind] + " dentro da área do jogo.");
+                return true;
+            }
+            int separation = dp(8);
+            for (int prior = 0; prior < directionToBind; prior++) {
+                float dx = x - directions[prior][0], dy = y - directions[prior][1];
+                if (dx * dx + dy * dy < separation * separation) {
+                    label("Esse controle já foi marcado. Toque em " + DIRECTION_NAMES[directionToBind] + ".");
+                    return true;
+                }
+            }
+            directions[directionToBind++] = new float[]{x, y};
             if (directionToBind == directions.length) finish("Direções configuradas nesta sessão.");
             else label("Toque no botão de movimento para " + DIRECTION_NAMES[directionToBind] + ".");
             return true;
