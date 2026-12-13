@@ -12,6 +12,7 @@ public final class NavigationEngineTest {
         liveCalibration();
         nativeResolutionCalibration();
         sceneCalibration();
+        sceneConsensusOnRepeatedFloor();
         routeRehearsal();
         movementFeedback();
         autonomousRouteSegments();
@@ -558,6 +559,35 @@ public final class NavigationEngineTest {
                 "scene calibration uses world scroll even when the minimap is outside the crop");
         check(pipeline.acceptFrame(east, 5).accepted && pipeline.playerY() == -1,
                 "scene scroll feeds the same SQM tracker after calibration");
+    }
+
+    private static void sceneConsensusOnRepeatedFloor() {
+        int width = 2400, height = 1080;
+        MinimapRegion.Crop before = MinimapRegion.isolateScene(width, height,
+                (x, y) -> streetPixel(x, y, true));
+        MinimapRegion.Crop after = MinimapRegion.isolateScene(width, height,
+                (x, y) -> y < 270 ? streetPixel(x, y, true) : streetPixel(x + 88, y, true));
+        MinimapMotionEstimator.Estimate movement = MinimapMotionEstimator.estimate(before, after);
+        check(movement.valid && movement.mapDxPixels == -11 && movement.mapDyPixels == 0,
+                "distributed scenery resolves repeated floor and ignores a stationary toolbar: " + movement.valid + " " + movement.mapDxPixels + "," + movement.mapDyPixels);
+        MinimapRegion.Crop repeated = MinimapRegion.isolateScene(width, height,
+                (x, y) -> streetPixel(x, y, false));
+        MinimapRegion.Crop repeatedShift = MinimapRegion.isolateScene(width, height,
+                (x, y) -> streetPixel(x + 88, y, false));
+        check(!MinimapMotionEstimator.estimate(repeated, repeatedShift).valid,
+                "purely periodic scenery cannot assert a unique step");
+    }
+
+    private static int streetPixel(int x, int y, boolean landmarks) {
+        int floor = (x % 64 < 16 || y % 64 < 16) ? 75 : 120;
+        if (!landmarks || y < 270) return floor;
+        int band = y / 320;
+        int column = x / 432;
+        if (x % 432 < 300 && y % 320 < 245) {
+            int detail = ((x / 20) * 31 ^ (y / 24) * 67 ^ column * 71 ^ band * 101) & 127;
+            return 30 + detail;
+        }
+        return floor;
     }
 
     private static MinimapRegion.Crop shiftedCrop(byte[] texture, int width, int height,

@@ -51,8 +51,8 @@ public final class MinimapRegion {
     public static Crop isolateScene(int width, int height, PixelReader reader) {
         if (width < 64 || height < 64 || width < height) return null;
         int stride = Math.max(1, (width + 299) / 300);
-        return readCrop(Math.round(width * .22f), Math.round(height * .16f),
-                Math.round(width * .55f) / stride, Math.round(height * .68f) / stride,
+        return readCrop(Math.round(width * .22f), Math.round(height * .21f),
+                Math.round(width * .55f) / stride, Math.round(height * .63f) / stride,
                 stride, reader);
     }
 
