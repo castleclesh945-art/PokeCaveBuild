@@ -3,6 +3,19 @@
 Esta compilação reproduz os gestos de uma hunt gravada e permite testar a
 captura da tela e a simulação de rotas em SQMs.
 
+## Selecionar o jogo e calibrar automaticamente
+
+1. Em **Escolher jogo para captura**, selecione o aplicativo do jogo.
+2. Ative a captura e autorize a tela inteira no Android. Com um jogo escolhido,
+   o app analisa quadros apenas enquanto ele estiver em primeiro plano.
+3. Toque em **Mostrar controles** para abrir o jogo selecionado. Na primeira
+   vez, use **Direções** para indicar os quatro controles. As posições ficam
+   salvas para esse aplicativo, resolução e orientação.
+4. Com **Calibrar automaticamente ao abrir o jogo** marcado, o app mede um
+   passo para leste e um para sul pela câmera. Comece em uma área que permita
+   esses movimentos. Se a medição falhar, confira a mensagem do controle
+   flutuante e use **Calibrar Cena** para tentar manualmente.
+
 ## Reproduzir uma hunt gravada
 
 1. Selecione a hunt em **Minhas hunts** e toque em **Mostrar controles**.

@@ -82,6 +82,12 @@ public final class MinimapNavigationPipeline {
         return "Escala calibrada. Origem relativa 0,0 registrada.";
     }
 
+    public synchronized int calibrationPhase() {
+        if (calibration.isReady()) return 4;
+        int axis = calibration.pixelsPerSqmX() == 0 ? 0 : 2;
+        return axis + (calibrationBaseline == null ? 0 : 1);
+    }
+
     public synchronized void resetCalibration() {
         calibration.reset();
         resetPosition();

@@ -26,7 +26,8 @@ import java.util.ArrayList;
 
 public final class RecorderService extends AccessibilityService {
     static RecorderService connected;
-    private enum Mode { IDLE, RECORDING, PLAYING, BINDING, DRIVING }
+    static volatile String foregroundPackage = "";
+    private enum Mode { IDLE, RECORDING, PLAYING, BINDING, DRIVING, CALIBRATING }
     private static final int TOUCH_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -38,6 +39,7 @@ public final class RecorderService extends AccessibilityService {
     private TextView status;
     private String statusMessage = "";
     private boolean showingCalibration;
+    private boolean automaticAttempted;
     private final Runnable captureMonitor = new Runnable() {
         @Override public void run() {
             if (controls == null || status == null) return;
@@ -46,6 +48,8 @@ public final class RecorderService extends AccessibilityService {
                 finish("Reprodução interrompida: o jogo saiu da tela ou mudou de orientação.");
                 return;
             }
+            if (mode == Mode.IDLE) foregroundPackage = foreground();
+            checkAutomaticCalibration();
             renderStatus();
             main.postDelayed(this, 250);
         }
@@ -68,6 +72,7 @@ public final class RecorderService extends AccessibilityService {
         windows = (WindowManager) getSystemService(WINDOW_SERVICE);
         hunts = new Hunts(this);
         route = hunts.selectedRoute();
+        foregroundPackage = foreground();
         connected = this;
     }
 
@@ -237,6 +242,11 @@ public final class RecorderService extends AccessibilityService {
             label("Abra o jogo antes de configurar as direções.");
             return;
         }
+        String selected = getSharedPreferences("settings", MODE_PRIVATE).getString("capture_game", "");
+        if (!selected.isEmpty() && !selected.equals(target)) {
+            label("Abra o jogo selecionado para configurar as direções.");
+            return;
+        }
         Point size = displaySize();
         directionLayout = new Route(target, size.x, size.y, rotation());
         directionToBind = 0;
@@ -263,7 +273,17 @@ public final class RecorderService extends AccessibilityService {
                 }
             }
             directions[directionToBind++] = new float[]{x, y};
-            if (directionToBind == directions.length) finish("Direções configuradas nesta sessão.");
+            if (directionToBind == directions.length) {
+                for (float[] point : directions) directionLayout.steps.add(new Route.Step(0, 40, point));
+                try {
+                    getSharedPreferences("settings", MODE_PRIVATE).edit()
+                            .putString("directions_" + target, directionLayout.encode()).apply();
+                    automaticAttempted = false;
+                    finish("Direções salvas para o jogo e esta orientação.");
+                } catch (org.json.JSONException error) {
+                    finish("Direções configuradas nesta sessão.");
+                }
+            }
             else label("Toque no botão de movimento para " + DIRECTION_NAMES[directionToBind] + ".");
             return true;
         });
@@ -274,8 +294,89 @@ public final class RecorderService extends AccessibilityService {
         label("Toque no botão de movimento para norte.");
     }
 
+    private void loadDirections(String target) {
+        if (directionLayout != null && directionToBind == directions.length
+                && target.equals(directionLayout.target) && layoutMatches(directionLayout)) return;
+        try {
+            String saved = getSharedPreferences("settings", MODE_PRIVATE)
+                    .getString("directions_" + target, "");
+            if (saved.isEmpty()) return;
+            Route layout = Route.decode(saved);
+            if (!target.equals(layout.target) || !layoutMatches(layout)
+                    || layout.steps.size() != directions.length) return;
+            for (Route.Step step : layout.steps) if (step.xy.length != 2) return;
+            for (int i = 0; i < directions.length; i++) directions[i] = layout.steps.get(i).xy;
+            directionLayout = layout;
+            directionToBind = directions.length;
+        } catch (org.json.JSONException invalidProfile) {
+            // An invalid profile can be replaced through Direções.
+        }
+    }
+
+    private void checkAutomaticCalibration() {
+        if (mode != Mode.IDLE || showingCalibration) return;
+        android.content.SharedPreferences settings = getSharedPreferences("settings", MODE_PRIVATE);
+        String target = settings.getString("capture_game", "");
+        if (target.isEmpty() || !target.equals(foregroundPackage)) {
+            automaticAttempted = false;
+            return;
+        }
+        if (!settings.getBoolean("automatic_calibration", true) || automaticAttempted
+                || !captureIsFresh() || ScreenCaptureService.calibrationPhase() != 0) return;
+        loadDirections(target);
+        if (directionToBind != directions.length || !inTarget(directionLayout)
+                || !layoutMatches(directionLayout)) return;
+        automaticAttempted = true;
+        mode = Mode.CALIBRATING;
+        int run = ++epoch;
+        label("Calibração automática em andamento. Mantenha o personagem em área livre.");
+        ScreenCaptureService.calibrate(true);
+        waitForCalibration(run, 1, SystemClock.uptimeMillis() + 5000);
+    }
+
+    private void waitForCalibration(int run, int phase, long deadline) {
+        if (epoch != run || mode != Mode.CALIBRATING) return;
+        if (!inTarget(directionLayout) || !layoutMatches(directionLayout)) {
+            finish("Calibração automática interrompida: o jogo saiu da tela ou girou.");
+            return;
+        }
+        if (ScreenCaptureService.calibrationPhase() != phase) {
+            if (SystemClock.uptimeMillis() >= deadline) {
+                finish("Calibração automática não concluída. " + ScreenCaptureService.calibrationStatus);
+            } else {
+                main.postDelayed(() -> waitForCalibration(run, phase, deadline), 100);
+            }
+            return;
+        }
+        if (phase == 4) {
+            finish("Escala calibrada automaticamente. Pode traçar a rota em SQMs.");
+        } else if (phase == 2) {
+            ScreenCaptureService.calibrate(true);
+            waitForCalibration(run, 3, SystemClock.uptimeMillis() + 5000);
+        } else {
+            float[] point = directions[phase == 1 ? 1 : 2];
+            if (touchesControls(point)) {
+                finish("Calibração parada: um dos controles de movimento está sob o painel.");
+                return;
+            }
+            inject(new Route.Step(0, 40, point), run, () -> main.postDelayed(() -> {
+                if (epoch != run || mode != Mode.CALIBRATING) return;
+                ScreenCaptureService.calibrate(true);
+                waitForCalibration(run, phase + 1, SystemClock.uptimeMillis() + 5000);
+            }, 450));
+        }
+    }
+
+    private boolean touchesControls(float[] point) {
+        int[] location = new int[2];
+        controls.getLocationOnScreen(location);
+        return point[0] >= location[0] && point[0] < location[0] + controls.getWidth()
+                && point[1] >= location[1] && point[1] < location[1] + controls.getHeight();
+    }
+
     private void startDriving() {
         if (mode != Mode.IDLE) return;
+        loadDirections(foreground());
         if (directionToBind != directions.length || !inTarget(directionLayout)
                 || !layoutMatches(directionLayout)) {
             label("Configure as direções no jogo e mantenha a mesma orientação.");
@@ -299,10 +400,7 @@ public final class RecorderService extends AccessibilityService {
         }
         if (!sending && !ScreenCaptureService.drive(direction -> {
             float[] point = directions[direction];
-            int[] location = new int[2];
-            controls.getLocationOnScreen(location);
-            if (point[0] >= location[0] && point[0] < location[0] + controls.getWidth()
-                    && point[1] >= location[1] && point[1] < location[1] + controls.getHeight()) return false;
+            if (touchesControls(point)) return false;
             sending = true;
             return inject(new Route.Step(0, 40, point), run, () -> sending = false);
         })) {
@@ -512,6 +610,7 @@ public final class RecorderService extends AccessibilityService {
         main.removeCallbacksAndMessages(null);
         Mode previous = mode;
         if (previous == Mode.DRIVING) ScreenCaptureService.stopDriving();
+        if (previous == Mode.CALIBRATING) ScreenCaptureService.cancelAutomaticCalibration();
         mode = Mode.IDLE;
         finger = sending = false;
         points.clear();
@@ -540,13 +639,14 @@ public final class RecorderService extends AccessibilityService {
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (mode == Mode.IDLE || event == null) return;
-        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+        if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        foregroundPackage = foreground();
+        if (mode != Mode.IDLE) {
             final int run = epoch;
             main.postDelayed(() -> {
                 if (epoch != run || mode == Mode.IDLE) return;
                 Route current = mode == Mode.RECORDING ? draft
-                        : (mode == Mode.BINDING || mode == Mode.DRIVING) ? directionLayout : route;
+                        : (mode == Mode.BINDING || mode == Mode.DRIVING || mode == Mode.CALIBRATING) ? directionLayout : route;
                 if (!inTarget(current)) finish("Parado: o jogo saiu da tela.");
             }, 120);
         }
@@ -554,7 +654,10 @@ public final class RecorderService extends AccessibilityService {
 
     @Override public void onInterrupt() { finish("Serviço interrompido."); }
     @Override public void onDestroy() {
-        if (connected == this) connected = null;
+        if (connected == this) {
+            connected = null;
+            foregroundPackage = "";
+        }
         finish("Serviço desligado.");
         removeControls();
         super.onDestroy();

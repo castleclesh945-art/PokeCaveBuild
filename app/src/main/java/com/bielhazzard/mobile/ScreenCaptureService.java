@@ -178,6 +178,12 @@ public final class ScreenCaptureService extends Service {
             }
             image = source.acquireLatestImage();
             if (image == null) return;
+            String target = getSharedPreferences("settings", MODE_PRIVATE).getString("capture_game", "");
+            if (!target.isEmpty() && !target.equals(RecorderService.foregroundPackage)) {
+                if (latestFrame != null || calibrationQueued) invalidateFrames();
+                captureStatus = "Aguardando o jogo selecionado.";
+                return;
+            }
             long sampledAt = System.nanoTime();
             if (lastMinimapAt != 0 && sampledAt - lastMinimapAt < MIN_MINIMAP_INTERVAL_NANOS) return;
             Frame frame = convert(image, sampledAt);
@@ -317,6 +323,23 @@ public final class ScreenCaptureService extends Service {
             }
             if (!service.sceneTracking && fromScene) service.switchCalibrationToScene();
             else if (!service.calibrationQueued) service.queueCalibration();
+        }
+    }
+
+    static int calibrationPhase() {
+        ScreenCaptureService service = activeService;
+        return service == null ? 0 : service.navigationPipeline.calibrationPhase();
+    }
+
+    static void cancelAutomaticCalibration() {
+        ScreenCaptureService service = activeService;
+        if (service == null) return;
+        synchronized (service) {
+            service.calibrationQueued = false;
+            service.handler.removeCallbacks(service.calibrationTimeout);
+            if (service.navigationPipeline.calibrationPhase() != 4) {
+                service.navigationPipeline.resetCalibration();
+            }
         }
     }
 
