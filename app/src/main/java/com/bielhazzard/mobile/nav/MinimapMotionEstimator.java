@@ -17,9 +17,10 @@ public final class MinimapMotionEstimator {
         try {
             // BlockMotionEstimator searches current at (x + dx, y + dy) for
             // previous content, which is the artwork's actual scroll direction.
+            boolean largeCrop = Math.min(previous.width, previous.height) >= 160;
             BlockMotionEstimator.Estimate match = BlockMotionEstimator.estimate(
                     previous.grayscale, current.grayscale,
-                    previous.width, previous.height, 8, 4);
+                    previous.width, previous.height, largeCrop ? 12 : 8, largeCrop ? 8 : 4);
             if (!match.valid) return Estimate.invalid();
             return new Estimate(true, match.dx, match.dy,
                     match.confidence, match.meanError, match.matchedBlocks);

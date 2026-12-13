@@ -10,6 +10,7 @@ public final class NavigationEngineTest {
         unknownTerrainIsBlocked(); recordingAndFollowing(); temporaryObstacleAndReturn(); detourTraversalAndRejoin(); repeatedWaypointRoute(); movingObstacleExpiry(); movementProgressLimits();
         fullBlockAndLocalizationLoss(); unexpectedDisplacement(); standArrivalAndLongHunt(); visualMotionEstimation(); minimapCandidateCrop(); minimapArtworkScroll(); minimapScaleCalibration(); minimapPositionTracking(); conservativeMinimapMapping(); minimapNavigationPipeline();
         liveCalibration();
+        nativeResolutionCalibration();
         routeRehearsal();
         movementFeedback();
         autonomousRouteSegments();
@@ -510,6 +511,26 @@ public final class NavigationEngineTest {
         pipeline.resetCalibration();
         check(!scale.isReady() && !pipeline.hasFreshPosition(),
                 "a new capture session must recalibrate and discard its origin");
+    }
+
+    private static void nativeResolutionCalibration() {
+        int width = 2400, height = 1080;
+        byte[] texture = new byte[width * height];
+        new java.util.Random(83).nextBytes(texture);
+        MinimapRegion.Crop start = shiftedCrop(texture, width, height, 0, 0);
+        MinimapRegion.Crop east = shiftedCrop(texture, width, height, 1, 0);
+        MinimapRegion.Crop south = shiftedCrop(texture, width, height, 1, 6);
+        MinimapScaleCalibration scale = new MinimapScaleCalibration();
+        MinimapNavigationPipeline pipeline = new MinimapNavigationPipeline(scale, 64, 64);
+        pipeline.calibrationStep(start, 1, 1);
+        check(pipeline.calibrationStep(start, 2, 2).contains("0 px") && !scale.isReady(),
+                "a stationary minimap has a specific diagnostic and cannot calibrate");
+        pipeline.calibrationStep(start, 3, 3);
+        pipeline.calibrationStep(east, 4, 4);
+        pipeline.calibrationStep(east, 5, 5);
+        pipeline.calibrationStep(south, 6, 6);
+        check(scale.isReady() && scale.pixelsPerSqmX() == 1 && scale.pixelsPerSqmY() == 6,
+                "native resolution tracks fine and wide SQM motion");
     }
 
     private static MinimapRegion.Crop shiftedCrop(byte[] texture, int width, int height,

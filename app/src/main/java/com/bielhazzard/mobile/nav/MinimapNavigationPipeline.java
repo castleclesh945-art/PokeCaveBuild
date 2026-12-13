@@ -58,6 +58,9 @@ public final class MinimapNavigationPipeline {
         if (frameTime <= calibrationBaselineTime) return "Aguarde um novo quadro do minimapa.";
         MinimapMotionEstimator.Estimate motion = MinimapMotionEstimator.estimate(calibrationBaseline, crop);
         calibrationBaseline = null;
+        if (motion.valid && motion.mapDxPixels == 0 && motion.mapDyPixels == 0) {
+            return "Minimapa sem deslocamento (0 px). Tente calibrar em uma área onde ele desliza ao andar.";
+        }
         if (!motion.valid || motion.confidence < NavigationEngine.MIN_CONFIDENCE
                 || !calibration.addSample(motion.mapDxPixels, motion.mapDyPixels,
                         horizontal ? 1 : 0, horizontal ? 0 : 1, motion.confidence, motion.matchedBlocks)) {

@@ -28,7 +28,7 @@ import com.bielhazzard.mobile.nav.MinimapNavigationPipeline;
 import com.bielhazzard.mobile.nav.MinimapScaleCalibration;
 
 /**
- * User-consented, on-device screen capture. Frames are downsampled to grayscale
+ * User-consented, on-device screen capture. Minimap pixels are converted to grayscale
  * and kept only in process memory; no screenshots are written to disk or sent
  * over the network.
  */
@@ -261,9 +261,8 @@ public final class ScreenCaptureService extends Service {
         int left = crop.left, top = crop.top;
         int width = crop.width(), height = crop.height();
         if (pixelStride < 3 || rowStride <= 0 || width <= 0 || height <= 0) return null;
-        int outWidth = (width + 1) / 2, outHeight = (height + 1) / 2;
-        MinimapRegion.Crop minimap = MinimapRegion.isolate(outWidth, outHeight, (x, y) -> {
-            long offset = base + (2L * y + top) * rowStride + (2L * x + left) * pixelStride;
+        MinimapRegion.Crop minimap = MinimapRegion.isolate(width, height, (x, y) -> {
+            long offset = base + ((long) y + top) * rowStride + ((long) x + left) * pixelStride;
             if (offset < base || offset + 2 >= buffer.limit()) return -1;
             int index = (int) offset;
             int r = buffer.get(index) & 255;
@@ -271,7 +270,7 @@ public final class ScreenCaptureService extends Service {
             int b = buffer.get(index + 2) & 255;
             return (77 * r + 150 * g + 29 * b) >> 8;
         });
-        return new Frame(outWidth, outHeight, sampledAt, minimap);
+        return new Frame(width, height, sampledAt, minimap);
     }
 
     private void createChannel() {
