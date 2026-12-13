@@ -181,7 +181,8 @@ public final class RecorderService extends AccessibilityService {
                     visual += " · posição relativa " + minimap.update.playerX + ","
                             + minimap.update.playerY + " SQM";
                 }
-                visual += " · " + minimap.update.message;
+                visual += frame != null && frame.scene && frame.minimapCandidate == null
+                        ? " · Cena indisponível." : " · " + minimap.update.message;
             }
         }
         String rehearsal = ScreenCaptureService.rehearsalStatus;

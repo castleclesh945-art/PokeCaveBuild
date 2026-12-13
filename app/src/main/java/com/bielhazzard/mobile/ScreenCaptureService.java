@@ -98,6 +98,7 @@ public final class ScreenCaptureService extends Service {
             }
             if (data == null) throw new IllegalStateException("Dados da autorização de captura ausentes.");
             MediaProjectionManager manager = (MediaProjectionManager)getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+            sceneTracking = false;
             projection = manager.getMediaProjection(resultCode, data);
             if (projection == null) throw new IllegalStateException("Permissão de captura não concedida.");
             projectionCallback = new MediaProjection.Callback() {
@@ -299,16 +300,24 @@ public final class ScreenCaptureService extends Service {
         if (service == null) return "Ative a captura visual primeiro.";
         synchronized (service) {
             if (service.projection == null) return "Ative a captura visual primeiro.";
-            if (service.sceneTracking != fromScene) {
-                service.sceneTracking = fromScene;
-                service.invalidateFrames();
-                return fromScene ? "Leitura pela cena ativada. Toque em Calibrar Cena para iniciar."
-                        : "Leitura pelo minimapa ativada. Toque em Calibrar para iniciar.";
-            }
             Frame frame = latestFrame;
+            if (!service.sceneTracking && (fromScene || (frame != null && frame.minimapCandidate == null))) {
+                service.sceneTracking = true;
+                service.invalidateFrames();
+                return "Leitura pela cena ativada. Toque em Calibrar Cena para iniciar.";
+            }
             if (frame == null) return "Aguardando quadro da captura.";
-            return service.navigationPipeline.calibrationStep(
+            if (frame.minimapCandidate == null) {
+                return "Cena indisponível. Feche menus do jogo e mantenha o personagem visível.";
+            }
+            String result = service.navigationPipeline.calibrationStep(
                     frame.minimapCandidate, frame.timestampNanos, System.nanoTime());
+            if (!service.sceneTracking && result.startsWith("Minimapa sem deslocamento")) {
+                service.sceneTracking = true;
+                service.invalidateFrames();
+                return "Minimapa sem deslocamento. Toque em Calibrar Cena para iniciar pela câmera.";
+            }
+            return result;
         }
     }
 
