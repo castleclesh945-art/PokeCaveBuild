@@ -574,6 +574,16 @@ public final class NavigationEngineTest {
         MinimapMotionEstimator.Estimate movement = MinimapMotionEstimator.estimate(before, after);
         check(movement.valid && movement.mapDxPixels == -11 && movement.mapDyPixels == 0,
                 "distributed scenery resolves repeated floor and ignores a stationary toolbar: " + movement.valid + " " + movement.mapDxPixels + "," + movement.mapDyPixels);
+        for (int shift = 65; shift <= 119; shift++) {
+            final int sourceShift = shift;
+            MinimapRegion.Crop fractional = MinimapRegion.isolateScene(width, height,
+                    (x, y) -> y < 270 ? streetPixel(x, y, true) : streetPixel(x + sourceShift, y, true));
+            MinimapMotionEstimator.Estimate fractionalMotion = MinimapMotionEstimator.estimate(before, fractional);
+            check(fractionalMotion.valid
+                            && Math.abs(fractionalMotion.mapDxPixels + shift / 8.0) <= 1
+                            && fractionalMotion.mapDyPixels == 0,
+                    "scene motion remains measurable at " + shift + " source pixels");
+        }
         MinimapRegion.Crop repeated = MinimapRegion.isolateScene(width, height,
                 (x, y) -> streetPixel(x, y, false));
         MinimapRegion.Crop repeatedShift = MinimapRegion.isolateScene(width, height,
