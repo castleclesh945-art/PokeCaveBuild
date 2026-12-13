@@ -550,14 +550,18 @@ public final class NavigationEngineTest {
         MinimapNavigationPipeline pipeline = new MinimapNavigationPipeline(scale, 64, 64);
         pipeline.calibrationStep(origin, 1, 1);
         check(pipeline.calibrationPhase() == 1, "automation waits for the east baseline");
-        pipeline.calibrationStep(east, 2, 2);
-        check(pipeline.calibrationPhase() == 2, "automation progresses after verified east movement");
+        pipeline.calibrationStep(origin, 2, 2);
+        check(pipeline.awaitingCalibrationMotion() && pipeline.calibrationPhase() == 1,
+                "a stationary frame after a calibration command retains the original scene");
         pipeline.calibrationStep(east, 3, 3);
+        check(!pipeline.awaitingCalibrationMotion() && pipeline.calibrationPhase() == 2,
+                "automation progresses after delayed east movement");
+        pipeline.calibrationStep(east, 4, 4);
         check(pipeline.calibrationPhase() == 3, "automation waits for the south baseline");
-        pipeline.calibrationStep(south, 4, 4);
+        pipeline.calibrationStep(south, 5, 5);
         check(pipeline.calibrationPhase() == 4 && scale.isReady() && scale.pixelsPerSqmX() == 12 && scale.pixelsPerSqmY() == 12,
                 "scene calibration uses world scroll even when the minimap is outside the crop");
-        check(pipeline.acceptFrame(east, 5).accepted && pipeline.playerY() == -1,
+        check(pipeline.acceptFrame(east, 6).accepted && pipeline.playerY() == -1,
                 "scene scroll feeds the same SQM tracker after calibration");
     }
 

@@ -60,7 +60,9 @@ public final class ScreenCaptureService extends Service {
     private final Runnable calibrationTimeout = () -> {
         synchronized (ScreenCaptureService.this) {
             calibrationQueued = false;
-            calibrationStatus = "A captura não entregou um quadro novo. Reinicie a captura visual se persistir.";
+            calibrationStatus = navigationPipeline.awaitingCalibrationMotion()
+                    ? "O jogo não mostrou o passo na captura. Confira se o personagem realmente andou 1 SQM."
+                    : "A captura não entregou um quadro novo. Reinicie a captura visual se persistir.";
         }
     };
     private final Runnable firstFrameTimeout = () -> {
@@ -362,13 +364,15 @@ public final class ScreenCaptureService extends Service {
             if (!sceneTracking) switchCalibrationToScene();
             return;
         }
-        calibrationQueued = false;
-        handler.removeCallbacks(calibrationTimeout);
         calibrationStatus = navigationPipeline.calibrationStep(
                 frame.minimapCandidate, frame.timestampNanos, System.nanoTime());
-        if (!sceneTracking && calibrationStatus.startsWith("Minimapa sem deslocamento")) {
-            switchCalibrationToScene();
+        if (navigationPipeline.awaitingCalibrationMotion()) {
+            if (!sceneTracking) switchCalibrationToScene();
+            else calibrationStatus = "Aguardando o movimento do personagem aparecer na captura.";
+            return;
         }
+        calibrationQueued = false;
+        handler.removeCallbacks(calibrationTimeout);
     }
 
     static String rehearse(String action) {

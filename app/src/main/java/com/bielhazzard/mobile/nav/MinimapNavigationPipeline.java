@@ -21,6 +21,7 @@ public final class MinimapNavigationPipeline {
     private static final double MAX_LANDMARK_ERROR = 5.0;
     private final Map<AStarPlanner.Cell, MinimapRegion.Crop> landmarks = new LinkedHashMap<>();
     private boolean positionFresh;
+    private boolean awaitingCalibrationMotion;
     private MinimapRegion.Crop latestCrop;
     private double confidence;
     private AStarPlanner.Cell pendingLandmark;
@@ -43,6 +44,7 @@ public final class MinimapNavigationPipeline {
      * one south. The final sample also establishes a relative origin.
      */
     public synchronized String calibrationStep(MinimapRegion.Crop crop, long frameTime, long now) {
+        awaitingCalibrationMotion = false;
         if (calibration.isReady()) return "Escala calibrada. Reinicie a captura para recalibrar.";
         if (crop == null || frameTime <= 0 || now < frameTime || now - frameTime > MAX_FRAME_GAP_NANOS) {
             calibrationBaseline = null;
@@ -57,12 +59,13 @@ public final class MinimapNavigationPipeline {
         }
         if (frameTime <= calibrationBaselineTime) return "Aguarde um novo quadro do minimapa.";
         MinimapMotionEstimator.Estimate motion = MinimapMotionEstimator.estimate(calibrationBaseline, crop);
-        calibrationBaseline = null;
         if (motion.valid && motion.mapDxPixels == 0 && motion.mapDyPixels == 0) {
+            awaitingCalibrationMotion = true;
             return crop.stride > 1
                     ? "Cena sem deslocamento (0 px). Tente em área onde a câmera acompanha o personagem."
                     : "Minimapa sem deslocamento (0 px). Tente Calibrar Cena.";
         }
+        calibrationBaseline = null;
         if (!motion.valid || motion.confidence < NavigationEngine.MIN_CONFIDENCE
                 || !calibration.addSample(motion.mapDxPixels, motion.mapDyPixels,
                         horizontal ? 1 : 0, horizontal ? 0 : 1, motion.confidence, motion.matchedBlocks)) {
@@ -80,6 +83,10 @@ public final class MinimapNavigationPipeline {
         confidence = motion.confidence;
         rememberVerifiedLandmark(0, 0);
         return "Escala calibrada. Origem relativa 0,0 registrada.";
+    }
+
+    public synchronized boolean awaitingCalibrationMotion() {
+        return awaitingCalibrationMotion;
     }
 
     public synchronized int calibrationPhase() {
@@ -121,6 +128,7 @@ public final class MinimapNavigationPipeline {
 
     public synchronized void interruptCapture() {
         calibrationBaseline = null;
+        awaitingCalibrationMotion = false;
         invalidatePosition();
         previousStreamCrop = null;
         previousStreamTime = 0;
