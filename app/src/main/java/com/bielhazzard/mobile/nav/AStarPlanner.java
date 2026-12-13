@@ -14,6 +14,10 @@ public final class AStarPlanner {
     private AStarPlanner() {}
 
     public static List<Cell> findPath(GridMap map, Cell start, Cell goal, long nowMillis) {
+        return findPath(map, start, goal, nowMillis, true);
+    }
+
+    static List<Cell> findPath(GridMap map, Cell start, Cell goal, long nowMillis, boolean allowDiagonals) {
         if (map == null || start == null || goal == null) throw new IllegalArgumentException("Null navigation input");
         if (!map.isWalkable(start.x,start.y,nowMillis) || !map.isWalkable(goal.x,goal.y,nowMillis))
             return Collections.emptyList();
@@ -31,7 +35,7 @@ public final class AStarPlanner {
             if(n.index==target) return reconstruct(parent,target,w);
             closed[n.index]=true;
             int x=n.index%w, y=n.index/w;
-            for(int d=0;d<8;d++) {
+            for(int d=0;d<(allowDiagonals ? 8 : 4);d++) {
                 int nx=x+DX[d], ny=y+DY[d];
                 if(!map.isWalkable(nx,ny,nowMillis)) continue;
                 if(d>=4 && (!map.isWalkable(x+DX[d],y,nowMillis) || !map.isWalkable(x,y+DY[d],nowMillis))) continue;

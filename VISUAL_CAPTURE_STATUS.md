@@ -64,7 +64,7 @@ descarta a calibração e o traçado relativos à fonte anterior.
 
 1. Depois da calibração, toque em **Traçar SQM** no ponto inicial. Ande devagar,
    um SQM cardinal por vez, e aguarde a leitura após cada passo.
-2. Em cada ponto de parada, pare e toque em **Marcar SQM**. Toque em
+2. Em cada ponto de parada, pare e toque em **Stand**. Toque em
    **Traçar SQM** novamente para concluir o traçado.
 3. Volte manualmente ao primeiro SQM e toque em **Simular**. Siga as direções
    que aparecem no controle. O ensaio indica a chegada aos Stands marcados
@@ -81,7 +81,10 @@ botões de norte, leste, sul e oeste na ordem exibida. Os toques de configuraç�
 são interceptados pelo app. Calibre, trace a rota, volte à origem e toque em
 **Rodar SQM**. O app usa os botões configurados para emitir um passo por vez.
 Um quadro novo confirma o deslocamento ou permite recalcular por um trecho
-alternativo já percorrido. As direções precisam ser configuradas novamente
+alternativo já percorrido. Se o personagem sair do trajeto previsto, o app
+busca um caminho até o último Stand confirmado, ou até a origem se ainda não
+tiver chegado a um Stand, e então retoma a rota.
+As direções precisam ser configuradas novamente
 quando o serviço for reiniciado.
 
 Antes de considerar a navegação automática validada, falta verificar a posição em capturas

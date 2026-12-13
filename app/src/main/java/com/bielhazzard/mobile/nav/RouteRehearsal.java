@@ -42,7 +42,10 @@ final class RouteRehearsal {
     }
 
     boolean markStand(AStarPlanner.Cell cell) {
-        if (!recording || !trail.get(trail.size() - 1).equals(cell)) return false;
+        if (!recording || !trail.get(trail.size() - 1).equals(cell)) {
+            status = "Para marcar um Stand em SQMs, trace a rota e aguarde uma posição válida.";
+            return false;
+        }
         int index = trail.size() - 1;
         if (index == 0 || (!stands.isEmpty() && stands.get(stands.size() - 1) == index)) return false;
         stands.add(index);

@@ -17,6 +17,7 @@ public final class NavigationEngineTest {
         autonomousRouteSegments();
         autonomousDetourRejoinsPendingWaypoint();
         capturedMinimapDrivesRoute();
+        offRouteReturnsToStand();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
     private static GridMap map(int w,int h) {
@@ -737,6 +738,29 @@ public final class NavigationEngineTest {
         check(!pipeline.drive(frame, frame / 1_000_000L, commands::add)
                         && commands.size() == 2 && pipeline.rehearsalStatus().contains("concluída"),
                 "the observed final tile completes the route without another command");
+    }
+
+    private static void offRouteReturnsToStand() {
+        GridMap map = map(6, 6);
+        NavigationEngine engine = new NavigationEngine(route());
+        AStarPlanner.Cell stand = new AStarPlanner.Cell(0, 2);
+        AStarPlanner.Cell first = new AStarPlanner.Cell(1, 2);
+        AStarPlanner.Cell second = new AStarPlanner.Cell(2, 2);
+        AStarPlanner.Cell drift = new AStarPlanner.Cell(1, 3);
+        engine.updateWithFeedback(map, stand, 1, 1, 100);
+        engine.stepDispatched(stand, first, 1, 100);
+        engine.updateWithFeedback(map, first, 1, 2, 180);
+        engine.stepDispatched(first, second, 2, 180);
+        NavigationEngine.Decision returning = engine.updateWithFeedback(map, drift, 1, 3, 260);
+        check(returning.state == NavigationEngine.State.RETURNING_TO_STAND && returning.mayMove(),
+                "unexpected displacement triggers an automatic return to the segment's Stand");
+        engine.stepDispatched(drift, returning.nextCell, 3, 260);
+        NavigationEngine.Decision home = engine.updateWithFeedback(map, returning.nextCell, 1, 4, 340);
+        check(stand.equals(home.nextCell), "the return keeps targeting the Stand");
+        engine.stepDispatched(returning.nextCell, stand, 4, 340);
+        NavigationEngine.Decision resumed = engine.updateWithFeedback(map, stand, 1, 5, 420);
+        check(resumed.mayMove() && first.equals(resumed.nextCell),
+                "observed arrival at the Stand resumes the original segment automatically");
     }
 
     private static void check(boolean value,String message) {

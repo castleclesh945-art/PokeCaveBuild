@@ -11,7 +11,7 @@ import java.util.Map;
  * Temporary obstacles create a transient path to a later original waypoint.
  */
 public final class NavigationEngine {
-    public enum State { WAITING_FOR_LOCALIZATION, FOLLOWING_ROUTE, DETOUR, RECOVERING, ARRIVED, NO_PATH, STALLED, WAITING_FOR_STEP }
+    public enum State { WAITING_FOR_LOCALIZATION, FOLLOWING_ROUTE, DETOUR, RECOVERING, ARRIVED, NO_PATH, STALLED, WAITING_FOR_STEP, RETURNING_TO_STAND }
     public static final double MIN_CONFIDENCE = 0.82;
     private static final long MAX_IDLE_MILLIS = 4_000;
     private static final long MAX_FEEDBACK_GAP_NANOS = 250_000_000L;
@@ -36,6 +36,7 @@ public final class NavigationEngine {
     private long dispatchedAtMillis;
     private long lastFeedbackFrame = Long.MIN_VALUE;
     private boolean feedbackInterrupted;
+    private boolean returningToStand;
 
     /**
      * Records a movement command after the actuator accepts it. The next
@@ -66,9 +67,10 @@ public final class NavigationEngine {
         }
         long previousFrame = lastFeedbackFrame;
         lastFeedbackFrame = frameNanos;
+        boolean localized = observedPosition != null && Double.isFinite(confidence)
+                && confidence >= MIN_CONFIDENCE && confidence <= 1;
+        if (state == State.STALLED) return stalled();
         if (dispatchedTo != null) {
-            boolean localized = observedPosition != null && Double.isFinite(confidence)
-                    && confidence >= MIN_CONFIDENCE && confidence <= 1;
             if (!localized) {
                 feedbackInterrupted = true;
                 return update(map, null, confidence, nowMillis);
@@ -84,8 +86,32 @@ public final class NavigationEngine {
                 if (map.terrain(dispatchedTo.x, dispatchedTo.y) == GridMap.FREE) {
                     map.blockTemporarily(dispatchedTo.x, dispatchedTo.y, nowMillis + 1500);
                 }
+            } else if (!observedPosition.equals(dispatchedTo) && !activePath.contains(observedPosition)) {
+                returningToStand = true;
             }
             dispatchedFrom = dispatchedTo = null;
+        } else if (localized && !originalRoute.contains(observedPosition) && !activePath.contains(observedPosition)) {
+            returningToStand = true;
+        }
+        if (returningToStand && localized) {
+            AStarPlanner.Cell stand = originalRoute.get(0);
+            if (!stand.equals(observedPosition)) {
+                if (!map.isWalkable(observedPosition.x, observedPosition.y, nowMillis)) {
+                    return new Decision(State.RECOVERING, null, "Fora do mapa conhecido. Aguardando posição.");
+                }
+                List<AStarPlanner.Cell> path = AStarPlanner.findPath(map, observedPosition, stand, nowMillis, false);
+                if (path.size() < 2) {
+                    return new Decision(State.NO_PATH, null, "Sem caminho mapeado para retornar ao Stand.");
+                }
+                if (progressTimedOut(observedPosition, nowMillis)) return stalled();
+                activePath = path;
+                state = State.RETURNING_TO_STAND;
+                return new Decision(state, path.get(1), "Voltando ao último Stand ou ao início da rota.");
+            }
+            returningToStand = false;
+            waypointIndex = 0;
+            rejoinIndex = -1;
+            activePath = Collections.emptyList();
         }
         return update(map, observedPosition, confidence, nowMillis);
     }
@@ -148,7 +174,7 @@ public final class NavigationEngine {
         for(int i=candidateIndex;i<originalRoute.size();i++) {
             AStarPlanner.Cell candidate=originalRoute.get(i);
             if (candidate.equals(observedPosition)) continue;
-            path=AStarPlanner.findPath(map,observedPosition,candidate,nowMillis);
+            path=AStarPlanner.findPath(map,observedPosition,candidate,nowMillis,false);
             if(!path.isEmpty()) { chosen=i; break; }
         }
         if(path.isEmpty()) {
@@ -235,6 +261,6 @@ public final class NavigationEngine {
         public final AStarPlanner.Cell nextCell;
         public final String reason;
         Decision(State state,AStarPlanner.Cell nextCell,String reason){this.state=state;this.nextCell=nextCell;this.reason=reason;}
-        public boolean mayMove(){return nextCell!=null && (state==State.FOLLOWING_ROUTE || state==State.DETOUR);}
+        public boolean mayMove(){return nextCell!=null && (state==State.FOLLOWING_ROUTE || state==State.DETOUR || state==State.RETURNING_TO_STAND);}
     }
 }
