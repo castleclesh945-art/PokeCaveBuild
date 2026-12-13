@@ -18,6 +18,7 @@ public final class NavigationEngineTest {
         autonomousRouteSegments();
         autonomousDetourRejoinsPendingWaypoint();
         capturedMinimapDrivesRoute();
+        displacedLandmarkRecovery();
         offRouteReturnsToStand();
         System.out.println("NavigationEngineTest: PASS ("+assertions+" assertions)");
     }
@@ -785,6 +786,25 @@ public final class NavigationEngineTest {
         check(!pipeline.drive(frame, frame / 1_000_000L, commands::add)
                         && commands.size() == 2 && pipeline.rehearsalStatus().contains("concluída"),
                 "the observed final tile completes the route without another command");
+    }
+
+    private static void displacedLandmarkRecovery() {
+        int w=768,h=346;
+        byte[] texture=new byte[w*h];
+        new java.util.Random(193).nextBytes(texture);
+        MinimapScaleCalibration scale=new MinimapScaleCalibration();
+        scale.addSample(-3,0,1,0,1,8);
+        scale.addSample(0,-3,0,1,1,8);
+        MinimapNavigationPipeline p=new MinimapNavigationPipeline(scale,16,16);
+        MinimapRegion.Crop origin=shiftedCrop(texture,w,h,0,0);
+        MinimapRegion.Crop east=shiftedCrop(texture,w,h,3,0);
+        p.acceptFrame(origin,80_000_000L);
+        p.acceptFrame(origin,160_000_000L);
+        p.interruptCapture();
+        check(!p.acceptFrame(east,240_000_000L).accepted,"first displaced frame cannot restore position");
+        check(!p.acceptFrame(east,320_000_000L).accepted,"one landmark match is insufficient");
+        check(p.acceptFrame(east,400_000_000L).accepted && p.playerX()==1 && p.playerY()==0,
+                "two displaced landmark matches recover XY without returning to origin");
     }
 
     private static void offRouteReturnsToStand() {
