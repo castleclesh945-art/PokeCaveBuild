@@ -18,6 +18,11 @@ public final class AStarPlanner {
     }
 
     static List<Cell> findPath(GridMap map, Cell start, Cell goal, long nowMillis, boolean allowDiagonals) {
+        return findPath(map, start, goal, nowMillis, allowDiagonals, false);
+    }
+
+    static List<Cell> findPath(GridMap map, Cell start, Cell goal, long nowMillis,
+                               boolean allowDiagonals, boolean allowUnknown) {
         if (map == null || start == null || goal == null) throw new IllegalArgumentException("Null navigation input");
         if (!map.isWalkable(start.x,start.y,nowMillis) || !map.isWalkable(goal.x,goal.y,nowMillis))
             return Collections.emptyList();
@@ -37,11 +42,11 @@ public final class AStarPlanner {
             int x=n.index%w, y=n.index/w;
             for(int d=0;d<(allowDiagonals ? 8 : 4);d++) {
                 int nx=x+DX[d], ny=y+DY[d];
-                if(!map.isWalkable(nx,ny,nowMillis)) continue;
+                if(!map.canEnter(nx,ny,nowMillis,allowUnknown)) continue;
                 if(d>=4 && (!map.isWalkable(x+DX[d],y,nowMillis) || !map.isWalkable(x,y+DY[d],nowMillis))) continue;
                 int ni=ny*w+nx;
                 if(closed[ni]) continue;
-                double candidate=n.g+COST[d];
+                double candidate=n.g+COST[d]+(map.terrain(nx,ny)==GridMap.UNKNOWN ? 2 : 0);
                 if(candidate<g[ni]) {
                     g[ni]=candidate; parent[ni]=n.index;
                     open.add(new Node(ni,candidate,candidate+heuristic(new Cell(nx,ny),goal)));

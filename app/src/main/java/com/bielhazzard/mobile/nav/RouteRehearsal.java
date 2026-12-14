@@ -46,21 +46,21 @@ final class RouteRehearsal {
                 : "Traçado incompleto. Percorra pelo menos dois SQMs com leitura válida.";
     }
 
-    private boolean prepareRun(AStarPlanner.Cell cell) {
+    private boolean prepareRun(AStarPlanner.Cell cell, boolean automatic) {
         if (recording) finishRecording();
         if (!ready) {
             status = "Trace uma rota com pelo menos dois SQMs reconhecidos.";
         } else if (!inside(cell)) {
             status = "Rota salva. Aguardando posição válida em SQMs.";
         } else {
-            List<AStarPlanner.Cell> approach = AStarPlanner.findPath(traversed, cell, trail.get(0), 0);
-            if (approach.isEmpty()) {
+            List<AStarPlanner.Cell> approach = AStarPlanner.findPath(traversed, cell, trail.get(0), 0, false);
+            if (approach.isEmpty() && !automatic) {
                 status = "Rota registrada. Sem caminho conhecido da posição atual até a rota.";
                 return false;
             }
             segmentStart = nextStand = 0;
             returningToStart = approach.size() > 1;
-            if (returningToStart) engine = new NavigationEngine(approach);
+            if (returningToStart) engine = new NavigationEngine(approach, automatic);
             else startSegment();
             return true;
         }
@@ -85,7 +85,7 @@ final class RouteRehearsal {
             status = "Simulação interrompida.";
             return;
         }
-        if (!prepareRun(cell)) return;
+        if (!prepareRun(cell, false)) return;
         status = returningToStart ? "Simulando retorno ao início da rota."
                 : "Simulação iniciada. Faça os movimentos indicados.";
     }
@@ -122,7 +122,7 @@ final class RouteRehearsal {
     }
 
     boolean startDriving(AStarPlanner.Cell position) {
-        if (driving || !prepareRun(position)) return false;
+        if (driving || !prepareRun(position, true)) return false;
         driving = true;
         lastDrivePosition = position;
         lastDriveProgressAt = -1;
@@ -197,7 +197,7 @@ final class RouteRehearsal {
     }
 
     private void startSegment() {
-        engine = new NavigationEngine(trail.subList(segmentStart, segmentEnd() + 1));
+        engine = new NavigationEngine(trail.subList(segmentStart, segmentEnd() + 1), true);
     }
 
     private boolean inside(AStarPlanner.Cell cell) {

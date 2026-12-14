@@ -715,13 +715,32 @@ public final class NavigationEngineTest {
         AStarPlanner.Cell start = new AStarPlanner.Cell(2, 2);
         AStarPlanner.Cell stand = new AStarPlanner.Cell(3, 2);
         AStarPlanner.Cell end = new AStarPlanner.Cell(3, 3);
+        GridMap exploration = new GridMap(8, 8);
+        exploration.setTerrain(start.x, start.y, GridMap.FREE);
+        AStarPlanner.Cell unvisited = new AStarPlanner.Cell(0, 2);
+        NavigationEngine navigator = new NavigationEngine(Arrays.asList(start, stand), true);
+        NavigationEngine.Decision first = navigator.updateWithFeedback(exploration, unvisited, 1, 1, 0);
+        check(new AStarPlanner.Cell(1, 2).equals(first.nextCell), "exploration first tries toward the route");
+        navigator.stepDispatched(unvisited, first.nextCell, 1, 0);
+        check(!navigator.updateWithFeedback(exploration, unvisited, 1, 2, 200).mayMove(),
+                "the bot waits for visual feedback before sending another step");
+        NavigationEngine.Decision alternate = navigator.updateWithFeedback(exploration, unvisited, 1, 3, 500);
+        check(alternate.mayMove() && !first.nextCell.equals(alternate.nextCell)
+                        && exploration.terrain(1, 2) == GridMap.UNKNOWN,
+                "failed exploration tries a different direction without marking the cell walkable");
         route.toggleRecording(start);
         route.observe(stand, 1, 100);
         route.markStand(stand);
         route.observe(end, 1, 200);
         route.toggleRecording(end);
-        check(!route.startDriving(new AStarPlanner.Cell(0, 0)),
-                "the bot cannot enter the route through unseen terrain");
+        AStarPlanner.Cell outside = new AStarPlanner.Cell(start.x - 1, start.y);
+        check(route.startDriving(outside), "driving can start from an unvisited cell");
+        java.util.List<Integer> recovery = new java.util.ArrayList<>();
+        route.drive(outside, 1, 1, 10, recovery::add);
+        route.drive(start, 1, 2, 20, recovery::add);
+        check(recovery.equals(Arrays.asList(1, 1)),
+                "the bot confirms its return from unknown terrain and then follows the route");
+        route.stopDriving();
         check(route.startDriving(end), "autonomous traversal can return from the last traced cell");
         java.util.List<Integer> approach = new java.util.ArrayList<>();
         route.drive(end, 1, 1, 10, approach::add);

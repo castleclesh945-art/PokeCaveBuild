@@ -18,6 +18,7 @@ public final class NavigationEngine {
     private static final int MAX_CELLS_WITHOUT_WAYPOINT = 64;
     private static final int MAX_VISITS_TO_SAME_CELL = 3;
     private final List<AStarPlanner.Cell> originalRoute;
+    private final boolean exploreOnReturn;
     private final Map<AStarPlanner.Cell, Integer> visits = new HashMap<>();
     private AStarPlanner.Cell lastMovementCell;
     private int transitionsWithoutWaypoint;
@@ -28,6 +29,11 @@ public final class NavigationEngine {
     private List<AStarPlanner.Cell> activePath=Collections.emptyList();
 
     public NavigationEngine(List<AStarPlanner.Cell> route) {
+        this(route, false);
+    }
+
+    NavigationEngine(List<AStarPlanner.Cell> route, boolean exploreOnReturn) {
+        this.exploreOnReturn = exploreOnReturn;
         if(route==null || route.size()<2) throw new IllegalArgumentException("Route requires at least two cells");
         originalRoute=Collections.unmodifiableList(new ArrayList<>(route));
     }
@@ -70,6 +76,11 @@ public final class NavigationEngine {
         boolean localized = observedPosition != null && Double.isFinite(confidence)
                 && confidence >= MIN_CONFIDENCE && confidence <= 1;
         if (state == State.STALLED) return stalled();
+        if (localized && exploreOnReturn
+                && map.terrain(observedPosition.x, observedPosition.y) == GridMap.UNKNOWN) {
+            map.setTerrain(observedPosition.x, observedPosition.y, GridMap.FREE);
+            map.clearTemporary(observedPosition.x, observedPosition.y);
+        }
         if (dispatchedTo != null) {
             if (!localized) {
                 feedbackInterrupted = true;
@@ -83,7 +94,7 @@ public final class NavigationEngine {
                 if (nowMillis - dispatchedAtMillis < 450) {
                     return new Decision(State.WAITING_FOR_STEP, null, "Aguardando deslocamento do personagem.");
                 }
-                if (map.terrain(dispatchedTo.x, dispatchedTo.y) == GridMap.FREE) {
+                if (map.canEnter(dispatchedTo.x, dispatchedTo.y, nowMillis, exploreOnReturn)) {
                     map.blockTemporarily(dispatchedTo.x, dispatchedTo.y, nowMillis + 1500);
                 }
             } else if (!observedPosition.equals(dispatchedTo) && !activePath.contains(observedPosition)) {
@@ -100,6 +111,9 @@ public final class NavigationEngine {
                     return new Decision(State.RECOVERING, null, "Fora do mapa conhecido. Aguardando posição.");
                 }
                 List<AStarPlanner.Cell> path = AStarPlanner.findPath(map, observedPosition, stand, nowMillis, false);
+                if (path.isEmpty() && exploreOnReturn) {
+                    path = AStarPlanner.findPath(map, observedPosition, stand, nowMillis, false, true);
+                }
                 if (path.size() < 2) {
                     return new Decision(State.NO_PATH, null, "Sem caminho mapeado para retornar ao Stand.");
                 }
