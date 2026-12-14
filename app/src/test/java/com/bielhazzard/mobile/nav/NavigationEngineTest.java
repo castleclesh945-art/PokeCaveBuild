@@ -17,6 +17,7 @@ public final class NavigationEngineTest {
         movementFeedback();
         autonomousRouteSegments();
         autonomousDetourRejoinsPendingWaypoint();
+        repeatedSqmRoute();
         capturedMinimapDrivesRoute();
         displacedLandmarkRecovery();
         offRouteReturnsToStand();
@@ -863,6 +864,31 @@ public final class NavigationEngineTest {
         check(commands.equals(Arrays.asList(1, 2, 1, 1, 0, 2, 3, 3))
                         && route.status().contains("concluída"),
                 "crossing later waypoints during the detour does not skip the pending rejoin");
+    }
+
+    private static void repeatedSqmRoute() {
+        RouteRehearsal route = new RouteRehearsal(8, 8);
+        AStarPlanner.Cell start = new AStarPlanner.Cell(2, 2);
+        AStarPlanner.Cell end = new AStarPlanner.Cell(3, 2);
+        route.toggleRecording(start);
+        route.observe(end, 1, 0);
+        route.toggleRecording(end);
+        check(route.startDriving(start, true), "a repeated SQM route starts");
+        java.util.List<Integer> commands = new java.util.ArrayList<>();
+        route.drive(start, 1, 1, 0, commands::add);
+        check(route.drive(end, 1, 2, 100, commands::add), "the last cell does not stop the loop");
+        route.drive(end, 1, 2, 140, commands::add);
+        check(commands.equals(Arrays.asList(1)), "loop transition waits for a new capture frame");
+        route.drive(end, 1, 3, 180, commands::add);
+        check(route.drive(null, 0, 4, 13000, commands::add)
+                        && commands.equals(Arrays.asList(1, 3)),
+                "the loop stays armed through lost localization without dispatching movement");
+        route.drive(start, 1, 5, 13100, commands::add);
+        route.drive(start, 1, 6, 13200, commands::add);
+        check(commands.equals(Arrays.asList(1, 3, 1)), "the loop returns to the origin and repeats");
+        route.stopDriving();
+        check(!route.drive(end, 1, 7, 13300, commands::add) && commands.size() == 3,
+                "manual stop prevents subsequent loop commands");
     }
 
     private static void capturedMinimapDrivesRoute() {

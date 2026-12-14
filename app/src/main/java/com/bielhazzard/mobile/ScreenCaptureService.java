@@ -406,7 +406,7 @@ public final class ScreenCaptureService extends Service {
             return false;
         }
         synchronized (service) {
-            boolean started = service.navigationPipeline.startDriving(System.nanoTime());
+            boolean started = service.navigationPipeline.startDriving(System.nanoTime(), true);
             rehearsalStatus = service.navigationPipeline.rehearsalStatus();
             if (started) service.saveSqmRoute();
             return started;

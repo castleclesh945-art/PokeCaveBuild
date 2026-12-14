@@ -100,7 +100,7 @@ public final class RecorderService extends AccessibilityService {
         stand = button(buttons, "Stand", v -> markStand());
         play = button(buttons, "Start", v -> beginPlayback());
         calibrate = button(buttons, "Calibrar", v -> calibrate(false));
-        stop = button(buttons, "Parar", v -> finish("Parado."));
+        stop = button(buttons, "Parar", v -> finish(mode == Mode.DRIVING ? "Rota SQM parada." : "Parado."));
         button(buttons, "Fechar", v -> { finish("Parado."); removeControls(); });
         controls.addView(buttons);
         rehearsalControls = new LinearLayout(this);
@@ -206,6 +206,7 @@ public final class RecorderService extends AccessibilityService {
         rehearsalControls.setVisibility(mode == Mode.IDLE ? View.VISIBLE : View.GONE);
         stand.setEnabled(mode == Mode.RECORDING);
         play.setEnabled(mode == Mode.IDLE);
+        stop.setText(mode == Mode.DRIVING ? "Parar SQM" : "Parar");
         stop.setEnabled(mode != Mode.IDLE);
     }
 
@@ -450,8 +451,11 @@ public final class RecorderService extends AccessibilityService {
 
     private void drive(int run) {
         if (mode != Mode.DRIVING || epoch != run) return;
-        if (!inTarget(directionLayout) || !layoutMatches(directionLayout) || !captureIsFresh()) {
-            finish("Navegação SQM parada: jogo, orientação ou captura alterada.");
+        foregroundPackage = foreground();
+        if (directionLayout == null || !directionLayout.target.equals(foregroundPackage)
+                || !layoutMatches(directionLayout) || !captureIsFresh()) {
+            label("Rota SQM ativa. Aguardando jogo, orientação e captura.");
+            main.postDelayed(() -> drive(run), 250);
             return;
         }
         if (!sending && !ScreenCaptureService.drive(direction -> {
@@ -460,10 +464,14 @@ public final class RecorderService extends AccessibilityService {
             sending = true;
             return inject(new Route.Step(0, 40, point), run, () -> sending = false);
         })) {
-            if (epoch == run) finish(ScreenCaptureService.rehearsalStatus.isEmpty()
-                    ? "Navegação SQM encerrada." : ScreenCaptureService.rehearsalStatus);
-            return;
+            if (epoch != run) return;
+            if (!ScreenCaptureService.startDriving()) {
+                label(ScreenCaptureService.rehearsalStatus);
+                main.postDelayed(() -> drive(run), 250);
+                return;
+            }
         }
+        if (!statusMessage.isEmpty()) label("");
         main.postDelayed(() -> drive(run), 40);
     }
 
@@ -654,10 +662,19 @@ public final class RecorderService extends AccessibilityService {
                 if (epoch == run) completed.run();
             }
             @Override public void onCancelled(GestureDescription gesture) {
-                if (epoch == run) finish("Android cancelou o gesto.");
+                if (epoch != run) return;
+                if (mode == Mode.DRIVING) {
+                    sending = false;
+                    ScreenCaptureService.stopDriving();
+                } else {
+                    finish("Android cancelou o gesto.");
+                }
             }
         }, main);
-        if (!accepted) finish("Android recusou o gesto.");
+        if (!accepted) {
+            if (mode == Mode.DRIVING) sending = false;
+            else finish("Android recusou o gesto.");
+        }
         return accepted;
     }
 

@@ -13,6 +13,9 @@ final class RouteRehearsal {
     private boolean recording;
     private boolean ready;
     private boolean driving;
+    private boolean repeatDriving;
+    private long lastDriveFrame;
+    private long retryDriveAt;
     private AStarPlanner.Cell lastDrivePosition;
     private long lastDriveProgressAt;
     private NavigationEngine engine;
@@ -123,7 +126,14 @@ final class RouteRehearsal {
     }
 
     boolean startDriving(AStarPlanner.Cell position) {
+        return startDriving(position, false);
+    }
+
+    boolean startDriving(AStarPlanner.Cell position, boolean repeat) {
         if (driving || !prepareRun(position, true)) return false;
+        repeatDriving = repeat;
+        retryDriveAt = 0;
+        lastDriveFrame = Long.MIN_VALUE;
         driving = true;
         recoveryStand = null;
         lastDrivePosition = position;
@@ -140,11 +150,13 @@ final class RouteRehearsal {
                 && confidence <= 1)) {
             if (inside(cell)) lastDrivePosition = cell;
             lastDriveProgressAt = nowMillis;
-        } else if (nowMillis - lastDriveProgressAt >= MAX_NO_PROGRESS_MILLIS) {
+        } else if (!repeatDriving && nowMillis - lastDriveProgressAt >= MAX_NO_PROGRESS_MILLIS) {
             stopDriving();
             status = "Rota SQM parada: sem avanço ou posição recuperada por 12 segundos.";
             return false;
         }
+        if (frameNanos <= lastDriveFrame || nowMillis < retryDriveAt) return true;
+        lastDriveFrame = frameNanos;
         if (inside(cell) && Double.isFinite(confidence)
                 && confidence >= NavigationEngine.MIN_CONFIDENCE && confidence <= 1) {
             if (cell.equals(recoveryStand)) {
@@ -158,16 +170,28 @@ final class RouteRehearsal {
                 traversed, cell, confidence, frameNanos, nowMillis);
         if (decision.state == NavigationEngine.State.ARRIVED) {
             advanceSegment();
+            if (engine == null && repeatDriving) restartLoop(cell, nowMillis);
             driving = engine != null;
             if (!driving) status = "Rota SQM concluída.";
         } else if (decision.state == NavigationEngine.State.STALLED) {
-            stopDriving();
-            status = decision.reason;
+            if (repeatDriving) {
+                retryDriveAt = nowMillis + 1500;
+                if (returningToStart) restartLoop(cell, nowMillis);
+                else {
+                    startSegment();
+                    if (recoveryStand != null) engine.returnToSegmentStart();
+                }
+                status = "Rota ativa. Aguardando para tentar outro caminho.";
+            } else {
+                stopDriving();
+                status = decision.reason;
+            }
         } else if (decision.mayMove()) {
             AStarPlanner.Cell next = decision.nextCell;
             int direction = next.y < cell.y ? 0 : next.x > cell.x ? 1 : next.y > cell.y ? 2 : 3;
             if (!send.test(direction)) {
-                stopDriving();
+                if (repeatDriving) retryDriveAt = nowMillis + 1500;
+                else stopDriving();
                 status = "Comando direcional recusado.";
             } else {
                 engine.stepDispatched(cell, next, frameNanos, nowMillis);
@@ -178,6 +202,25 @@ final class RouteRehearsal {
             status = decision.reason;
         }
         return driving;
+    }
+
+    private void restartLoop(AStarPlanner.Cell cell, long nowMillis) {
+        segmentStart = nextStand = 0;
+        recoveryStand = null;
+        AStarPlanner.Cell origin = trail.get(0);
+        returningToStart = !origin.equals(cell);
+        if (!returningToStart) {
+            startSegment();
+        } else {
+            List<AStarPlanner.Cell> path = AStarPlanner.findPath(traversed, cell, origin, nowMillis, false);
+            if (path.size() < 2) {
+                engine = new NavigationEngine(java.util.Arrays.asList(origin, origin), true);
+                engine.returnToSegmentStart();
+            } else {
+                engine = new NavigationEngine(path, true);
+            }
+        }
+        status = "Repetindo a rota SQM.";
     }
 
     private void targetNearestStand(AStarPlanner.Cell cell) {

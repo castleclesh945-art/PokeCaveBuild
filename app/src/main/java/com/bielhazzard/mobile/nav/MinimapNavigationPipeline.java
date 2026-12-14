@@ -311,7 +311,11 @@ public final class MinimapNavigationPipeline {
     }
 
     public synchronized boolean startDriving(long nowNanos) {
-        return rehearsal.startDriving(rehearsalCell(nowNanos));
+        return startDriving(nowNanos, false);
+    }
+
+    public synchronized boolean startDriving(long nowNanos, boolean repeat) {
+        return rehearsal.startDriving(rehearsalCell(nowNanos), repeat);
     }
 
     public synchronized boolean drive(long nowNanos, long nowMillis, java.util.function.IntPredicate send) {
