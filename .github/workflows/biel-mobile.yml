@@ -3,7 +3,7 @@ name: Biel Hazzard Android
 # CI validates route safety, screen capture, motion analysis, and overlay diagnostics.
 on:
   push:
-    branches: [codex/biel-hazzard-mobile, biel-mobile-navigation-rebuild]
+    branches: [codex/biel-hazzard-mobile, biel-mobile-navigation-rebuild, finalize-mobile]
   pull_request:
     branches: [biel-mobile-navigation-rebuild]
   workflow_dispatch:
@@ -44,6 +44,7 @@ jobs:
             app/src/main/java/com/bielhazzard/mobile/nav/AStarPlanner.java \
             app/src/main/java/com/bielhazzard/mobile/nav/NavigationEngine.java \
             app/src/main/java/com/bielhazzard/mobile/nav/RouteRehearsal.java \
+            app/src/main/java/com/bielhazzard/mobile/nav/RecordedRouteRecovery.java \
             app/src/main/java/com/bielhazzard/mobile/nav/BlockMotionEstimator.java \
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapRegion.java \
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapMotionEstimator.java \
@@ -51,8 +52,10 @@ jobs:
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapPositionTracker.java \
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapMapBuilder.java \
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapNavigationPipeline.java \
-            app/src/test/java/com/bielhazzard/mobile/nav/NavigationEngineTest.java
+            app/src/test/java/com/bielhazzard/mobile/nav/NavigationEngineTest.java \
+            app/src/test/java/com/bielhazzard/mobile/nav/RecordedRouteRecoveryTest.java
           java -cp "$out/test-classes" com.bielhazzard.mobile.nav.NavigationEngineTest
+          java -cp "$out/test-classes" com.bielhazzard.mobile.nav.RecordedRouteRecoveryTest
           jar cf "$out/classes.jar" -C "$out/classes" .
           "$tools/d8" --lib "$platform" --min-api 24 --output "$out/dex" "$out/classes.jar"
           zip -j -q "$out/package.apk" "$out/dex/classes.dex"
