@@ -645,7 +645,10 @@ public final class NavigationEngineTest {
         rehearsal.observe(b, 1, 100);
         rehearsal.markStand(b);
         rehearsal.observe(c, 1, 200);
-        rehearsal.toggleRecording(c);
+        rehearsal.observe(null, 0, 250);
+        check(rehearsal.status().contains("pausado"), "a missing frame pauses the trace");
+        rehearsal.simulate(null);
+        check(rehearsal.status().contains("Rota salva"), "simulation retains confirmed cells while position is lost");
         rehearsal.simulate(c);
         check(rehearsal.status().contains("primeiro SQM"), "simulation starts only at the recorded origin");
         rehearsal.simulate(a);

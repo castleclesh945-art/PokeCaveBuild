@@ -392,7 +392,7 @@ public final class RecorderService extends AccessibilityService {
             return;
         }
         if (!ScreenCaptureService.startDriving()) {
-            label("Trace a rota em SQMs e volte ao primeiro quadrado com a captura ativa.");
+            label(ScreenCaptureService.rehearsalStatus);
             return;
         }
         mode = Mode.DRIVING;

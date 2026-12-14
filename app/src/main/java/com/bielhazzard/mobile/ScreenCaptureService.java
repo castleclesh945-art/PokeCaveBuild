@@ -389,7 +389,15 @@ public final class ScreenCaptureService extends Service {
 
     static boolean startDriving() {
         ScreenCaptureService service = activeService;
-        return service != null && service.navigationPipeline.startDriving(System.nanoTime());
+        if (service == null) {
+            rehearsalStatus = "Ative a captura visual para rodar a rota.";
+            return false;
+        }
+        synchronized (service) {
+            boolean started = service.navigationPipeline.startDriving(System.nanoTime());
+            rehearsalStatus = service.navigationPipeline.rehearsalStatus();
+            return started;
+        }
     }
 
     static boolean drive(java.util.function.IntPredicate send) {

@@ -26,10 +26,7 @@ final class RouteRehearsal {
 
     void toggleRecording(AStarPlanner.Cell cell) {
         if (recording) {
-            recording = false;
-            ready = trail.size() >= 2 && trail.get(trail.size() - 1).equals(cell);
-            status = ready ? "Rota SQM pronta. Volte ao início e toque em Simular."
-                    : "Traçado incompleto. Percorra dois SQMs ou mais com leitura contínua.";
+            finishRecording();
             return;
         }
         if (!inside(cell)) {
@@ -39,6 +36,27 @@ final class RouteRehearsal {
         reset();
         recording = true;
         append(cell);
+    }
+
+    private void finishRecording() {
+        recording = false;
+        ready = trail.size() >= 2;
+        status = ready ? "Rota SQM pronta. Volte ao primeiro SQM para iniciar."
+                : "Traçado incompleto. Percorra pelo menos dois SQMs com leitura válida.";
+    }
+
+    private boolean canStart(AStarPlanner.Cell cell) {
+        if (recording) finishRecording();
+        if (!ready) {
+            status = "Trace uma rota com pelo menos dois SQMs reconhecidos.";
+        } else if (!inside(cell)) {
+            status = "Rota salva. Aguardando posição válida em SQMs.";
+        } else if (!trail.get(0).equals(cell)) {
+            status = "Rota salva. Volte ao primeiro SQM para iniciar.";
+        } else {
+            return true;
+        }
+        return false;
     }
 
     boolean markStand(AStarPlanner.Cell cell) {
@@ -54,16 +72,12 @@ final class RouteRehearsal {
     }
 
     void simulate(AStarPlanner.Cell cell) {
-        if (recording) return;
         if (engine != null) {
             engine = null;
             status = "Simulação interrompida.";
             return;
         }
-        if (!ready || !trail.get(0).equals(cell)) {
-            status = "Trace uma rota e volte ao primeiro SQM para simular.";
-            return;
-        }
+        if (!canStart(cell)) return;
         segmentStart = nextStand = 0;
         startSegment();
         status = "Simulação iniciada. Faça os movimentos indicados.";
@@ -72,8 +86,7 @@ final class RouteRehearsal {
     void observe(AStarPlanner.Cell cell, double confidence, long nowMillis) {
         if (recording) {
             if (!inside(cell)) {
-                recording = false;
-                status = "Traçado interrompido: posição perdida. Recomece o traçado.";
+                status = "Traçado pausado: aguardando recuperar a posição.";
                 return;
             }
             AStarPlanner.Cell previous = trail.get(trail.size() - 1);
@@ -102,7 +115,7 @@ final class RouteRehearsal {
     }
 
     boolean startDriving(AStarPlanner.Cell position) {
-        if (recording || driving || !ready || !trail.get(0).equals(position)) return false;
+        if (driving || !canStart(position)) return false;
         segmentStart = nextStand = 0;
         startSegment();
         driving = true;
