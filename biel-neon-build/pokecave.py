@@ -22,7 +22,7 @@ class App:
   self.load_lure_profile()
   self.lure_limit.trace_add('write',lambda *_:self.refresh_lure())
   self.root.after(500,self.poll_lure)
-  self.tilemap=TileMap();self.tracker=None;self.origin_reference=None;self.visual_refs={}
+  self.tilemap=TileMap();self.tracker=None;self.route_sqm_profile=None;self.origin_reference=None;self.visual_refs={}
   self._style();self._build();self.refresh_windows();root.protocol('WM_DELETE_WINDOW',self.close)
   if keyboard:self.listener=keyboard.Listener(on_press=self.on_key,on_release=self.on_release);self.listener.daemon=True;self.listener.start()
   else:self.listener=None
@@ -250,6 +250,7 @@ class App:
    if self.tracker and self.tracker.win.winfo_exists():self.tracker.win.deiconify();self.tracker.win.lift();return
    self.tracker=SQMTracker(self.root,self.target,lambda:not (self.running or self.recording or self.route))
    self.tracker.background=self.background
+   self.tracker.restore_route_profile(self.route_sqm_profile)
   except Exception as e:messagebox.showerror('Leitura SQM',str(e))
  def restore_origin(self):
   if self.running or self.recording or not self.tracker or not self.tracker.calibrated or not (self.visual_refs or self.origin_reference):
@@ -333,9 +334,17 @@ class App:
    if time.monotonic()>=deadline or self.stop_event.wait(.25):return False
   return False
  def capture_position(self):
+  if self.tracker is None:
+   self.open_sqm()
+   if self.tracker:self.tracker.win.withdraw()
   tracker=self.tracker
-  if not tracker or not tracker.calibrated:
-   raise ValueError('Selecione a área visual e calibre 1 SQM.')
+  if not tracker:raise ValueError('Selecione a janela do jogo.')
+  if not tracker.calibrated and not self.route:
+   self.status.set('Calibrando a leitura com passos de teste…')
+   tracker.measure_automatic_scale()
+   tracker.save_profile()
+  if not tracker.calibrated:
+   raise ValueError('A calibração da rota requer a mesma resolução e área visual.')
   if not self.background and not self.target.isActive:
    self.target.activate()
    time.sleep(.25)
@@ -704,7 +713,8 @@ class App:
   p=filedialog.asksaveasfilename(defaultextension='.bielroute',filetypes=[('Rota Biel Hazzard','*.bielroute')])
   if not p:return
   try:
-   with open(p+'.tmp','w',encoding='utf8') as f:json.dump({'format':'BielHazzardRoute','version':5,'actions':self.route,'map':self.tilemap.export(),'origin_reference':self.origin_reference,'visual_refs':[[list(p),img] for p,img in self.visual_refs.items()]},f,indent=2)
+   profile=self.tracker.route_profile() if self.tracker else self.route_sqm_profile
+   with open(p+'.tmp','w',encoding='utf8') as f:json.dump({'format':'BielHazzardRoute','version':5,'sqm_profile':profile,'actions':self.route,'map':self.tilemap.export(),'origin_reference':self.origin_reference,'visual_refs':[[list(p),img] for p,img in self.visual_refs.items()]},f,indent=2)
    os.replace(p+'.tmp',p)
    self.status.set('Rota e mapa salvos: '+os.path.basename(p))
   except Exception as e:messagebox.showerror('Salvar',str(e))
@@ -732,8 +742,11 @@ class App:
     if not math.isfinite(wait) or not 0<=wait<=3600:raise ValueError('Tempo de espera inválido')
     checked.append({'type':a['type'],'position':list(pos),'wait':wait})
    self.reset_reference_cache();self.route=checked;self.tilemap=graph;self.origin_reference=d.get('origin_reference');self.visual_refs={tuple(p):([img] if isinstance(img,str) else img[:3]) for p,img in d.get('visual_refs',[])[:500] if tuple(p) in graph.edges and isinstance(img,(str,list))}
-   if self.tracker:self.tracker.invalidate()
-   self.render();self.status.set('Mapa carregado. Confirme a origem física antes de iniciar.')
+   self.route_sqm_profile=d.get('sqm_profile')
+   if self.tracker:
+    self.tracker.invalidate()
+    self.tracker.restore_route_profile(self.route_sqm_profile)
+   self.render();self.status.set('Rota carregada. Vá ao local gravado e clique em Rodar SQM para reconhecer a posição.')
   except Exception as e:messagebox.showerror('Carregar rota',str(e))
  def close(self):
   if self.closing:return

@@ -25,6 +25,15 @@ class VisionTests(unittest.TestCase):
             np.testing.assert_allclose(result[0],(-dx*55,-dy*55),atol=3)
         print(f"SQM consensus latency: median={np.median(timings):.1f}ms max={max(timings):.1f}ms")
 
+    def test_automatic_calibration_validates_scroll_direction(self):
+        world = self.rng.integers(0, 256, (400, 500), dtype=np.uint8)
+        before = world[50:350, 50:450]
+        after = world[50:350, 100:500]
+        scale, _ = estimate_calibration(before, after, 50, (-1, 0))
+        self.assertAlmostEqual(scale, 50, delta=1)
+        with self.assertRaisesRegex(RuntimeError, "direção"):
+            estimate_calibration(before, after, 50, (1, 0))
+
     def test_calibration_scales(self):
         world=self.rng.integers(0,256,(800,1000),dtype=np.uint8)
         a=world[100:540,100:650].copy()

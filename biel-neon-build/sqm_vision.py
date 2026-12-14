@@ -95,7 +95,7 @@ def same_stationary_scene(previous,current,tile):
     motion=estimate_consensus_shift(previous,current,tile)
     return bool(motion is not None and motion[1]>=.35 and max(map(abs,motion[0]))<=tile*.08)
 
-def estimate_calibration(a,b,guess=None):
+def estimate_calibration(a,b,guess=None,expected_scroll=None):
     shift,response=cv2.phaseCorrelate(np.float32(a),np.float32(b))
     guess=guess or 54.7
     candidates=[estimate_scene_shift(a,b,guess),estimate_feature_shift(a,b,guess),estimate_grid_shift(a,b,guess)]
@@ -106,6 +106,10 @@ def estimate_calibration(a,b,guess=None):
     if len(best)<2 or any(np.linalg.norm(np.subtract(u[0],v[0]))>max(2,min(np.linalg.norm(u[0]),np.linalg.norm(v[0]))*.08) for u in best for v in best):
         raise RuntimeError("Métodos de calibração não concordam. Repita o movimento ou use a escala manual.")
     shift=np.median([v[0] for v in best],axis=0)
+    if expected_scroll is not None:
+        axis = 0 if expected_scroll[0] else 1
+        if shift[axis] * expected_scroll[axis] <= 0 or abs(shift[axis]) <= abs(shift[1-axis]):
+            raise RuntimeError("O movimento observado não corresponde à direção esperada.")
     response=float(np.median([v[1] for v in best]))
     dist=float(max(map(abs,shift)))
     return dist,response
@@ -124,7 +128,8 @@ class SQMTracker:
         ttk.Label(self.win,text="LOCALIZAÇÃO RELATIVA POR VISÃO (experimental)",font=("Segoe UI",11,"bold")).pack(pady=10)
         ttk.Label(self.win,text="Selecione somente a área do mapa/jogo, sem barras estáticas.").pack()
         ttk.Button(self.win,text="1 • Selecionar área visual",command=self.select_roi).pack(fill="x",padx=18,pady=5)
-        ttk.Button(self.win,text="2 • Calibrar escala (mover exatamente 1 SQM)",command=self.calibrate).pack(fill="x",padx=18,pady=5)
+        ttk.Button(self.win,text="Calibrar automaticamente",command=self.auto_calibrate).pack(fill="x",padx=18,pady=5)
+        ttk.Button(self.win,text="Calibrar manualmente (mover 1 SQM)",command=self.calibrate).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Ajustar escala manualmente (px/SQM)",command=self.manual_scale).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Zerar coordenada relativa",command=self.reset).pack(fill="x",padx=18,pady=5)
         self.status=tk.StringVar(value="Perfil não calibrado — selecione ROI e calibre.")
@@ -160,6 +165,77 @@ class SQMTracker:
             self.roi=[x,y,w,h];self.px_tile=None;self.last=None;self.valid=False;self.save_profile()
             self.status.set(f"Área visual selecionada {w}×{h}. Agora calibre 1 SQM.")
         except Exception as e:messagebox.showerror("ROI",str(e),parent=self.win)
+    def auto_calibrate(self):
+        if not self.can_reconfigure():
+            return
+        try:
+            self.measure_automatic_scale()
+            self.save_profile()
+            self.status.set(f"Calibração automática concluída: {self.px_tile:.1f}px/SQM.")
+        except Exception as error:
+            messagebox.showwarning("Calibração SQM", str(error), parent=self.win)
+
+    def measure_automatic_scale(self):
+        self.target.activate()
+        time.sleep(.2)
+        original_roi, original_scale = self.roi, self.px_tile
+        try:
+            if not self.roi:
+                height, width = self.screen().shape
+                self.roi = [width // 5, height // 5, width * 3 // 5, height * 3 // 5]
+            origin = self.crop()
+            scales = []
+            for forward, backward, scroll in (("right", "left", (-1, 0)), ("down", "up", (0, -1))):
+                before = self.crop()
+                if not self.target.isActive:
+                    raise RuntimeError("Mantenha o jogo em foco durante a calibração.")
+                pyautogui.press(forward, _pause=False)
+                time.sleep(.32)
+                moved = self.crop()
+                scale, _ = estimate_calibration(before, moved, original_scale, scroll)
+                if not self.target.isActive:
+                    raise RuntimeError("O jogo perdeu o foco durante a calibração.")
+                pyautogui.press(backward, _pause=False)
+                time.sleep(.32)
+                restored = self.crop()
+                reverse, _ = estimate_calibration(moved, restored, scale, tuple(-v for v in scroll))
+                if abs(reverse - scale) > max(2, scale * .15) or not same_stationary_scene(origin, restored, scale):
+                    raise RuntimeError("O retorno ao SQM inicial não pôde ser confirmado.")
+                scales.extend((scale, reverse))
+            scale = float(np.median(scales))
+            if max(abs(value - scale) for value in scales) > max(2, scale * .15):
+                raise RuntimeError("As escalas horizontal e vertical não concordam.")
+        except Exception:
+            self.roi, self.px_tile = original_roi, original_scale
+            self.invalidate()
+            raise
+        self.px_tile = scale
+        self.invalidate()
+
+    def route_profile(self):
+        if not self.calibrated:
+            return None
+        return {"window_size": list(self.rect()[2:]), "roi": self.roi.copy(),
+                "pixels_per_sqm": self.px_tile}
+
+    def restore_route_profile(self, profile):
+        if not isinstance(profile, dict) or profile.get("window_size") != list(self.rect()[2:]):
+            return False
+        roi = profile.get("roi")
+        scale = profile.get("pixels_per_sqm")
+        width, height = self.rect()[2:]
+        if not isinstance(roi, list) or len(roi) != 4 or any(type(v) is not int for v in roi):
+            return False
+        x, y, w, h = roi
+        if x < 0 or y < 0 or min(w, h) < 80 or x+w > width or y+h > height:
+            return False
+        if type(scale) not in (int, float) or not 4 <= scale <= 300:
+            return False
+        self.roi, self.px_tile = roi.copy(), float(scale)
+        self.invalidate()
+        self.status.set("Calibração da rota carregada. Aguardando reconhecer o ponto.")
+        return True
+
     def calibrate(self):
         if not self.can_reconfigure():return
         try:
