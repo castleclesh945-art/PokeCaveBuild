@@ -330,7 +330,7 @@ public final class RecorderService extends AccessibilityService {
         mode = Mode.CALIBRATING;
         int run = ++epoch;
         label("Calibração automática em andamento. Mantenha o personagem em área livre.");
-        ScreenCaptureService.calibrate(true);
+        ScreenCaptureService.calibrate(false);
         waitForCalibration(run, 1, SystemClock.uptimeMillis() + 5000);
     }
 
@@ -351,7 +351,7 @@ public final class RecorderService extends AccessibilityService {
         if (phase == 4) {
             finish("Escala calibrada automaticamente. Pode traçar a rota em SQMs.");
         } else if (phase == 2) {
-            ScreenCaptureService.calibrate(true);
+            ScreenCaptureService.calibrate(false);
             waitForCalibration(run, 3, SystemClock.uptimeMillis() + 5000);
         } else {
             float[] point = directions[phase == 1 ? 1 : 2];
@@ -361,7 +361,7 @@ public final class RecorderService extends AccessibilityService {
             }
             inject(new Route.Step(0, 40, point), run, () -> main.postDelayed(() -> {
                 if (epoch != run || mode != Mode.CALIBRATING) return;
-                ScreenCaptureService.calibrate(true);
+                ScreenCaptureService.calibrate(false);
                 waitForCalibration(run, phase + 1, SystemClock.uptimeMillis() + 5000);
             }, 450));
         }
