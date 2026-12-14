@@ -882,6 +882,34 @@ class App:
   try:
    if self.run_correct and self.route and tuple(tracker.pos)!=tuple(self.route[0]['position']):
     recovery=checkpoint_from(tuple(tracker.pos),index)
+   # Legacy native runs may combine consecutive recorded waypoints for a
+   # single click only if every intermediate SQM connection was confirmed.
+   actions=self.native_waypoints(self.route) if native or holds else self.route
+   if len(actions)!=len(self.route) and not any(a['type']=='stand' for a in self.route):
+    self.route_goal=None
+    for target in actions:
+     if self.stop_event.is_set():break
+     destination=tuple(target['position'])
+     while tuple(tracker.pos)!=destination and not self.stop_event.is_set():
+      if not self.pause_event.is_set() or not self.lure_hold.is_set():
+       self.stop_event.wait(.1);continue
+      before=tracker.crop()
+      if not tracker.confirm_stationary(before):
+       if not self.recover_location():raise RuntimeError('Posição visual perdida.')
+       continue
+      current=tuple(tracker.pos)
+      path=self.tilemap.path(current,destination)
+      distance=sum(abs(x-y) for x,y in zip(current,destination))
+      if not path or len(path)<2:raise RuntimeError('Caminho bloqueado.')
+      if (distance>=2 and distance<=8 and (current[0]==destination[0] or current[1]==destination[1])
+          and all(v in self.tilemap.edges.get(u,()) for u,v in zip(path,path[1:]))
+          and self.walk_native_segment(current,destination,before)):
+       continue
+      break
+    if not self.run_repeat:
+     announce('Rota encerrada.')
+     return
+   # Checkpoint-aware routes always retain the original action indices.
    while not self.stop_event.is_set():
     if not self.pause_event.is_set() or not self.lure_hold.is_set():
      retry_until=None
