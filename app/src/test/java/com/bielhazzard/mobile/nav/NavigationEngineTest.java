@@ -436,6 +436,15 @@ public final class NavigationEngineTest {
                 "valid calibrated minimap scroll updates relative position");
         check(update.playerX==-1 && update.playerY==0,
                 "pipeline converts artwork scroll into opposite player movement");
+        byte[] disrupted = new byte[before.length];
+        for (int i = 0; i < before.length; i++) disrupted[i] = before[before.length - 1 - i];
+        MinimapRegion.Crop unreadable = MinimapRegion.isolate(disrupted,w,h);
+        check(unreadable != null && !pipeline.acceptFrame(unreadable,1_010_000_000L).accepted
+                        && !pipeline.hasFreshPosition(),
+                "an unreadable frame pauses navigation while retaining the last usable image");
+        check(pipeline.acceptFrame(b,1_020_000_000L).accepted
+                        && pipeline.playerX() == -1 && pipeline.playerY() == 0,
+                "a clear frame resumes the same position without recalibration");
         check(pipeline.observeTile(0,0,GridMap.FREE,.99),
                 "fresh player position anchors explicit terrain observation");
         check(pipeline.map().isWalkable(31,32,0),

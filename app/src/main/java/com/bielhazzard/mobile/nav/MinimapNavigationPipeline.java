@@ -17,6 +17,7 @@ public final class MinimapNavigationPipeline {
     private final MinimapMapBuilder mapBuilder;
     private final RouteRehearsal rehearsal;
     private static final long MAX_FRAME_GAP_NANOS = 1_500_000_000L;
+    private static final long MAX_BLURRED_FRAME_GAP_NANOS = 500_000_000L;
     private static final int MAX_LANDMARKS = 128;
     private static final double MAX_LANDMARK_ERROR = 5.0;
     private static final double LANDMARK_SQM_TOLERANCE = 0.15;
@@ -41,6 +42,7 @@ public final class MinimapNavigationPipeline {
     private long pendingLandmarkTime;
     private MinimapRegion.Crop previousStreamCrop;
     private long previousStreamTime;
+    private boolean awaitingClearFrame;
 
     public MinimapNavigationPipeline(MinimapScaleCalibration calibration,
                                      int mapWidth, int mapHeight) {
@@ -133,7 +135,23 @@ public final class MinimapNavigationPipeline {
                     ? "Minimapa indisponível." : "Aguardando sequência estável do minimapa.");
         }
 
-        Update result = update(previous, crop, timestampNanos);
+        MinimapMotionEstimator.Estimate motion = MinimapMotionEstimator.estimate(previous, crop);
+        // A blurry frame during a step should pause input while keeping the
+        // last readable image available for the next comparison.
+        if (!motion.valid && (positionFresh || awaitingClearFrame)
+                && timestampNanos - position.lastTimestampNanos() <= MAX_BLURRED_FRAME_GAP_NANOS) {
+            previousStreamCrop = previous;
+            positionFresh = false;
+            latestCrop = null;
+            awaitingClearFrame = true;
+            return unavailable(motion, "Aguardando um quadro nítido para confirmar o passo.");
+        }
+        if (awaitingClearFrame
+                && timestampNanos - position.lastTimestampNanos() > MAX_BLURRED_FRAME_GAP_NANOS) {
+            invalidatePosition();
+        }
+        awaitingClearFrame = false;
+        Update result = applyMotion(crop, timestampNanos, motion);
         if (result.accepted || !relocalize(crop, timestampNanos)) return result;
         return new Update(true, position.x(), position.y(), confidence, result.motion,
                 "Posição recuperada por referência visual.");
@@ -153,8 +171,11 @@ public final class MinimapNavigationPipeline {
     public synchronized Update update(MinimapRegion.Crop previous,
                                       MinimapRegion.Crop current,
                                       long timestampNanos) {
-        MinimapMotionEstimator.Estimate motion =
-                MinimapMotionEstimator.estimate(previous, current);
+        return applyMotion(current, timestampNanos, MinimapMotionEstimator.estimate(previous, current));
+    }
+
+    private Update applyMotion(MinimapRegion.Crop current, long timestampNanos,
+                               MinimapMotionEstimator.Estimate motion) {
         if (!motion.valid || !position.update(motion.mapDxPixels,
                 motion.mapDyPixels, motion.confidence,
                 motion.matchedBlocks, timestampNanos)) {
@@ -313,6 +334,7 @@ public final class MinimapNavigationPipeline {
     }
 
     public synchronized void invalidatePosition() {
+        awaitingClearFrame = false;
         position.invalidate();
         positionFresh = false;
         latestCrop = null;
