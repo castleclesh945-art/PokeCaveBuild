@@ -16,7 +16,7 @@ class App:
  def __init__(self,root):
   self.root=root;root.title(APP);root.geometry(f'{min(1040,root.winfo_screenwidth()-40)}x{min(720,root.winfo_screenheight()-100)}');root.minsize(800,480);root.configure(bg=BG)
   self.worker=None;self.closing=False;self.background=False;self.target=None;self.route=[];self.recording=False;self.running=False;self.paused=False;self.stop_event=threading.Event();self.pause_event=threading.Event();self.pause_event.set()
-  self.delay=tk.IntVar(value=50);self.repeat=tk.BooleanVar(value=True);self.auto_save=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.window_var=tk.StringVar();self.status=tk.StringVar(value='Pronto — atualize e selecione a janela do game.')
+  self.delay=tk.IntVar(value=0);self.repeat=tk.BooleanVar(value=True);self.auto_save=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.window_var=tk.StringVar();self.status=tk.StringVar(value='Pronto — atualize e selecione a janela do game.')
   self.lure_enabled=tk.BooleanVar(value=False);self.lure_limit=tk.IntVar(value=5);self.lure_count=None;self.lure_hold=threading.Event();self.lure_hold.set()
   self.lure_template=None;self.lure_display=tk.StringVar(value='Sem referência visual');self.lure_pending=False;self.lure_geometry=None;self.lure_streak=0
   self.load_lure_profile()
@@ -125,15 +125,15 @@ class App:
    slogan=tk.Frame(head,bg='#020711');slogan.pack(side='right',anchor='ne',padx=18,pady=25);tk.Label(slogan,text='Automatize',font=('Segoe UI',23,'italic'),fg='#dceaff',bg='#020711').pack(anchor='e');tk.Label(slogan,text='suas ROTAS!',font=('Segoe UI',24,'italic','bold'),fg='#18baff',bg='#020711').pack(anchor='e')
   select=self.panel(outer,'CLIENTE / JANELA DO GAME');select.pack(fill='x',pady=(4,10));self.combo=ttk.Combobox(select,textvariable=self.window_var,state='readonly');self.combo.pack(side='left',fill='x',expand=True,padx=8,pady=7);self.btn(select,'⟳ Atualizar',self.refresh_windows).pack(side='left',padx=4);self.btn(select,'Selecionar game',self.select_window,'#18e65c').pack(side='left',padx=4)
   cols=tk.Frame(outer,bg='#020711');cols.pack(fill='both',expand=True);left=self.panel(cols,'⚙ Configurações');left.pack(side='left',fill='both',expand=True,padx=(0,8));center=self.panel(cols,'▶ Controle');center.pack(side='left',fill='both',expand=True,padx=(0,8));right=self.panel(cols,'▤ Rota');right.pack(side='left',fill='both',expand=True)
-  self.interval=tk.IntVar(value=5);tk.Label(left,text='Intervalo de Waypoints:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(12,3));ir=tk.Frame(left,bg='#030b17');ir.pack(fill='x',padx=8);self.btn(ir,'−',lambda:self.interval.set(max(1,self.interval.get()-1))).pack(side='left');tk.Label(ir,textvariable=self.interval,bg='#030914',fg='#19baff',width=5,font=('Consolas',14,'bold')).pack(side='left',padx=7);self.btn(ir,'+',lambda:self.interval.set(min(100,self.interval.get()+1))).pack(side='left');tk.Label(ir,text='SQMs',bg='#030b17',fg='#d8edff').pack(side='left',padx=6)
-  self.auto_save=tk.BooleanVar(value=True);self.manual_stand=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.repeat=tk.BooleanVar(value=False)
+  self.interval=tk.IntVar(value=5);tk.Label(left,text='Intervalo de Stands SQM:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(12,3));ir=tk.Frame(left,bg='#030b17');ir.pack(fill='x',padx=8);self.btn(ir,'−',lambda:self.interval.set(max(1,self.interval.get()-1))).pack(side='left');tk.Label(ir,textvariable=self.interval,bg='#030914',fg='#19baff',width=5,font=('Consolas',14,'bold')).pack(side='left',padx=7);self.btn(ir,'+',lambda:self.interval.set(min(100,self.interval.get()+1))).pack(side='left');tk.Label(ir,text='SQMs',bg='#030b17',fg='#d8edff').pack(side='left',padx=6)
+  self.auto_save=tk.BooleanVar(value=True);self.manual_stand=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.repeat=tk.BooleanVar(value=True)
   for var,label in [(self.auto_save,'Salvar curvas automaticamente'),(self.manual_stand,'Adicionar ponto manual (Stand)'),(self.correct,'Corrigir desvios da rota'),(self.repeat,'Repetir rota continuamente')]:tk.Checkbutton(left,text=label,variable=var,bg='#030b17',fg='#d8edff',selectcolor='#062b4b',activebackground='#030b17',activeforeground='white',wraplength=230,justify='left').pack(anchor='w',padx=9,pady=5)
-  tk.Label(left,text='Delay entre movimentos:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(9,2));dr=tk.Frame(left,bg='#030b17');dr.pack(fill='x',padx=8);self.delay=tk.IntVar(value=50);self.btn(dr,'−',lambda:self.delay.set(max(0,self.delay.get()-10))).pack(side='left');tk.Label(dr,textvariable=self.delay,bg='#030914',fg='#19baff',width=5,font=('Consolas',13,'bold')).pack(side='left',padx=7);self.btn(dr,'+',lambda:self.delay.set(min(1000,self.delay.get()+10))).pack(side='left');tk.Label(dr,text='ms',bg='#030b17',fg='#d8edff').pack(side='left',padx=6);tk.Label(left,text='F7 Stand • F8 gravar • F9 iniciar • F10 parar • F11 pausa',bg='#030b17',fg='#7399bd',wraplength=245).pack(anchor='w',padx=10,pady=12)
+  tk.Label(left,text='Delay entre movimentos:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(9,2));dr=tk.Frame(left,bg='#030b17');dr.pack(fill='x',padx=8);self.delay=tk.IntVar(value=0);self.btn(dr,'−',lambda:self.delay.set(max(0,self.delay.get()-10))).pack(side='left');tk.Label(dr,textvariable=self.delay,bg='#030914',fg='#19baff',width=5,font=('Consolas',13,'bold')).pack(side='left',padx=7);self.btn(dr,'+',lambda:self.delay.set(min(1000,self.delay.get()+10))).pack(side='left');tk.Label(dr,text='ms',bg='#030b17',fg='#d8edff').pack(side='left',padx=6);tk.Label(left,text='F7 Stand • F8 gravar • F9 iniciar • F10 parar • F11 pausa',bg='#030b17',fg='#7399bd',wraplength=245).pack(anchor='w',padx=10,pady=12)
   self.btn(center,'Reconhecer origem',self.restore_origin).pack(fill='x',padx=12,pady=4)
   self.mode_button=self.btn(center,'Modo: Normal',self.toggle_background);self.mode_button.pack(fill='x',padx=12,pady=4)
   self.btn(center,'Condições — Lure',self.open_conditions).pack(fill='x',padx=12,pady=4)
   self.btn(center,'▶  Iniciar',self.start,'#18e65c').pack(fill='x',padx=12,pady=(18,7))
-  self.btn(center,'⌖ Leitura visual de SQM',self.open_sqm,'#ffd45b').pack(fill='x',padx=12,pady=5);self.btn(center,'■  Parar',self.stop,'#8a9ab5').pack(fill='x',padx=12,pady=5);cr=tk.Frame(center,bg='#030b17');cr.pack(fill='x',padx=8,pady=12);self.btn(cr,'⌖ Gravar rota',self.toggle_record).pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⚑ Stand',self.add_stand,'#ffd45b').pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⌫ Limpar',self.clear,'#ff4565').pack(side='left',fill='x',expand=True,padx=3);tk.Label(center,text='F8 alterna gravação; a visão registra os passos. Stand registra SQM.',bg='#030b17',fg='#8aa9c9',justify='center',wraplength=260).pack(pady=8)
+  self.btn(center,'⌖ Leitura visual de SQM',self.open_sqm,'#ffd45b').pack(fill='x',padx=12,pady=5);self.btn(center,'■  Parar SQM',self.stop,'#8a9ab5').pack(fill='x',padx=12,pady=5);cr=tk.Frame(center,bg='#030b17');cr.pack(fill='x',padx=8,pady=12);self.btn(cr,'⌖ Gravar rota',self.toggle_record).pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⚑ Stand',self.add_stand,'#ffd45b').pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⌫ Limpar',self.clear,'#ff4565').pack(side='left',fill='x',expand=True,padx=3);tk.Label(center,text='F8 alterna gravação; a visão registra os passos. Stand registra SQM.',bg='#030b17',fg='#8aa9c9',justify='center',wraplength=260).pack(pady=8)
   self.count=tk.StringVar(value='Total de Waypoints: 0');tk.Label(right,textvariable=self.count,bg='#030b17',fg='#19baff',font=('Segoe UI',11,'bold')).pack(anchor='w',padx=10,pady=8);self.tree=ttk.Treeview(right,columns=('n','kind','detail','delay'),show='headings',height=9)
   for col,title,width in [('n','#',30),('kind','Tipo',70),('detail','Passo / duração',120),('delay','Delay',55)]:self.tree.heading(col,text=title);self.tree.column(col,width=width,anchor='center')
   self.tree.pack(fill='both',expand=True,padx=7,pady=3);rr=tk.Frame(right,bg='#030b17');rr.pack(fill='x',padx=5,pady=7);self.btn(rr,'📂 Carregar',self.load).pack(side='left',expand=True,fill='x',padx=2);self.btn(rr,'💾 Salvar',self.save).pack(side='left',expand=True,fill='x',padx=2);self.btn(rr,'Remover',self.remove).pack(side='left',expand=True,fill='x',padx=2);self.status=tk.StringVar(value='✓ Pronto para usar!');tk.Label(right,textvariable=self.status,bg='#04170d',fg='#18e65c',font=('Segoe UI',11,'bold'),pady=10).pack(fill='x',padx=6,pady=(4,6));tk.Label(outer,text='BIEL HAZZARD  •  POKECAVE BOT',bg='#020711',fg='#8aa9c9',font=('Segoe UI',10,'bold')).pack(fill='x',pady=(8,0))
@@ -380,7 +380,11 @@ class App:
   self.record_direction=direction
   self.record_steps=getattr(self,'record_steps',0)+distance
   if self.record_steps>=max(1,self.interval.get()):
-   self.append_waypoint(current)
+   stand={'type':'stand','position':list(current),'wait':0}
+   if self.route and self.route[-1]['position']==stand['position'] and self.route[-1]['type']=='waypoint':
+    self.route[-1]=stand
+   else:self.route.append(stand)
+   self.render()
    self.record_steps=0
  def append_waypoint(self,p):
   if self.route and tuple(self.route[-1].get('position',()))==tuple(p):return
@@ -552,7 +556,11 @@ class App:
   tracker=self.tracker
   try:
    while not self.stop_event.is_set():
-    for action in self.route:
+    index=0
+    recovering=False
+    while index<len(self.route) and not self.stop_event.is_set():
+     action=self.route[index]
+     next_index=index+1
      goal=tuple(action['position'])
      remaining=float(action.get('wait',0)) if action['type']=='stand' else 0
      explored=set();failures={};traversals={};retry_until=None
@@ -569,13 +577,22 @@ class App:
       if before is None or not tracker.confirm_stationary(before):
        if not self.recover_location():
         if self.stop_event.is_set():break
-        raise RuntimeError('Localização inconclusiva. Destino pendente: '+str(goal))
+        if not self.run_repeat:raise RuntimeError('Localização inconclusiva. Destino pendente: '+str(goal))
+        self.root.after(0,lambda:self.status.set('Rota ativa. Aguardando reconhecer a posição.'))
+        no_progress_since=None
+        continue
        explored.clear();failures.clear();retry_until=None
+       nearest=self.tilemap.nearest_stand_index(self.route, tracker.pos)
+       if self.run_correct and not recovering and nearest is not None and nearest!=index:
+        next_index=nearest
+        recovering=True
+        break
        continue
       p=tuple(tracker.pos)
       if p==goal:
        no_progress_since=None
        if remaining<=0:
+        recovering=False
         self.root.after(0,lambda g=goal:self.status.set('Destino alcançado: '+str(g)))
         break
        tick=min(.1,remaining)
@@ -585,7 +602,11 @@ class App:
       now=time.monotonic()
       if no_progress_since is None:no_progress_since=now
       if now-no_progress_since>=25:
-       raise RuntimeError('Sem avanço confirmado até '+str(goal))
+       if not self.run_repeat:raise RuntimeError('Sem avanço confirmado até '+str(goal))
+       explored.clear();failures.clear();traversals.clear()
+       no_progress_since=now
+       self.root.after(0,lambda:self.status.set('Rota ativa. Recalculando o caminho.'))
+       if self.stop_event.wait(.5):break
       path=self.tilemap.path(p,goal)
       probing=False
       if path and len(path)>1:
@@ -595,7 +616,10 @@ class App:
        option=self.tilemap.exploration_step(p,goal,explored) if self.run_correct and len(explored)<24 else None
        if option is None:
         if retry_until is None:retry_until=time.monotonic()+20
-        if time.monotonic()>=retry_until:raise RuntimeError('Sem caminho confirmado até '+str(goal))
+        if time.monotonic()>=retry_until:
+         if not self.run_repeat:raise RuntimeError('Sem caminho confirmado até '+str(goal))
+         explored.clear()
+         retry_until=None
         self.stop_event.wait(.5);continue
        n,probing=option
       delta=(n[0]-p[0],n[1]-p[1])
@@ -632,15 +656,24 @@ class App:
        observed_edge=(p,position)
        traversals[observed_edge]=traversals.get(observed_edge,0)+1
        if traversals[observed_edge]>4:
-        raise RuntimeError('Desvio repetido sem alcançar '+str(goal))
+        if not self.run_repeat:raise RuntimeError('Desvio repetido sem alcançar '+str(goal))
+        self.tilemap.block(p,position)
+        traversals.clear()
        no_progress_since=None
        self.remember_tile(position,after)
+       if position!=n and self.run_correct and not recovering:
+        nearest=self.tilemap.nearest_stand_index(self.route, position)
+        if nearest is not None and nearest!=index:
+         next_index=nearest
+         recovering=True
+         self.root.after(0,lambda:self.status.set('Voltando ao Stand SQM mais próximo.'))
+         break
       # A sideways displacement changes the starting tile but does not prove
       # the intended edge is blocked. Replan from the visually observed tile.
       if actual==(0,0) and self.pause_event.is_set() and self.lure_hold.is_set():
        edge=(p,n);failures[edge]=failures.get(edge,0)+1
        self.tilemap.block(p,n,seconds=120 if failures[edge]>=3 else 15)
-     if self.stop_event.is_set():break
+     index=next_index
     if not self.run_repeat or self.stop_event.wait(.05):break
   except Exception as e:
    self.root.after(0,lambda m=str(e):self.status.set('Rota interrompida: '+m))

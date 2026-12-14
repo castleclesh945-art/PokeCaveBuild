@@ -92,6 +92,13 @@ class TileMap:
         _,_,p,n,steps=min(candidates)
         return (steps[0],False) if steps else (n,True)
 
+    @staticmethod
+    def nearest_stand_index(actions, position):
+        stands = (index for index, action in enumerate(actions) if action["type"] == "stand")
+        return min(stands, key=lambda index: sum(
+            abs(a - b) for a, b in zip(position, actions[index]["position"])
+        ), default=None)
+
     def arrived(self, position, index):
         return tuple(position) == self.stands[index]
 
