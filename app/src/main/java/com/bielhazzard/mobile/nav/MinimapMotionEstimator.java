@@ -22,7 +22,13 @@ public final class MinimapMotionEstimator {
             BlockMotionEstimator.Estimate match = BlockMotionEstimator.estimate(
                     previous.grayscale, current.grayscale,
                     previous.width, previous.height, largeCrop ? 12 : 8, largeCrop ? 8 : 4);
-            if (!match.valid) return Estimate.invalid();
+            if (!match.valid) {
+                // A capture can skip intermediate frames, especially during a
+                // directional calibration gesture. Search farther only on a miss.
+                match = BlockMotionEstimator.estimate(previous.grayscale, current.grayscale,
+                        previous.width, previous.height, 12, largeCrop ? 16 : 8);
+                if (!match.valid) return Estimate.invalid();
+            }
             return new Estimate(true, match.dx, match.dy,
                     match.confidence, match.meanError, match.matchedBlocks);
         } catch (IllegalArgumentException invalidCrop) {

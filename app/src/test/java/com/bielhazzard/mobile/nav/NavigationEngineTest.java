@@ -276,6 +276,14 @@ public final class NavigationEngineTest {
         check(!MinimapMotionEstimator.estimate(a,null).valid,
                 "missing minimap crop cannot invent movement");
 
+        byte[] widerScroll = new byte[w*h];
+        for (int y=0; y<h; y++) for (int x=5; x<w; x++)
+            widerScroll[y*w+x] = previous[y*w+x-5];
+        MinimapMotionEstimator.Estimate wider = MinimapMotionEstimator.estimate(
+                a, MinimapRegion.isolate(widerScroll,w,h));
+        check(wider.valid && wider.mapDxPixels == 5 && wider.mapDyPixels == 0,
+                "a wider search confirms scroll beyond the fast search window");
+
         // A compact animated patch is not evidence that the whole map scrolled.
         byte[] localizedBefore=new byte[w*h], localizedAfter=new byte[w*h];
         int localSeed=701;
