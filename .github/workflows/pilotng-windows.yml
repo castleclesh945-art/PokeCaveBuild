@@ -20,6 +20,46 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install "poetry==1.8.5"
       - run: poetry install --no-root --without test
+      - name: Fix screen capture initialization
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          p = Path("src/utils/core.py")
+          s = p.read_text(encoding="utf-8")
+          old = "camera = dxcam.create(device_idx=0, output_idx=1, output_color='BGRA')"
+          assert old in s
+          s = s.replace(old, """import threading
+          import mss
+
+          class ScreenCapture:
+              def __init__(self):
+                  self.camera = None
+                  self.local = threading.local()
+                  try:
+                      self.camera = dxcam.create(device_idx=0, output_idx=0, output_color='BGRA')
+                  except Exception as exc:
+                      print(f'DXcam unavailable: {exc}; using MSS')
+
+              def grab(self):
+                  if self.camera is not None:
+                      try:
+                          frame = self.camera.grab()
+                          if frame is not None:
+                              return frame
+                      except Exception as exc:
+                          print(f'DXcam capture failed: {exc}; using MSS')
+                          self.camera = None
+                  if not hasattr(self.local, 'capture'):
+                      self.local.capture = mss.mss()
+                  capture = self.local.capture
+                  return np.asarray(capture.grab(capture.monitors[1]))
+
+          camera = ScreenCapture()""")
+          p.write_text(s, encoding="utf-8")
+          '@ | Set-Content -Encoding utf8 fix_capture.py
+          python fix_capture.py
+          python -m py_compile src/utils/core.py
       - run: poetry run pyinstaller --noconfirm pilotng.spec
       - uses: actions/upload-artifact@v4
         with:
