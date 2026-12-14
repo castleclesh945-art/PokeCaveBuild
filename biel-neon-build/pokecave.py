@@ -502,7 +502,7 @@ class App:
     self.render()
     return
    self.record_steps=getattr(self,'record_steps',0)+1
-  if self.record_steps>=max(1,self.interval.get()):
+  if getattr(self,'record_steps',0)>=max(1,self.interval.get()):
    self.append_waypoint(current)
    self.record_steps=0
  def append_waypoint(self,p):
@@ -863,9 +863,16 @@ class App:
   def checkpoint_from(position,progress):
    found=nearest_checkpoint(self.tilemap,position,self.route,progress)
    if found is None:
-    raise RuntimeError('Sem Stand alcançável por arestas SQM confirmadas.')
+    # Legacy hunts may contain only waypoints. Preserve the old route-entry
+    # recovery until the user records a Stand checkpoint.
+    if any(item['type']=='stand' for item in self.route):
+     raise RuntimeError('Sem Stand alcançável por arestas SQM confirmadas.')
+    nearest=self.tilemap.route_entry(position,(action['position'] for action in self.route))
+    if nearest is None:
+     raise RuntimeError('Caminho bloqueado: nenhum waypoint alcançável.')
+    found=(nearest,self.tilemap.path(position,self.route[nearest]['position']))
    target,path=found
-   announce(f'Gravação pausada: voltando ao Stand {target+1} por {len(path)-1} SQMs.')
+   announce(f'Gravação pausada: voltando ao ponto {target+1} por {len(path)-1} SQMs.')
    return target,tuple(self.route[target]['position'])
   try:
    if self.run_correct and self.route and tuple(tracker.pos)!=tuple(self.route[0]['position']):
