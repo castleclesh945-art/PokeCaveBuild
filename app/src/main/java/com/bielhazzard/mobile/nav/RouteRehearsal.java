@@ -279,6 +279,11 @@ final class RouteRehearsal {
         return cell != null && traversed.contains(cell.x, cell.y);
     }
 
+    boolean markAutomaticStand(AStarPlanner.Cell cell) {
+        int distance = trail.size() - 1;
+        return recording && distance >= 5 && distance % 5 == 0 && markStand(cell);
+    }
+
     private void append(AStarPlanner.Cell cell) {
         trail.add(cell);
         traversed.setTerrain(cell.x, cell.y, GridMap.FREE);

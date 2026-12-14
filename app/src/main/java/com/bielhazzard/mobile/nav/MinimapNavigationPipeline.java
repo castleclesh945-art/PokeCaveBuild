@@ -293,7 +293,9 @@ public final class MinimapNavigationPipeline {
     }
 
     public synchronized String updateRehearsal(long nowNanos, long nowMillis) {
-        rehearsal.observe(rehearsalCell(nowNanos), confidence, nowMillis);
+        AStarPlanner.Cell cell = rehearsalCell(nowNanos);
+        rehearsal.observe(cell, confidence, nowMillis);
+        if (rehearsal.markAutomaticStand(cell)) rememberVerifiedLandmark(position.x(), position.y());
         return rehearsal.status();
     }
 

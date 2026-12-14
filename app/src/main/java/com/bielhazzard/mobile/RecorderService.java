@@ -472,7 +472,7 @@ public final class RecorderService extends AccessibilityService {
             }
         }
         if (!statusMessage.isEmpty()) label("");
-        main.postDelayed(() -> drive(run), 40);
+        main.postDelayed(() -> drive(run), 20);
     }
 
     private void beginRecord() {
