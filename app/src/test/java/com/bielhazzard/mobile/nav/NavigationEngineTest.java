@@ -342,6 +342,10 @@ public final class NavigationEngineTest {
         check(!tracker.update(-3,0,.95,8,4_100_000_000L),
                 "consecutive frames cannot automatically restore position after a loss");
         check(tracker.x()==1, "uncertain position preserves the last trusted coordinates");
+        check(tracker.reanchor(1, 0, -1.0 / 3.0, 0, 4_150_000_000L),
+                "a recovered landmark preserves its fractional SQM offset");
+        check(tracker.update(2, 0, .95, 8, 4_175_000_000L) && tracker.x() == 0,
+                "returning two pixels from the recovered landmark reaches the prior cell");
         tracker.reset();
         check(!tracker.update(100,0,.95,8,4_200_000_000L),
                 "implausibly large map jump is rejected");

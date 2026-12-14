@@ -19,7 +19,20 @@ public final class MinimapNavigationPipeline {
     private static final long MAX_FRAME_GAP_NANOS = 1_500_000_000L;
     private static final int MAX_LANDMARKS = 128;
     private static final double MAX_LANDMARK_ERROR = 5.0;
-    private final Map<AStarPlanner.Cell, MinimapRegion.Crop> landmarks = new LinkedHashMap<>();
+    private static final double LANDMARK_SQM_TOLERANCE = 0.15;
+    private final Map<AStarPlanner.Cell, Landmark> landmarks = new LinkedHashMap<>();
+    private static final class Landmark {
+        final MinimapRegion.Crop crop;
+        final double offsetX;
+        final double offsetY;
+
+        Landmark(MinimapRegion.Crop crop, double offsetX, double offsetY) {
+            this.crop = crop;
+            this.offsetX = offsetX;
+            this.offsetY = offsetY;
+        }
+    }
+
     private boolean positionFresh;
     private boolean awaitingCalibrationMotion;
     private MinimapRegion.Crop latestCrop;
@@ -194,7 +207,8 @@ public final class MinimapNavigationPipeline {
         if (!landmarks.containsKey(cell) && landmarks.size() == MAX_LANDMARKS) {
             landmarks.remove(landmarks.keySet().iterator().next());
         }
-        landmarks.put(cell, latestCrop.snapshot());
+        landmarks.put(cell, new Landmark(latestCrop.snapshot(),
+                position.cellOffsetX(), position.cellOffsetY()));
         return true;
     }
 
@@ -209,16 +223,17 @@ public final class MinimapNavigationPipeline {
         }
         AStarPlanner.Cell match = null;
         double matchConfidence = 0;
-        for (Map.Entry<AStarPlanner.Cell, MinimapRegion.Crop> landmark : landmarks.entrySet()) {
-            MinimapMotionEstimator.Estimate estimate = MinimapMotionEstimator.estimate(landmark.getValue(), current);
+        Landmark bestLandmark = null;
+        for (Map.Entry<AStarPlanner.Cell, Landmark> landmark : landmarks.entrySet()) {
+            MinimapMotionEstimator.Estimate estimate = MinimapMotionEstimator.estimate(landmark.getValue().crop, current);
             if (!estimate.valid || estimate.confidence < NavigationEngine.MIN_CONFIDENCE
                     || estimate.meanError > MAX_LANDMARK_ERROR) continue;
             double dx = -estimate.mapDxPixels / calibration.pixelsPerSqmX();
             double dy = -estimate.mapDyPixels / calibration.pixelsPerSqmY();
             if (!Double.isFinite(dx) || !Double.isFinite(dy)
                     || Math.abs(dx) > 4 || Math.abs(dy) > 4
-                    || Math.abs(dx - Math.round(dx)) > 0.15
-                    || Math.abs(dy - Math.round(dy)) > 0.15) continue;
+                    || Math.abs(dx - Math.round(dx)) > LANDMARK_SQM_TOLERANCE
+                    || Math.abs(dy - Math.round(dy)) > LANDMARK_SQM_TOLERANCE) continue;
             AStarPlanner.Cell candidate = new AStarPlanner.Cell(
                     landmark.getKey().x + (int)Math.round(dx),
                     landmark.getKey().y + (int)Math.round(dy));
@@ -228,13 +243,17 @@ public final class MinimapNavigationPipeline {
                 return false;
             }
             match = candidate;
-            matchConfidence = Math.max(matchConfidence, estimate.confidence);
+            if (estimate.confidence > matchConfidence) {
+                matchConfidence = estimate.confidence;
+                bestLandmark = landmark.getValue();
+            }
         }
         boolean confirmed = match != null && match.equals(pendingLandmark)
                 && timestampNanos - pendingLandmarkTime <= 1_500_000_000L;
         pendingLandmark = match;
         pendingLandmarkTime = timestampNanos;
-        if (!confirmed || !position.reanchor(match.x, match.y, timestampNanos)) return false;
+        if (!confirmed || !position.reanchor(match.x, match.y,
+                bestLandmark.offsetX, bestLandmark.offsetY, timestampNanos)) return false;
         pendingLandmark = null;
         positionFresh = true;
         latestCrop = current;
