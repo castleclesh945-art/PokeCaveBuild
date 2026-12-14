@@ -8,7 +8,7 @@ on:
     branches: [biel-mobile-navigation-rebuild]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -78,3 +78,22 @@ jobs:
           name: Biel-Hazzard-Mobile
           path: deliver/Biel-Hazzard-Mobile-Hunts.apk
           if-no-files-found: error
+      - name: Publish signed APK for direct download
+        if: github.event_name == 'push' && github.ref == 'refs/heads/finalize-mobile'
+        shell: bash
+        run: |
+          set -euo pipefail
+          build="$RUNNER_TEMP/Biel-Hazzard-Mobile-Hunts.apk"
+          cp deliver/Biel-Hazzard-Mobile-Hunts.apk "$build"
+          branch="downloads/android-$(echo "$GITHUB_SHA" | cut -c1-7)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan "$branch"
+          git rm -rf . >/dev/null 2>&1 || true
+          git clean -fdx >/dev/null
+          cp "$build" Biel-Hazzard-Mobile-Hunts.apk
+          sha256sum Biel-Hazzard-Mobile-Hunts.apk > SHA256SUMS.txt
+          git add Biel-Hazzard-Mobile-Hunts.apk SHA256SUMS.txt
+          git commit -m "release(android): signed APK from $GITHUB_SHA"
+          git push origin "HEAD:refs/heads/$branch"
+          echo "APK_URL=https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$branch/Biel-Hazzard-Mobile-Hunts.apk" >> "$GITHUB_STEP_SUMMARY"
