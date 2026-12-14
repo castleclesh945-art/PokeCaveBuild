@@ -39,6 +39,7 @@ public final class RecorderService extends AccessibilityService {
     private TextView status;
     private String statusMessage = "";
     private boolean showingCalibration;
+    private android.app.AlertDialog sqmDialog;
     private boolean automaticAttempted;
     private final Runnable captureMonitor = new Runnable() {
         @Override public void run() {
@@ -111,6 +112,7 @@ public final class RecorderService extends AccessibilityService {
         button(drivingControls, "Calibrar Cena", v -> calibrate(true));
         button(drivingControls, "Direções", v -> bindDirections());
         button(drivingControls, "Rodar SQM", v -> startDriving());
+        button(drivingControls, "Rotas SQM", v -> showSqmRoutes());
         rehearsalControls.addView(drivingControls);
         status = new TextView(this);
         status.setTextColor(0xffb9e6ff);
@@ -125,6 +127,51 @@ public final class RecorderService extends AccessibilityService {
         windows.addView(controls, params);
         main.removeCallbacks(captureMonitor);
         main.post(captureMonitor);
+    }
+
+    private void showSqmRoutes() {
+        if (mode != Mode.IDLE || sqmDialog != null) return;
+        String[] options = {"Salvar rota SQM", "Abrir rota SQM"};
+        showSqmDialog(new android.app.AlertDialog.Builder(this)
+                .setTitle("Rotas SQM").setItems(options, (dialog, option) -> {
+                    dialog.dismiss();
+                    main.post(() -> {
+                        if (option == 0) showSqmSave();
+                        else showSqmOpen();
+                    });
+                }));
+    }
+
+    private void showSqmSave() {
+        android.widget.EditText name = new android.widget.EditText(this);
+        name.setSingleLine(true);
+        name.setHint("Nome da rota");
+        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(60)});
+        showSqmDialog(new android.app.AlertDialog.Builder(this).setTitle("Salvar rota SQM")
+                .setView(name).setNegativeButton("Cancelar", null)
+                .setPositiveButton("Salvar", (dialog, button) ->
+                        label(ScreenCaptureService.saveNamedSqmRoute(name.getText().toString()))));
+    }
+
+    private void showSqmOpen() {
+        String[] routes = ScreenCaptureService.namedSqmRoutes();
+        if (routes.length == 0) {
+            label("Nenhuma rota SQM salva para este jogo e orientação.");
+            return;
+        }
+        showSqmDialog(new android.app.AlertDialog.Builder(this).setTitle("Abrir rota SQM")
+                .setItems(routes, (dialog, item) -> label(ScreenCaptureService.openNamedSqmRoute(routes[item]))));
+    }
+
+    private void showSqmDialog(android.app.AlertDialog.Builder builder) {
+        if (controls == null || mode != Mode.IDLE) return;
+        android.app.AlertDialog dialog = builder.create();
+        sqmDialog = dialog;
+        dialog.setOnDismissListener(ignored -> {
+            if (sqmDialog == dialog) sqmDialog = null;
+        });
+        dialog.getWindow().setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY);
+        dialog.show();
     }
 
     private Button button(LinearLayout row, String text, View.OnClickListener action) {
@@ -314,7 +361,7 @@ public final class RecorderService extends AccessibilityService {
     }
 
     private void checkAutomaticCalibration() {
-        if (mode != Mode.IDLE || showingCalibration) return;
+        if (mode != Mode.IDLE || showingCalibration || sqmDialog != null) return;
         android.content.SharedPreferences settings = getSharedPreferences("settings", MODE_PRIVATE);
         String target = settings.getString("capture_game", "");
         if (target.isEmpty() || !target.equals(foregroundPackage)) {
@@ -663,6 +710,7 @@ public final class RecorderService extends AccessibilityService {
 
     @Override public void onInterrupt() { finish("Serviço interrompido."); }
     @Override public void onDestroy() {
+        if (sqmDialog != null) sqmDialog.dismiss();
         if (connected == this) {
             connected = null;
             foregroundPackage = "";

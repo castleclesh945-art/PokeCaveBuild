@@ -51,8 +51,7 @@ public final class ScreenCaptureService extends Service {
     static volatile String calibrationStatus = "";
     public static volatile String captureStatus = "Captura desligada";
     public static volatile long latestFrameAtMillis;
-    private final MinimapNavigationPipeline navigationPipeline =
-            new MinimapNavigationPipeline(new MinimapScaleCalibration(), 256, 256);
+    private MinimapNavigationPipeline navigationPipeline = newNavigationPipeline();
     private long lastMinimapAt;
     private boolean sceneTracking;
     private String loadedSqmProfile;
@@ -430,6 +429,70 @@ public final class ScreenCaptureService extends Service {
         if (service != null) service.navigationPipeline.stopDriving();
     }
 
+    private static MinimapNavigationPipeline newNavigationPipeline() {
+        return new MinimapNavigationPipeline(new MinimapScaleCalibration(), 256, 256);
+    }
+
+    static String[] namedSqmRoutes() {
+        ScreenCaptureService service = activeService;
+        if (service == null) return new String[0];
+        synchronized (service) {
+            File directory = service.namedSqmDirectory();
+            String[] names = directory == null ? null : directory.list((dir, name) -> name.endsWith(".sqm"));
+            if (names == null) return new String[0];
+            java.util.Arrays.sort(names, String.CASE_INSENSITIVE_ORDER);
+            for (int i = 0; i < names.length; i++) names[i] = names[i].substring(0, names[i].length() - 4);
+            return names;
+        }
+    }
+
+    static String saveNamedSqmRoute(String name) {
+        ScreenCaptureService service = activeService;
+        if (service == null) return "Ative a captura para salvar a rota SQM.";
+        name = name.trim();
+        if (name.isEmpty() || name.length() > 60 || name.contains("/") || name.contains("\\")
+                || name.chars().anyMatch(Character::isISOControl)) return "Digite um nome válido para a rota.";
+        synchronized (service) {
+            File directory = service.namedSqmDirectory();
+            if (directory == null) return "Selecione o jogo para salvar a rota SQM.";
+            if (!directory.isDirectory() && !directory.mkdirs()) return "Não foi possível criar a pasta de rotas.";
+            File destination = new File(directory, name + ".sqm");
+            if (destination.exists()) return "Já existe uma rota SQM com esse nome.";
+            try {
+                return service.writeSqmRoute(new AtomicFile(destination))
+                        ? "Rota SQM salva: " + name : "Trace pelo menos dois SQMs antes de salvar.";
+            } catch (IOException error) {
+                Log.w("BielScreenCapture", "Falha ao salvar rota SQM nomeada.", error);
+                return "Não foi possível salvar a rota SQM.";
+            }
+        }
+    }
+
+    static String openNamedSqmRoute(String name) {
+        ScreenCaptureService service = activeService;
+        if (service == null) return "Ative a captura para abrir a rota SQM.";
+        synchronized (service) {
+            File directory = service.namedSqmDirectory();
+            if (directory == null || !java.util.Arrays.asList(namedSqmRoutes()).contains(name))
+                return "Rota SQM indisponível nesta orientação.";
+            try {
+                service.loadSqmRoute(new AtomicFile(new File(directory, name + ".sqm")));
+                service.loadedSqmProfile = directory.getName();
+                service.saveSqmRoute();
+                return "Rota SQM aberta: " + name + ". Aguardando reconhecer a posição.";
+            } catch (IOException error) {
+                Log.w("BielScreenCapture", "Falha ao abrir rota SQM nomeada.", error);
+                return "Não foi possível abrir a rota SQM.";
+            }
+        }
+    }
+
+    private File namedSqmDirectory() {
+        String target = getSharedPreferences("settings", MODE_PRIVATE).getString("capture_game", "");
+        return target.isEmpty() || projection == null ? null
+                : new File(new File(getFilesDir(), "named-sqm"), sqmProfile(target));
+    }
+
     private String sqmProfile(String target) {
         return "sqm-v1-" + target.replaceAll("[^A-Za-z0-9_.]", "_")
                 + "-" + captureWidth + "x" + captureHeight + "-" + captureRotation;
@@ -442,35 +505,49 @@ public final class ScreenCaptureService extends Service {
         loadedSqmProfile = profile;
         AtomicFile file = new AtomicFile(new File(getFilesDir(), profile));
         if (!file.getBaseFile().exists()) return;
-        try (DataInputStream in = new DataInputStream(new BufferedInputStream(file.openRead()))) {
-            boolean savedScene = in.readBoolean();
-            navigationPipeline.readSavedRoute(in);
-            sceneTracking = savedScene;
-            rehearsalStatus = navigationPipeline.rehearsalStatus();
+        try {
+            loadSqmRoute(file);
         } catch (IOException error) {
             Log.w("BielScreenCapture", "Falha ao recuperar rota SQM salva.", error);
+        }
+    }
+
+    private void loadSqmRoute(AtomicFile file) throws IOException {
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(file.openRead()))) {
+            boolean savedScene = in.readBoolean();
+            MinimapNavigationPipeline restored = newNavigationPipeline();
+            restored.readSavedRoute(in);
+            navigationPipeline = restored;
+            sceneTracking = savedScene;
+            latestMinimap = null;
+            rehearsalStatus = restored.rehearsalStatus();
         }
     }
 
     private void saveSqmRoute() {
         String target = getSharedPreferences("settings", MODE_PRIVATE).getString("capture_game", "");
         if (target.isEmpty() || !target.equals(RecorderService.foregroundPackage)) return;
-        AtomicFile file = new AtomicFile(new File(getFilesDir(), sqmProfile(target)));
-        FileOutputStream stream = null;
         try {
-            stream = file.startWrite();
-            DataOutputStream out = new DataOutputStream(new BufferedOutputStream(stream));
-            out.writeBoolean(sceneTracking);
-            if (navigationPipeline.writeSavedRoute(out)) {
-                out.flush();
-                file.finishWrite(stream);
-            } else {
-                file.failWrite(stream);
-            }
+            writeSqmRoute(new AtomicFile(new File(getFilesDir(), sqmProfile(target))));
         } catch (IOException error) {
-            if (stream != null) file.failWrite(stream);
             Log.w("BielScreenCapture", "Falha ao salvar rota SQM.", error);
             rehearsalStatus = "Não foi possível salvar a rota SQM no aparelho.";
+        }
+    }
+
+    private boolean writeSqmRoute(AtomicFile file) throws IOException {
+        FileOutputStream stream = file.startWrite();
+        boolean saved = false;
+        try {
+            DataOutputStream out = new DataOutputStream(new BufferedOutputStream(stream));
+            out.writeBoolean(sceneTracking);
+            if (!navigationPipeline.writeSavedRoute(out)) return false;
+            out.flush();
+            file.finishWrite(stream);
+            saved = true;
+            return true;
+        } finally {
+            if (!saved) file.failWrite(stream);
         }
     }
 
