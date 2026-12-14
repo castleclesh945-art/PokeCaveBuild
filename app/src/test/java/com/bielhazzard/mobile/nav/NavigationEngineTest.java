@@ -650,7 +650,8 @@ public final class NavigationEngineTest {
         rehearsal.simulate(null);
         check(rehearsal.status().contains("Rota salva"), "simulation retains confirmed cells while position is lost");
         rehearsal.simulate(c);
-        check(rehearsal.status().contains("primeiro SQM"), "simulation starts only at the recorded origin");
+        check(rehearsal.status().contains("retorno"), "simulation begins with the known path back to the route");
+        rehearsal.simulate(c);
         rehearsal.simulate(a);
         rehearsal.observe(a, 1, 300);
         check(rehearsal.status().contains("leste"), "first instruction follows the walked grid");
@@ -719,8 +720,18 @@ public final class NavigationEngineTest {
         route.markStand(stand);
         route.observe(end, 1, 200);
         route.toggleRecording(end);
-        check(!route.startDriving(end) && route.startDriving(start),
-                "autonomous traversal starts only at the traced origin");
+        check(!route.startDriving(new AStarPlanner.Cell(0, 0)),
+                "the bot cannot enter the route through unseen terrain");
+        check(route.startDriving(end), "autonomous traversal can return from the last traced cell");
+        java.util.List<Integer> approach = new java.util.ArrayList<>();
+        route.drive(end, 1, 1, 10, approach::add);
+        route.drive(stand, 1, 2, 20, approach::add);
+        route.drive(start, 1, 3, 30, approach::add);
+        route.drive(start, 1, 4, 40, approach::add);
+        check(approach.equals(Arrays.asList(0, 3, 1)),
+                "the bot walks back north and west, then resumes the route east");
+        route.stopDriving();
+        check(route.startDriving(start), "the bot can also start on the first cell");
         java.util.List<Integer> commands = new java.util.ArrayList<>();
         route.drive(start, 1, 1, 300, commands::add);
         route.drive(start, 1, 1, 340, commands::add);

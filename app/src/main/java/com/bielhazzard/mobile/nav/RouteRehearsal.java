@@ -16,6 +16,7 @@ final class RouteRehearsal {
     private AStarPlanner.Cell lastDrivePosition;
     private long lastDriveProgressAt;
     private NavigationEngine engine;
+    private boolean returningToStart;
     private int segmentStart;
     private int nextStand;
     private String status = "";
@@ -41,19 +42,26 @@ final class RouteRehearsal {
     private void finishRecording() {
         recording = false;
         ready = trail.size() >= 2;
-        status = ready ? "Rota SQM pronta. Volte ao primeiro SQM para iniciar."
+        status = ready ? "Rota SQM pronta. Toque em Rodar SQM ou Simular."
                 : "Traçado incompleto. Percorra pelo menos dois SQMs com leitura válida.";
     }
 
-    private boolean canStart(AStarPlanner.Cell cell) {
+    private boolean prepareRun(AStarPlanner.Cell cell) {
         if (recording) finishRecording();
         if (!ready) {
             status = "Trace uma rota com pelo menos dois SQMs reconhecidos.";
         } else if (!inside(cell)) {
             status = "Rota salva. Aguardando posição válida em SQMs.";
-        } else if (!trail.get(0).equals(cell)) {
-            status = "Rota salva. Volte ao primeiro SQM para iniciar.";
         } else {
+            List<AStarPlanner.Cell> approach = AStarPlanner.findPath(traversed, cell, trail.get(0), 0);
+            if (approach.isEmpty()) {
+                status = "Rota registrada. Sem caminho conhecido da posição atual até a rota.";
+                return false;
+            }
+            segmentStart = nextStand = 0;
+            returningToStart = approach.size() > 1;
+            if (returningToStart) engine = new NavigationEngine(approach);
+            else startSegment();
             return true;
         }
         return false;
@@ -77,10 +85,9 @@ final class RouteRehearsal {
             status = "Simulação interrompida.";
             return;
         }
-        if (!canStart(cell)) return;
-        segmentStart = nextStand = 0;
-        startSegment();
-        status = "Simulação iniciada. Faça os movimentos indicados.";
+        if (!prepareRun(cell)) return;
+        status = returningToStart ? "Simulando retorno ao início da rota."
+                : "Simulação iniciada. Faça os movimentos indicados.";
     }
 
     void observe(AStarPlanner.Cell cell, double confidence, long nowMillis) {
@@ -115,13 +122,11 @@ final class RouteRehearsal {
     }
 
     boolean startDriving(AStarPlanner.Cell position) {
-        if (driving || !canStart(position)) return false;
-        segmentStart = nextStand = 0;
-        startSegment();
+        if (driving || !prepareRun(position)) return false;
         driving = true;
         lastDrivePosition = position;
         lastDriveProgressAt = -1;
-        status = "Navegando pelos SQMs observados.";
+        status = returningToStart ? "Voltando ao início da rota." : "Navegando pelos SQMs observados.";
         return true;
     }
 
@@ -170,6 +175,12 @@ final class RouteRehearsal {
     }
 
     private void advanceSegment() {
+        if (returningToStart) {
+            returningToStart = false;
+            startSegment();
+            status = "Início alcançado. Seguindo a rota.";
+            return;
+        }
         int end = segmentEnd();
         boolean stand = nextStand < stands.size();
         engine = null;
@@ -205,7 +216,7 @@ final class RouteRehearsal {
         trail.clear();
         stands.clear();
         traversed.clear();
-        recording = ready = driving = false;
+        recording = ready = driving = returningToStart = false;
         engine = null;
         status = "";
     }
