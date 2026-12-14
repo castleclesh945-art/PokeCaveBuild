@@ -654,6 +654,21 @@ public final class NavigationEngineTest {
         rehearsal.observe(b, 1, 100);
         rehearsal.markStand(b);
         rehearsal.observe(c, 1, 200);
+        try {
+            java.io.ByteArrayOutputStream saved = new java.io.ByteArrayOutputStream();
+            check(rehearsal.writeTrace(new java.io.DataOutputStream(saved)),
+                    "a route checkpoint can save a marked Stand during tracing");
+            RouteRehearsal restored = new RouteRehearsal(8, 8);
+            restored.readTrace(new java.io.DataInputStream(
+                    new java.io.ByteArrayInputStream(saved.toByteArray())));
+            restored.simulate(a);
+            restored.observe(a, 1, 210);
+            restored.observe(b, 1, 230);
+            check(restored.status().contains("Stand alcançado"),
+                    "reopening restores the Stand at the same SQM");
+        } catch (java.io.IOException error) {
+            throw new AssertionError("Saved Stand round trip failed", error);
+        }
         rehearsal.observe(null, 0, 250);
         check(rehearsal.status().contains("pausado"), "a missing frame pauses the trace");
         rehearsal.simulate(null);
@@ -870,6 +885,23 @@ public final class NavigationEngineTest {
             pipeline.updateRehearsal(frame, frame / 1_000_000L);
         }
         pipeline.rehearse("trace", frame);
+        try {
+            java.io.ByteArrayOutputStream saved = new java.io.ByteArrayOutputStream();
+            check(pipeline.writeSavedRoute(new java.io.DataOutputStream(saved)),
+                    "the traced SQM route can be saved with its calibration and landmarks");
+            MinimapNavigationPipeline reopened =
+                    new MinimapNavigationPipeline(new MinimapScaleCalibration(), 16, 16);
+            reopened.readSavedRoute(new java.io.DataInputStream(
+                    new java.io.ByteArrayInputStream(saved.toByteArray())));
+            check(!reopened.startDriving(frame), "a saved route cannot drive before visual localization");
+            reopened.acceptFrame(origin, frame);
+            reopened.acceptFrame(origin, frame + 80_000_000L);
+            check(reopened.acceptFrame(origin, frame + 160_000_000L).accepted
+                            && reopened.startDriving(frame + 160_000_000L),
+                    "the reopened route resumes after two fresh landmark matches");
+        } catch (java.io.IOException error) {
+            throw new AssertionError("Saved route round trip failed", error);
+        }
         pipeline.acceptFrame(east, frame += 80_000_000L);
         pipeline.acceptFrame(origin, frame += 80_000_000L);
         check(pipeline.startDriving(frame), "captured pixels trace a route and localize its origin");

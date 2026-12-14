@@ -23,6 +23,14 @@ import android.util.Log;
 import android.view.WindowManager;
 
 import java.nio.ByteBuffer;
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import android.util.AtomicFile;
 import com.bielhazzard.mobile.nav.MinimapRegion;
 import com.bielhazzard.mobile.nav.MinimapNavigationPipeline;
 import com.bielhazzard.mobile.nav.MinimapScaleCalibration;
@@ -47,6 +55,7 @@ public final class ScreenCaptureService extends Service {
             new MinimapNavigationPipeline(new MinimapScaleCalibration(), 256, 256);
     private long lastMinimapAt;
     private boolean sceneTracking;
+    private String loadedSqmProfile;
     private HandlerThread worker;
     private Handler handler;
     private MediaProjection projection;
@@ -109,6 +118,7 @@ public final class ScreenCaptureService extends Service {
             if (data == null) throw new IllegalStateException("Dados da autorização de captura ausentes.");
             MediaProjectionManager manager = (MediaProjectionManager)getSystemService(Context.MEDIA_PROJECTION_SERVICE);
             sceneTracking = false;
+            loadedSqmProfile = null;
             projection = manager.getMediaProjection(resultCode, data);
             if (projection == null) throw new IllegalStateException("Permissão de captura não concedida.");
             projectionCallback = new MediaProjection.Callback() {
@@ -183,11 +193,13 @@ public final class ScreenCaptureService extends Service {
             String target = getSharedPreferences("settings", MODE_PRIVATE).getString("capture_game", "");
             if (!target.isEmpty() && !target.equals(RecorderService.foregroundPackage)) {
                 if (latestFrame != null || calibrationQueued) invalidateFrames();
+                loadedSqmProfile = null;
                 captureStatus = "Aguardando o jogo selecionado.";
                 return;
             }
             long sampledAt = System.nanoTime();
             if (lastMinimapAt != 0 && sampledAt - lastMinimapAt < MIN_MINIMAP_INTERVAL_NANOS) return;
+            restoreSqmRoute(target);
             Frame frame = convert(image, sampledAt);
             if (frame == null) {
                 invalidateFrames();
@@ -383,6 +395,7 @@ public final class ScreenCaptureService extends Service {
         synchronized (service) {
             if (service.projection == null) return "Ative a captura visual primeiro.";
             rehearsalStatus = service.navigationPipeline.rehearse(action, System.nanoTime());
+            service.saveSqmRoute();
             return rehearsalStatus;
         }
     }
@@ -396,6 +409,7 @@ public final class ScreenCaptureService extends Service {
         synchronized (service) {
             boolean started = service.navigationPipeline.startDriving(System.nanoTime());
             rehearsalStatus = service.navigationPipeline.rehearsalStatus();
+            if (started) service.saveSqmRoute();
             return started;
         }
     }
@@ -414,6 +428,50 @@ public final class ScreenCaptureService extends Service {
     static void stopDriving() {
         ScreenCaptureService service = activeService;
         if (service != null) service.navigationPipeline.stopDriving();
+    }
+
+    private String sqmProfile(String target) {
+        return "sqm-v1-" + target.replaceAll("[^A-Za-z0-9_.]", "_")
+                + "-" + captureWidth + "x" + captureHeight + "-" + captureRotation;
+    }
+
+    private void restoreSqmRoute(String target) {
+        if (target.isEmpty()) return;
+        String profile = sqmProfile(target);
+        if (profile.equals(loadedSqmProfile)) return;
+        loadedSqmProfile = profile;
+        AtomicFile file = new AtomicFile(new File(getFilesDir(), profile));
+        if (!file.getBaseFile().exists()) return;
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(file.openRead()))) {
+            boolean savedScene = in.readBoolean();
+            navigationPipeline.readSavedRoute(in);
+            sceneTracking = savedScene;
+            rehearsalStatus = navigationPipeline.rehearsalStatus();
+        } catch (IOException error) {
+            Log.w("BielScreenCapture", "Falha ao recuperar rota SQM salva.", error);
+        }
+    }
+
+    private void saveSqmRoute() {
+        String target = getSharedPreferences("settings", MODE_PRIVATE).getString("capture_game", "");
+        if (target.isEmpty() || !target.equals(RecorderService.foregroundPackage)) return;
+        AtomicFile file = new AtomicFile(new File(getFilesDir(), sqmProfile(target)));
+        FileOutputStream stream = null;
+        try {
+            stream = file.startWrite();
+            DataOutputStream out = new DataOutputStream(new BufferedOutputStream(stream));
+            out.writeBoolean(sceneTracking);
+            if (navigationPipeline.writeSavedRoute(out)) {
+                out.flush();
+                file.finishWrite(stream);
+            } else {
+                file.failWrite(stream);
+            }
+        } catch (IOException error) {
+            if (stream != null) file.failWrite(stream);
+            Log.w("BielScreenCapture", "Falha ao salvar rota SQM.", error);
+            rehearsalStatus = "Não foi possível salvar a rota SQM no aparelho.";
+        }
     }
 
     private void updateMinimap(Frame frame) {

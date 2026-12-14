@@ -71,6 +71,8 @@ public final class MinimapPositionTracker {
         if (lastTimestampNanos != 0) continuityLost = true;
     }
 
+    void requireLandmark() { continuityLost = true; }
+
     public void reset() {
         continuityLost = false;
         playerPixelX = playerPixelY = 0;

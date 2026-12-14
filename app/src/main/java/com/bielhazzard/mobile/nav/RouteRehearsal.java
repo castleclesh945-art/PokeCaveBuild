@@ -242,6 +242,49 @@ final class RouteRehearsal {
         status = "Traçando rota SQM: " + trail.size() + " posições. Toque em Traçar para concluir.";
     }
 
+    boolean writeTrace(java.io.DataOutput out) throws java.io.IOException {
+        if (trail.size() < 2) return false;
+        out.writeInt(trail.size());
+        for (AStarPlanner.Cell cell : trail) {
+            out.writeInt(cell.x);
+            out.writeInt(cell.y);
+        }
+        out.writeInt(stands.size());
+        for (int stand : stands) out.writeInt(stand);
+        return true;
+    }
+
+    void readTrace(java.io.DataInput in) throws java.io.IOException {
+        int count = in.readInt();
+        if (count < 2 || count > MAX_CELLS) throw new java.io.IOException("Invalid route length");
+        List<AStarPlanner.Cell> cells = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            AStarPlanner.Cell cell = new AStarPlanner.Cell(in.readInt(), in.readInt());
+            if (!inside(cell)) throw new java.io.IOException("Invalid route cell");
+            if (i > 0) {
+                AStarPlanner.Cell previous = cells.get(i - 1);
+                if (Math.abs(previous.x - cell.x) + Math.abs(previous.y - cell.y) != 1)
+                    throw new java.io.IOException("Non-adjacent route cells");
+            }
+            cells.add(cell);
+        }
+        int standCount = in.readInt();
+        if (standCount < 0 || standCount >= count) throw new java.io.IOException("Invalid stand count");
+        List<Integer> savedStands = new ArrayList<>();
+        int previous = 0;
+        for (int i = 0; i < standCount; i++) {
+            int stand = in.readInt();
+            if (stand <= previous || stand >= count) throw new java.io.IOException("Invalid stand");
+            savedStands.add(stand);
+            previous = stand;
+        }
+        reset();
+        for (AStarPlanner.Cell cell : cells) append(cell);
+        stands.addAll(savedStands);
+        ready = true;
+        status = "Rota SQM recuperada. Aguardando referência visual.";
+    }
+
     String status() { return status; }
 
     void reset() {

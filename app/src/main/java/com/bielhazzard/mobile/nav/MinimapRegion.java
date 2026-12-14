@@ -128,7 +128,7 @@ public final class MinimapRegion {
         Crop snapshot() {
             return new Crop(grayscale.clone(), width, height, left, top, stride);
         }
-        private Crop(byte[] grayscale, int width, int height, int left, int top, int stride) {
+        Crop(byte[] grayscale, int width, int height, int left, int top, int stride) {
             this.grayscale = grayscale; this.width = width; this.height = height;
             this.left = left; this.top = top;
             this.stride = stride;
