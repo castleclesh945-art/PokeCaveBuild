@@ -3,6 +3,7 @@ from tkinter import ttk, messagebox, filedialog, simpledialog
 import json, threading, time, os, sys
 from navigation import TileMap
 from movement_trace import DIRECTIONS, confirmed_holds, load_holds
+from route_recovery import nearest_checkpoint, confirmed_path, confirmed_transition
 from action_window import ActionWindow
 
 try:
@@ -490,7 +491,17 @@ class App:
   if last is not None and last!=direction and self.auto_save.get():
    self.append_waypoint(previous)
   self.record_direction=direction
-  self.record_steps=getattr(self,'record_steps',0)+distance
+  # Count only adjacent image-confirmed displacement, not input attempts.
+  if confirmed_transition(previous,current):
+   self.record_total_steps=getattr(self,'record_total_steps',0)+1
+   self.confirmed_since_stand=getattr(self,'confirmed_since_stand',0)+1
+   if self.confirmed_since_stand>=4:
+    self.append_waypoint(current)
+    self.route.append({'type':'stand','position':list(current),'wait':0})
+    self.confirmed_since_stand=0
+    self.render()
+    return
+   self.record_steps=getattr(self,'record_steps',0)+1
   if self.record_steps>=max(1,self.interval.get()):
    self.append_waypoint(current)
    self.record_steps=0
@@ -535,7 +546,7 @@ class App:
    self.finish_record()
    return
   if not self.target:messagebox.showinfo('Selecione o game','Selecione a janela do game antes de gravar.');return
-  self.record_steps=0;self.record_total_steps=0;self.record_direction=None
+  self.record_steps=0;self.record_total_steps=0;self.confirmed_since_stand=0;self.record_direction=None
   self.record_uncertain=None
   self.motion_events=[]
   self.motion_positions=[]
@@ -579,7 +590,7 @@ class App:
     self.record_step(previous,current,scene)
     tracker.anchor(current,scene)
     self.motion_positions.append((started,current))
-    self.record_total_steps+=max(map(abs,delta))
+    # record_step counted confirmed adjacent movement.
   except Exception as e:
    problem=str(e)
   if problem is None:
@@ -641,6 +652,7 @@ class App:
   self.tilemap.edges.setdefault(p,set())
   self.remember_tile(p,scene)
   self.route.append({'type':'stand','position':list(p),'wait':wait})
+  if self.recording:self.confirmed_since_stand=0
   self.render();self.status.set(f'Stand registrado no SQM {p}.')
  def capture_motion_key(self,key,pressed):
   name=(getattr(key,'name',None) or getattr(key,'char',None) or '').lower()
