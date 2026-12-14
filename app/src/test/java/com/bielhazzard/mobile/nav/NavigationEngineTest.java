@@ -711,6 +711,17 @@ public final class NavigationEngineTest {
                 interrupted.updateWithFeedback(map, blocked, 1, 1_780_000_000L, 3780).nextCell),
                 "movement confirmed after a gap still advances immediately");
 
+        NavigationEngine slowCapture = new NavigationEngine(route());
+        slowCapture.updateWithFeedback(map, start, 1, 1_000_000_000L, 3000);
+        slowCapture.stepDispatched(start, blocked, 1_000_000_000L, 3000);
+        check(!slowCapture.updateWithFeedback(map, start, 1, 1_600_000_000L, 3600).mayMove(),
+                "the first delayed frame alone cannot classify a failed step");
+        NavigationEngine.Decision slowDetour =
+                slowCapture.updateWithFeedback(map, start, 1, 2_200_000_000L, 4200);
+        check(slowDetour.mayMove() && !blocked.equals(slowDetour.nextCell),
+                "repeated fresh stationary frames trigger a detour even at low capture rates");
+        map.clearTemporary(blocked.x, blocked.y);
+
         NavigationEngine direct = new NavigationEngine(route());
         direct.updateWithFeedback(map, start, 1, 20, 3000);
         direct.stepDispatched(start, blocked, 20, 3000);
@@ -770,6 +781,16 @@ public final class NavigationEngineTest {
         check(!route.drive(end, 1, 4, 540, commands::add) && route.status().contains("concluída"),
                 "observed arrival completes the route without additional taps");
         check(route.startDriving(start), "a completed trace can be started again");
+        java.util.List<Integer> standRecovery = new java.util.ArrayList<>();
+        route.drive(start, 1, 1, 10, standRecovery::add);
+        route.drive(stand, 1, 2, 20, standRecovery::add);
+        route.drive(stand, 1, 3, 30, standRecovery::add);
+        route.drive(new AStarPlanner.Cell(4, 2), 1, 4, 40, standRecovery::add);
+        route.drive(stand, 1, 5, 50, standRecovery::add);
+        check(standRecovery.equals(Arrays.asList(1, 2, 3, 2)),
+                "after a displacement the bot returns west to the last Stand and resumes south");
+        route.stopDriving();
+        check(route.startDriving(start), "a stopped trace can be started again");
         route.drive(start, 1, 10, 600, commands::add);
         int dispatched = commands.size();
         check(route.drive(null, 0, 11, 12599, commands::add),

@@ -42,6 +42,7 @@ public final class NavigationEngine {
     private long dispatchedAtMillis;
     private long lastFeedbackFrame = Long.MIN_VALUE;
     private boolean feedbackInterrupted;
+    private boolean receivedStationaryFeedback;
     private boolean returningToStand;
 
     /**
@@ -59,6 +60,7 @@ public final class NavigationEngine {
         dispatchedTo = to;
         dispatchedAtMillis = nowMillis;
         feedbackInterrupted = false;
+        receivedStationaryFeedback = false;
     }
 
     /**
@@ -87,10 +89,12 @@ public final class NavigationEngine {
                 return update(map, null, confidence, nowMillis);
             }
             if (observedPosition.equals(dispatchedFrom)) {
-                if (feedbackInterrupted || frameNanos - previousFrame > MAX_FEEDBACK_GAP_NANOS) {
+                if (feedbackInterrupted || (!receivedStationaryFeedback
+                        && frameNanos - previousFrame > MAX_FEEDBACK_GAP_NANOS)) {
                     dispatchedAtMillis = nowMillis;
                     feedbackInterrupted = false;
                 }
+                receivedStationaryFeedback = true;
                 if (nowMillis - dispatchedAtMillis < 450) {
                     return new Decision(State.WAITING_FOR_STEP, null, "Aguardando deslocamento do personagem.");
                 }
