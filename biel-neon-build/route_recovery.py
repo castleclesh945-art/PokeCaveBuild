@@ -66,3 +66,25 @@ def confirmed_transition(previous, current):
         return False
     a, b = tuple(previous), tuple(current)
     return len(a) == len(b) == 2 and max(abs(x-y) for x, y in zip(a, b)) == 1
+
+
+def confirmed_path(tilemap, origin, destination, *, now=None):
+    """Return a path using observed edges only; never invent unknown shortcuts."""
+    origin, destination = tuple(origin), tuple(destination)
+    if now is None:
+        now = time.monotonic()
+    queue = deque([origin])
+    parent = {origin: None}
+    while queue:
+        point = queue.popleft()
+        if point == destination:
+            path = []
+            while point is not None:
+                path.append(point)
+                point = parent[point]
+            return path[::-1]
+        for neighbor in sorted(tilemap.edges.get(point, ())):
+            if neighbor not in parent and tilemap.blocked.get((point, neighbor), 0) <= now:
+                parent[neighbor] = point
+                queue.append(neighbor)
+    return None
