@@ -22,12 +22,16 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.bielhazzard.mobile.nav.MinimapMotionEstimator;
+import com.bielhazzard.mobile.nav.RecordedRouteRecovery;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.HashSet;
 
 public final class RecorderService extends AccessibilityService {
     static RecorderService connected;
     static volatile String foregroundPackage = "";
-    private enum Mode { IDLE, RECORDING, PLAYING, BINDING, DRIVING, CALIBRATING }
+    private enum Mode { IDLE, RECORDING, PLAYING, RECOVERING, BINDING, DRIVING, CALIBRATING }
     private static final int TOUCH_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -44,12 +48,13 @@ public final class RecorderService extends AccessibilityService {
     private final Runnable captureMonitor = new Runnable() {
         @Override public void run() {
             if (controls == null || status == null) return;
-            if (mode == Mode.PLAYING
+            if ((mode == Mode.PLAYING || mode == Mode.RECOVERING)
                     && (!inTarget(route) || !layoutMatches(route))) {
                 finish("Reprodução interrompida: o jogo saiu da tela ou mudou de orientação.");
                 return;
             }
             if (mode == Mode.IDLE) foregroundPackage = foreground();
+            if (mode == Mode.RECORDING) observeRecordedPosition();
             checkAutomaticCalibration();
             renderStatus();
             main.postDelayed(this, 250);
@@ -68,6 +73,19 @@ public final class RecorderService extends AccessibilityService {
     private long startedAt, previousAt;
     private int epoch, cursor;
     private boolean finger, sending;
+    // Coordinate readings are accepted only after two distinct, fresh visual frames.
+    private static final int UNKNOWN_SQM = Integer.MIN_VALUE;
+    private long recordFrameNanos, recordConfirmedAt;
+    private int visualCandidateX = UNKNOWN_SQM, visualCandidateY = UNKNOWN_SQM, candidateCount;
+    private int recordedX = UNKNOWN_SQM, recordedY = UNKNOWN_SQM, recordedMoves, movesSinceStand;
+    private int pendingGestureIndex = -1;
+    private boolean recordedPositionReliable, pendingAutomaticStand;
+    private int pendingStandX, pendingStandY;
+    private int recoveryIndex = -1, recoveryTries;
+    private RecordedRouteRecovery.Cell recoveryLast;
+    private long recoveryCommandAt;
+    private final Set<String> recoveryBlockedEdges = new HashSet<>();
+
 
     @Override public void onServiceConnected() {
         windows = (WindowManager) getSystemService(WINDOW_SERVICE);
@@ -484,6 +502,11 @@ public final class RecorderService extends AccessibilityService {
         }
         Point size = displaySize();
         draft = new Route(target, size.x, size.y, rotation());
+        recordFrameNanos = recordConfirmedAt = 0L;
+        visualCandidateX = visualCandidateY = recordedX = recordedY = UNKNOWN_SQM;
+        candidateCount = recordedMoves = movesSinceStand = 0;
+        recordedPositionReliable = pendingAutomaticStand = false;
+        pendingGestureIndex = -1;
         draftName = nextName;
         nextName = "";
         previousAt = SystemClock.uptimeMillis();
@@ -561,6 +584,7 @@ public final class RecorderService extends AccessibilityService {
             }
             inject(step, run, () -> {
                 draft.steps.add(step);
+                pendingGestureIndex = draft.steps.size() - 1;
                 previousAt = SystemClock.uptimeMillis();
                 sending = false;
                 if (draft.steps.size() >= Route.LIMIT) {
@@ -569,7 +593,8 @@ public final class RecorderService extends AccessibilityService {
                 }
                 captureParams.flags = TOUCH_FLAGS;
                 windows.updateViewLayout(capture, captureParams);
-                label(draft.steps.size() + " passos gravados.");
+                if (pendingAutomaticStand) flushAutomaticStand();
+                label(draft.steps.size() + " ações; " + recordedMoves + " SQMs confirmados.");
             });
         }, 48);
     }
@@ -577,10 +602,110 @@ public final class RecorderService extends AccessibilityService {
     private void markStand() {
         if (mode != Mode.RECORDING || sending || finger || !inTarget(draft)) return;
         if (draft.steps.size() >= Route.LIMIT) return;
+        if (!appendRecordedStand(false))
+            label("Stand não marcado: calibre a captura e aguarde uma posição SQM visual estável.");
+    }
+
+    /**
+     * Share the calibrated visual tracker used by Traçar SQM with classic Gravar.
+     * Do not turn clicks, injected gestures, or missing frames into fake SQM steps.
+     */
+    private void observeRecordedPosition() {
+        if (mode != Mode.RECORDING || draft == null) return;
+        ScreenCaptureService.MinimapSnapshot snapshot = ScreenCaptureService.latestMinimap;
+        if (!captureIsFresh() || snapshot == null || !snapshotIsFresh(snapshot.timestampNanos)
+                || !snapshot.update.accepted || snapshot.update.confidence < 0.90) {
+            recordConfirmedAt = 0L;
+            candidateCount = 0;
+            return;
+        }
+        if (snapshot.timestampNanos <= recordFrameNanos) return;
+        recordFrameNanos = snapshot.timestampNanos;
+        int x = snapshot.update.playerX, y = snapshot.update.playerY;
+        if (x != visualCandidateX || y != visualCandidateY) {
+            visualCandidateX = x;
+            visualCandidateY = y;
+            candidateCount = 1;
+            return;
+        }
+        if (++candidateCount < 2) return;
+        long now = SystemClock.elapsedRealtime();
+        if (recordedX == UNKNOWN_SQM) {
+            recordedX = x;
+            recordedY = y;
+            recordedPositionReliable = true;
+            recordConfirmedAt = now;
+            draft.setOrigin(x, y);
+            return;
+        }
+        if (recordedX == x && recordedY == y) {
+            recordedPositionReliable = true;
+            recordConfirmedAt = now;
+            if (pendingAutomaticStand && !finger && !sending) flushAutomaticStand();
+            return;
+        }
+        RecordedRouteRecovery.Cell before = new RecordedRouteRecovery.Cell(recordedX, recordedY);
+        RecordedRouteRecovery.Cell after = new RecordedRouteRecovery.Cell(x, y);
+        if (!RecordedRouteRecovery.adjacent(before, after)) {
+            // A frame gap is not proof the character walked through intervening tiles.
+            recordedX = x;
+            recordedY = y;
+            recordedPositionReliable = false;
+            recordConfirmedAt = 0L;
+            pendingGestureIndex = -1;
+            label("Salto na leitura X/Y: aguardando estabilizar a posição, sem contar SQMs.");
+            return;
+        }
+        if (!recordedPositionReliable) {
+            recordedPositionReliable = true;
+            recordConfirmedAt = now;
+            recordedX = x;
+            recordedY = y;
+            return;
+        }
+        draft.confirmEdge(recordedX, recordedY, x, y);
+        recordedX = x;
+        recordedY = y;
+        recordConfirmedAt = now;
+        recordedMoves++;
+        movesSinceStand++;
+        if (pendingGestureIndex >= 0 && pendingGestureIndex < draft.steps.size()) {
+            Route.Step action = draft.steps.get(pendingGestureIndex);
+            if (action.duration != 0) action.atSqm(x, y, false);
+            pendingGestureIndex = -1;
+        }
+        if (movesSinceStand >= 4) {
+            pendingStandX = x;
+            pendingStandY = y;
+            pendingAutomaticStand = true;
+            if (!finger && !sending) flushAutomaticStand();
+        }
+    }
+
+    private void flushAutomaticStand() {
+        if (!pendingAutomaticStand || mode != Mode.RECORDING || draft == null) return;
+        if (recordedX != pendingStandX || recordedY != pendingStandY
+                || !recordedPositionReliable || !captureIsFresh()) return;
+        if (appendRecordedStand(true)) pendingAutomaticStand = false;
+    }
+
+    private boolean appendRecordedStand(boolean automatic) {
+        if (draft == null || draft.steps.size() >= Route.LIMIT
+                || recordedX == UNKNOWN_SQM || !recordedPositionReliable
+                || recordConfirmedAt == 0L
+                || SystemClock.elapsedRealtime() - recordConfirmedAt > 1500L
+                || !ScreenCaptureService.confirmRecordedStand(recordedX, recordedY))
+            return false;
         long now = SystemClock.uptimeMillis();
-        draft.steps.add(new Route.Step(Math.min(120000L, now - previousAt), 0, new float[0]));
-        previousAt = now;
-        label("Stand marcado.");
+        long wait = automatic ? 0L : Math.max(0L, Math.min(120000L, now - previousAt));
+        draft.steps.add(new Route.Step(wait, 0, new float[0])
+                .atSqm(recordedX, recordedY, automatic));
+        if (!automatic) previousAt = now;
+        movesSinceStand = 0;
+        label((automatic ? "Stand SQM automático" : "Stand SQM manual")
+                + " registrado: X=" + recordedX + " Y=" + recordedY
+                + ", gesto " + draft.steps.size() + ".");
+        return true;
     }
 
     private boolean captureIsFresh() {
