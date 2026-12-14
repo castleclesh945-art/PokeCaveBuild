@@ -7,7 +7,7 @@ on:
       - "biel-neon-build/**"
       - ".github/workflows/biel-hazzard-neon.yml"
 permissions:
-  contents: read
+  contents: write
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -42,3 +42,23 @@ jobs:
           name: ${{ hashFiles('biel-neon-build/biel_interface.webp') != '' && 'Biel-Hazzard-Neon-Windows' || 'Biel-Hazzard-Preview-Windows' }}
           path: biel-neon-build/dist/Biel Hazzard*.exe
           if-no-files-found: error
+      - name: Publish Windows EXE for direct download
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = Get-ChildItem "biel-neon-build/dist/*.exe" | Select-Object -First 1 -ExpandProperty FullName
+          $temp = Join-Path $env:RUNNER_TEMP "Biel-Hazzard-Windows.exe"
+          Copy-Item $exe $temp
+          $branch = "downloads/windows-$($env:GITHUB_SHA.Substring(0,7))"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan "$branch"
+          git rm -rf . | Out-Null
+          git clean -fdx | Out-Null
+          Copy-Item $temp "Biel-Hazzard-Windows.exe"
+          $hash = (Get-FileHash "Biel-Hazzard-Windows.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Biel-Hazzard-Windows.exe" | Set-Content SHA256SUMS.txt
+          git add Biel-Hazzard-Windows.exe SHA256SUMS.txt
+          git commit -m "release(windows): EXE from $env:GITHUB_SHA"
+          git push origin "HEAD:refs/heads/$branch"
+          "EXE_URL=https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$branch/Biel-Hazzard-Windows.exe" | Out-File -Append -FilePath $env:GITHUB_STEP_SUMMARY
