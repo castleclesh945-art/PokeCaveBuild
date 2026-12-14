@@ -845,119 +845,178 @@ class App:
     if not self.target.isActive:self.target.activate()
     if self.target.isActive:pyautogui.press('escape',_pause=False)
  def play(self):
+  """Run indexed actions. A recovery retargets both position and action cursor."""
   tracker=self.tracker
+  directions={(1,0):'right',(-1,0):'left',(0,1):'down',(0,-1):'up',
+              (-1,-1):'home',(1,-1):'pageup',(-1,1):'end',(1,1):'pagedown'}
+  native=getattr(self,'run_native',False)
+  holds=getattr(self,'route_holds',{})
+  index=0
+  recovery=None
+  next_move_at=0.0
+  remaining=None
+  attempted_native=False
+  retry_until=None
+  failures={}
+  def announce(message):
+   self.root.after(0,lambda m=message:self.status.set(m))
+  def checkpoint_from(position,progress):
+   found=nearest_checkpoint(self.tilemap,position,self.route,progress)
+   if found is None:
+    raise RuntimeError('Sem Stand alcançável por arestas SQM confirmadas.')
+   target,path=found
+   announce(f'Gravação pausada: voltando ao Stand {target+1} por {len(path)-1} SQMs.')
+   return target,tuple(self.route[target]['position'])
   try:
-   actions=self.route
-   next_move_at=0.0
-   if self.run_correct:
-    entry=self.tilemap.route_entry(tracker.pos,(action['position'] for action in self.route))
-    if entry is not None:
-     if entry+1<len(self.route) or self.run_repeat or tuple(tracker.pos)!=tuple(self.route[entry]['position']):
-      actions=self.route[entry:]
-      self.root.after(0,lambda i=entry:self.status.set(f'Retomando no ponto {i+1} da rota.'))
-     else:
-      self.root.after(0,lambda:self.status.set('No último ponto. Voltando ao início para executar a rota.'))
-   native=getattr(self,'run_native',False)
-   holds=getattr(self,'route_holds',{})
+   if self.run_correct and self.route and tuple(tracker.pos)!=tuple(self.route[0]['position']):
+    recovery=checkpoint_from(tuple(tracker.pos),index)
    while not self.stop_event.is_set():
-    for action in (self.native_waypoints(actions) if native or holds else actions):
-     goal=tuple(action['position'])
-     self.route_goal=goal
-     remaining=float(action.get('wait',0)) if action['type']=='stand' else 0
-     failures={};retry_until=None
+    if not self.pause_event.is_set() or not self.lure_hold.is_set():
+     retry_until=None
+     self.stop_event.wait(.1)
+     continue
+    if recovery is None and index>=len(self.route):
+     if not self.run_repeat:break
+     index=0
+     remaining=None
      attempted_native=False
-     while not self.stop_event.is_set():
-      if not self.pause_event.is_set() or not self.lure_hold.is_set():
-       retry_until=None
-       self.stop_event.wait(.1);continue
-      remaining_delay=next_move_at-time.monotonic()
-      if remaining_delay>0:
-       if self.stop_event.wait(remaining_delay):break
-       continue
-      before=None
-      if self.window_ready():
-       try:before=tracker.crop()
-       except Exception:pass
-      if before is None or not tracker.confirm_stationary(before):
-       if not self.recover_location():
-        if self.stop_event.is_set():break
-        raise RuntimeError('Localização inconclusiva. Destino pendente: '+str(goal))
-       failures.clear();retry_until=None
-       continue
-      p=tuple(tracker.pos)
-      if p==goal:
-       if remaining<=0:
-        self.root.after(0,lambda g=goal:self.status.set('Destino alcançado: '+str(g)))
-        break
-       tick=min(.1,remaining)
-       if not self.stop_event.wait(tick) and self.pause_event.is_set() and self.lure_hold.is_set():
-        remaining-=tick
-       continue
-      path=self.tilemap.path(p,goal)
-      if path and len(path)>1:
-       distance=sum(abs(a-b) for a,b in zip(p,goal))
-       hold=holds.get((p,goal))
-       minimum=1 if hold is not None else 2
-       if (native or hold is not None) and not attempted_native and minimum<=distance<=8 and len(path)==distance+1 and (p[0]==goal[0] or p[1]==goal[1]):
-        if all(end in self.tilemap.edges.get(start,()) for start,end in zip(path,path[1:])):
-         if self.stop_event.is_set() or not self.pause_event.is_set() or not self.lure_hold.is_set():continue
-         attempted_native=True
-         self.walk_native_segment(p,goal,before,hold=hold)
-         next_move_at=time.monotonic()+self.run_delay
-         continue
-       n=path[1]
-       retry_until=None
-      else:
-       if retry_until is None:
-        retry_until=time.monotonic()+20
-        self.root.after(0,lambda g=goal:self.status.set('Caminho bloqueado. Aguardando passagem para '+str(g)))
-       if time.monotonic()>=retry_until:raise RuntimeError('Sem passagem pela rota até '+str(goal))
-       self.stop_event.wait(.5);continue
-      delta=(n[0]-p[0],n[1]-p[1])
-      direction={(1,0):'right',(-1,0):'left',(0,1):'down',(0,-1):'up',(-1,-1):'home',(1,-1):'pageup',(-1,1):'end',(1,1):'pagedown'}[delta]
-      if self.stop_event.is_set() or not self.pause_event.is_set() or not self.lure_hold.is_set():continue
-      if not self.window_ready():continue
-      sent_in_background=not self.target.isActive
-      self.send_step(direction)
+     continue
+    goal=recovery[1] if recovery else tuple(self.route[index]['position'])
+    self.route_goal=goal
+    if recovery is None and remaining is None:
+     action=self.route[index]
+     remaining=float(action.get('wait',0)) if action['type']=='stand' else 0.0
+     attempted_native=False
+    if next_move_at>time.monotonic():
+     self.stop_event.wait(min(.1,next_move_at-time.monotonic()))
+     continue
+    if not self.window_ready():
+     self.stop_event.wait(.1)
+     continue
+    try:before=tracker.crop()
+    except Exception:before=None
+    if before is None or not tracker.confirm_stationary(before):
+     if not self.recover_location():
+      if self.stop_event.is_set():break
+      raise RuntimeError('Posição visual perdida. Comandos interrompidos.')
+     if recovery is None and self.run_correct:
+      recovery=checkpoint_from(tuple(tracker.pos),index)
+      remaining=None
+     failures.clear()
+     retry_until=None
+     continue
+    p=tuple(tracker.pos)
+    if p==goal:
+     if recovery is not None:
+      checkpoint_index=recovery[0]
+      # Only a fresh, stationary visual position can unlock the saved cursor.
+      index=checkpoint_index+1
+      recovery=None
+      remaining=None
+      attempted_native=False
       next_move_at=time.monotonic()+self.run_delay
-      try:actual,after=self.verify_move(before)
-      except Exception:actual,after=None,None
-      if actual==(0,0) and sent_in_background and not self.stop_event.is_set() and self.pause_event.is_set() and self.lure_hold.is_set():
-       try:self.target.activate()
-       except Exception:pass
-       if self.target.isActive:
-        try:
-         retry_frame=tracker.crop()
-         if tracker.confirm_stationary(retry_frame):
-          self.root.after(0,lambda:self.status.set('Comando em segundo plano sem resposta. Tentando com o jogo em foco.'))
-          self.send_step(direction)
-          next_move_at=time.monotonic()+self.run_delay
-          actual,after=self.verify_move(retry_frame)
-         else:actual=None
-        except Exception:actual=None
-      if actual is None:
-       if not self.recover_location():
-        if self.stop_event.is_set():break
-        raise RuntimeError('Não localizei o personagem perto da rota. Destino pendente: '+str(goal))
-       continue
-      if actual!=(0,0):
-       position=(p[0]+actual[0],p[1]+actual[1])
-       if not self.tilemap.observe(p,position):
-        tracker.invalidate()
-        continue
-       tracker.anchor(position,after)
-       self.remember_tile(position,after)
-      if actual!=delta and self.pause_event.is_set() and self.lure_hold.is_set():
-       edge=(p,n);failures[edge]=failures.get(edge,0)+1
-       self.tilemap.block(p,n,seconds=120 if failures[edge]>=3 else 15)
-     if self.stop_event.is_set():break
-    if not self.run_repeat or self.stop_event.wait(.05):break
-    actions=self.route
-  except Exception as e:
-   self.root.after(0,lambda m=str(e):self.status.set('Rota interrompida: '+m))
+      retry_until=None
+      failures.clear()
+      announce(f'Stand {checkpoint_index+1} confirmado; retomando ação {index+1}.')
+      continue
+     if remaining>0:
+      tick=min(.1,remaining)
+      started=time.monotonic()
+      if not self.stop_event.wait(tick) and self.pause_event.is_set() and self.lure_hold.is_set():
+       remaining=max(0.0,remaining-(time.monotonic()-started))
+      continue
+     index+=1
+     remaining=None
+     attempted_native=False
+     retry_until=None
+     failures.clear()
+     continue
+    # Never use pending/unverified map edges during checkpoint recovery.
+    path=confirmed_path(self.tilemap,p,goal) if recovery is not None else self.tilemap.path(p,goal)
+    if not path or len(path)<2:
+     if recovery is None and self.run_correct:
+      recovery=checkpoint_from(p,index)
+      remaining=None
+      retry_until=None
+      continue
+     if retry_until is None:
+      retry_until=time.monotonic()+20
+      announce('Caminho bloqueado; aguardando passagem até '+str(goal))
+     if time.monotonic()>=retry_until:
+      raise RuntimeError('Stand inacessível no mapa confirmado: '+str(goal))
+     self.stop_event.wait(.35)
+     continue
+    retry_until=None
+    distance=sum(abs(a-b) for a,b in zip(p,goal))
+    hold=holds.get((p,goal)) if recovery is None else None
+    minimum=1 if hold is not None else 2
+    if (recovery is None and (native or hold is not None) and not attempted_native
+        and minimum<=distance<=8 and len(path)==distance+1
+        and (p[0]==goal[0] or p[1]==goal[1])
+        and all(b in self.tilemap.edges.get(a,()) for a,b in zip(path,path[1:]))):
+     attempted_native=True
+     self.walk_native_segment(p,goal,before,hold=hold)
+     next_move_at=time.monotonic()+self.run_delay
+     continue
+    n=path[1]
+    delta=(n[0]-p[0],n[1]-p[1])
+    direction=directions.get(delta)
+    if direction is None:
+     raise RuntimeError('Passo inválido no mapa: '+str(delta))
+    sent_in_background=not self.target.isActive
+    self.send_step(direction)
+    next_move_at=time.monotonic()+self.run_delay
+    try:actual,after=self.verify_move(before)
+    except Exception:actual,after=None,None
+    if (actual==(0,0) and sent_in_background and not self.stop_event.is_set()
+        and self.pause_event.is_set() and self.lure_hold.is_set()):
+     try:self.target.activate()
+     except Exception:pass
+     if self.target.isActive:
+      try:
+       retry_frame=tracker.crop()
+       if tracker.confirm_stationary(retry_frame):
+        announce('Comando em segundo plano sem resposta; testando com jogo em foco.')
+        self.send_step(direction)
+        next_move_at=time.monotonic()+self.run_delay
+        actual,after=self.verify_move(retry_frame)
+       else:actual=None
+      except Exception:actual=None
+    if actual is None:
+     if not self.recover_location():
+      if self.stop_event.is_set():break
+      raise RuntimeError('Movimento não confirmado; localização indisponível.')
+     if recovery is None and self.run_correct:
+      recovery=checkpoint_from(tuple(tracker.pos),index)
+      remaining=None
+     continue
+    if actual!=(0,0):
+     new_position=tuple(a+b for a,b in zip(p,actual))
+     if not confirmed_transition(p,new_position):
+      tracker.invalidate()
+      continue
+     if not self.tilemap.observe(p,new_position):
+      tracker.invalidate()
+      continue
+     tracker.anchor(new_position,after)
+     self.remember_tile(new_position,after)
+    if actual!=delta:
+     edge=p,n
+     failures[edge]=failures.get(edge,0)+1
+     if actual==(0,0):
+      self.tilemap.block(p,n,seconds=120 if failures[edge]>=3 else 15)
+     elif recovery is None and self.run_correct:
+      recovery=checkpoint_from(tuple(tracker.pos),index)
+      remaining=None
+      attempted_native=False
+   announce('Rota encerrada.')
+  except Exception as error:
+   announce('Rota interrompida: '+str(error))
   finally:
    self.route_goal=None
-   self.running=False;self.paused=False;self.pause_event.set()
+   self.running=False
+   self.paused=False
+   self.pause_event.set()
  def pause_toggle(self):
   if not self.running:return
   self.paused=not self.paused
