@@ -914,6 +914,11 @@ class App:
     if not self.run_repeat:
      announce('Rota encerrada.')
      return
+   # Preserve one-shot replay when character starts on the last waypoint.
+   if (not self.run_repeat and self.run_correct and recovery is None
+       and tuple(tracker.pos)==tuple(self.route[-1]['position'])
+       and not any(action['type']=='stand' for action in self.route)):
+    recovery=(0,tuple(self.route[0]['position']))
    # Checkpoint-aware routes always retain the original action indices.
    while not self.stop_event.is_set():
     if not self.pause_event.is_set() or not self.lure_hold.is_set():
