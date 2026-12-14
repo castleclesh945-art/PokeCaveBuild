@@ -399,6 +399,21 @@ public final class ScreenCaptureService extends Service {
         }
     }
 
+    /** Reuse the original Traçar SQM visual landmark contract for classic recording. */
+    static boolean confirmRecordedStand(int x, int y) {
+        ScreenCaptureService service = activeService;
+        if (service == null) return false;
+        synchronized (service) {
+            if (service.projection == null || !service.navigationPipeline.hasFreshPosition()
+                    || service.latestMinimap == null) return false;
+            MinimapSnapshot snapshot = service.latestMinimap;
+            if (!snapshot.update.accepted || snapshot.update.playerX != x
+                    || snapshot.update.playerY != y
+                    || System.nanoTime() - snapshot.timestampNanos > 1_500_000_000L) return false;
+            return service.navigationPipeline.rememberVerifiedLandmark(x, y);
+        }
+    }
+
     static boolean startDriving() {
         ScreenCaptureService service = activeService;
         if (service == null) {
