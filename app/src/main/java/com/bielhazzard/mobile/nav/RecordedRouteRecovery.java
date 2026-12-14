@@ -89,7 +89,10 @@ public final class RecordedRouteRecovery {
         for (int[] edge : edges) {
             if (edge == null || edge.length != 4) continue;
             Cell a = new Cell(edge[0], edge[1]), b = new Cell(edge[2], edge[3]);
-            if (!adjacent(a, b) || (blocked != null && blocked.contains(edgeKey(a, b)))) continue;
+            // The Android direction profile has four buttons; a diagonal SQM
+            // is observed but cannot be commanded as a confirmed single edge.
+            if (!adjacent(a, b) || Math.abs(a.x-b.x) + Math.abs(a.y-b.y) != 1
+                    || (blocked != null && blocked.contains(edgeKey(a, b)))) continue;
             graph.computeIfAbsent(a, cell -> new ArrayList<>()).add(b);
             graph.computeIfAbsent(b, cell -> new ArrayList<>()).add(a);
         }
