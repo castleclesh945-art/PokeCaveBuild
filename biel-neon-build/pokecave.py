@@ -881,7 +881,12 @@ class App:
    return target,tuple(self.route[target]['position'])
   try:
    if self.run_correct and self.route and tuple(tracker.pos)!=tuple(self.route[0]['position']):
-    recovery=checkpoint_from(tuple(tracker.pos),index)
+    if (not self.run_repeat and tuple(tracker.pos)==tuple(self.route[-1]['position'])
+        and not any(item['type']=='stand' for item in self.route)):
+     # Legacy one-shot at last waypoint must return to route origin before replay.
+     recovery=(0,tuple(self.route[0]['position']))
+    else:
+     recovery=checkpoint_from(tuple(tracker.pos),index)
    # Legacy native runs may combine consecutive recorded waypoints for a
    # single click only if every intermediate SQM connection was confirmed.
    actions=self.native_waypoints(self.route) if native or holds else self.route
