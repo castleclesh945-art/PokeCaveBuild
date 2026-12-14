@@ -33,9 +33,19 @@ public final class MinimapRegion {
     public static Crop isolate(int width, int height, PixelReader reader) {
         if (width < 64 || height < 64 || width < height) return null;
 
-        int panelLeft = Math.round(width * LEFT_FRACTION);
+        int contentLeft = 0;
+        int contentRight = width;
+        // Landscape capture may include side bars that shift the game's right edge.
+        int maxBar = width / 10;
+        while (contentLeft < maxBar && isBlackColumn(reader, contentLeft, height)) contentLeft++;
+        while (width - contentRight < maxBar
+                && isBlackColumn(reader, contentRight - 1, height)) contentRight--;
+        if (contentLeft < width / 50 || contentLeft == maxBar) contentLeft = 0;
+        if (width - contentRight < width / 50 || width - contentRight == maxBar) contentRight = width;
+        int contentWidth = contentRight - contentLeft;
+        int panelLeft = contentLeft + Math.round(contentWidth * LEFT_FRACTION);
         int panelTop = Math.round(height * TOP_FRACTION);
-        int panelRight = Math.round(width * RIGHT_FRACTION);
+        int panelRight = contentLeft + Math.round(contentWidth * RIGHT_FRACTION);
         int panelBottom = Math.round(height * BOTTOM_FRACTION);
         if (panelLeft < 0 || panelTop < 0 || panelRight > width || panelBottom > height
                 || panelRight <= panelLeft || panelBottom <= panelTop) return null;
@@ -46,6 +56,13 @@ public final class MinimapRegion {
         int left = panelLeft + marginX, top = panelTop + marginY;
         int cropWidth = panelWidth - 2 * marginX, cropHeight = panelHeight - 2 * marginY;
         return readCrop(left, top, cropWidth, cropHeight, 1, reader);
+    }
+
+    private static boolean isBlackColumn(PixelReader reader, int column, int height) {
+        for (int sample = 1; sample <= 12; sample++) {
+            if (reader.grayscaleAt(column, sample * height / 13) != 0) return false;
+        }
+        return true;
     }
 
     public static Crop isolateScene(int width, int height, PixelReader reader) {

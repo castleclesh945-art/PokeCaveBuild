@@ -239,8 +239,14 @@ public final class NavigationEngineTest {
             return pixels[y*w+x] & 255;
         });
         check(direct != null && Arrays.equals(crop.grayscale,direct.grayscale)
-                        && sampled[0] == crop.width * crop.height,
-                "direct screen sampling reads only the minimap and preserves its pixels");
+                        && sampled[0] <= crop.width * crop.height + 24,
+                "direct screen sampling reads the minimap and checks the frame edges");
+        int bar = 36;
+        MinimapRegion.Crop padded = MinimapRegion.isolate(w + 2 * bar, h,
+                (x,y) -> x < bar || x >= bar + w ? 0 : pixels[y*w+x-bar] & 255);
+        check(padded != null && padded.left == crop.left + bar
+                        && Arrays.equals(padded.grayscale, crop.grayscale),
+                "side bars do not shift the minimap crop relative to game content");
         check(MinimapRegion.isolate(w,h,(x,y) -> -1) == null,
                 "unreadable source pixels cannot become a minimap crop");
         check(MinimapRegion.isolate(pixels,h,w)==null,"portrait frame does not assume a top-right minimap layout");
