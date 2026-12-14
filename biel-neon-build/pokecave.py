@@ -867,10 +867,15 @@ class App:
     # recovery until the user records a Stand checkpoint.
     if any(item['type']=='stand' for item in self.route):
      raise RuntimeError('Sem Stand alcançável por arestas SQM confirmadas.')
-    nearest=self.tilemap.route_entry(position,(action['position'] for action in self.route))
-    if nearest is None:
+    candidates=[]
+    for i,action in enumerate(self.route):
+     legacy_path=self.tilemap.path(position,action['position'])
+     if legacy_path:
+      candidates.append((len(legacy_path)-1,abs(i-progress),-i,i,legacy_path))
+    if not candidates:
      raise RuntimeError('Caminho bloqueado: nenhum waypoint alcançável.')
-    found=(nearest,self.tilemap.path(position,self.route[nearest]['position']))
+    _,_,_,nearest,legacy_path=min(candidates)
+    found=(nearest,legacy_path)
    target,path=found
    announce(f'Gravação pausada: voltando ao ponto {target+1} por {len(path)-1} SQMs.')
    return target,tuple(self.route[target]['position'])
@@ -939,7 +944,8 @@ class App:
      failures.clear()
      continue
     # Never use pending/unverified map edges during checkpoint recovery.
-    path=confirmed_path(self.tilemap,p,goal) if recovery is not None else self.tilemap.path(p,goal)
+    strict=recovery is not None and self.route[recovery[0]]['type']=='stand'
+    path=confirmed_path(self.tilemap,p,goal) if strict else self.tilemap.path(p,goal)
     if not path or len(path)<2:
      if recovery is None and self.run_correct:
       recovery=checkpoint_from(p,index)
