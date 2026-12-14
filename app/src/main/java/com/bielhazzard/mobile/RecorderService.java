@@ -82,8 +82,9 @@ public final class RecorderService extends AccessibilityService {
     private boolean recordedPositionReliable, pendingAutomaticStand;
     private int pendingStandX, pendingStandY;
     private int recoveryIndex = -1, recoveryTries;
-    private RecordedRouteRecovery.Cell recoveryLast;
-    private long recoveryCommandAt;
+    private RecordedRouteRecovery.Cell recoveryLast, recoveryExpected, recoveryGoal;
+    private long recoveryCommandAt, recoveryStartedAt, recoveryLastFrameNanos, awaitingPositionSince;
+    private int recoveryStationaryFrames;
     private final Set<String> recoveryBlockedEdges = new HashSet<>();
 
 
@@ -719,6 +720,27 @@ public final class RecorderService extends AccessibilityService {
         return timestampNanos > 0L && age >= 0L && age <= 1_500_000_000L;
     }
 
+    private RecordedRouteRecovery.Cell confirmedPlaybackPosition() {
+        if (!captureIsFresh()) return null;
+        ScreenCaptureService.MinimapSnapshot snapshot = ScreenCaptureService.latestMinimap;
+        if (snapshot == null || !snapshotIsFresh(snapshot.timestampNanos)
+                || !snapshot.update.accepted || snapshot.update.confidence < 0.90) return null;
+        return new RecordedRouteRecovery.Cell(
+                snapshot.update.playerX, snapshot.update.playerY);
+    }
+
+    private List<RecordedRouteRecovery.Checkpoint> recordedCheckpoints() {
+        List<RecordedRouteRecovery.Checkpoint> result = new ArrayList<>();
+        for (int i = 0; i < route.steps.size(); i++) {
+            Route.Step step = route.steps.get(i);
+            if (step.duration == 0 && step.hasSqm())
+                result.add(new RecordedRouteRecovery.Checkpoint(i, step.sqmX, step.sqmY));
+        }
+        if (result.isEmpty() && route.hasOrigin)
+            result.add(new RecordedRouteRecovery.Checkpoint(-1, route.originX, route.originY));
+        return result;
+    }
+
     private void beginPlayback() {
         if (mode != Mode.IDLE) return;
         route = hunts.selectedRoute();
@@ -735,10 +757,44 @@ public final class RecorderService extends AccessibilityService {
             return;
         }
         cursor = 0;
+        awaitingPositionSince = 0L;
+        recoveryIndex = -1;
+        recoveryBlockedEdges.clear();
         mode = Mode.PLAYING;
         int run = ++epoch;
-        label("Reproduzindo os gestos da hunt.");
+        label("Reproduzindo gestos, com verificação visual de SQM quando disponível.");
         next(run);
+    }
+
+    /** Never dispatch a recorded action after a missing or inconsistent position. */
+    private boolean playbackLocationReady(int run) {
+        if (!route.hasOrigin && recordedCheckpoints().isEmpty()) return true;
+        RecordedRouteRecovery.Cell current = confirmedPlaybackPosition();
+        if (current == null) {
+            long now = SystemClock.elapsedRealtime();
+            if (awaitingPositionSince == 0L) awaitingPositionSince = now;
+            if (now - awaitingPositionSince > 12000L) {
+                finish("Cavebot parada: posição visual SQM indisponível por 12 segundos.");
+            } else {
+                label("Reprodução pausada: recuperando leitura visual X/Y.");
+                main.postDelayed(() -> next(run), 180);
+            }
+            return false;
+        }
+        awaitingPositionSince = 0L;
+        RecordedRouteRecovery.Cell expected = null;
+        if (cursor == 0 && route.hasOrigin)
+            expected = new RecordedRouteRecovery.Cell(route.originX, route.originY);
+        else if (cursor > 0 && cursor - 1 < route.steps.size()) {
+            Route.Step previous = route.steps.get(cursor - 1);
+            if (previous.hasSqm())
+                expected = new RecordedRouteRecovery.Cell(previous.sqmX, previous.sqmY);
+        }
+        if (expected != null && !current.equals(expected)) {
+            startRecordedRecovery(run, current);
+            return false;
+        }
+        return true;
     }
 
     private void next(int run) {
@@ -752,6 +808,7 @@ public final class RecorderService extends AccessibilityService {
             main.postDelayed(() -> next(run), 200);
             return;
         }
+        if (!playbackLocationReady(run)) return;
         Route.Step step = route.steps.get(cursor);
         main.postDelayed(() -> {
             if (epoch != run || mode != Mode.PLAYING) return;
@@ -759,21 +816,175 @@ public final class RecorderService extends AccessibilityService {
                 finish("Rota parada: o jogo saiu da tela ou girou.");
                 return;
             }
+            // Location can change during the recorded wait; check again before input.
+            if (!playbackLocationReady(run)) return;
+            if (step.duration == 0 && step.hasSqm()) {
+                RecordedRouteRecovery.Cell current = confirmedPlaybackPosition();
+                if (current == null || current.x != step.sqmX || current.y != step.sqmY) {
+                    if (current == null) {
+                        main.postDelayed(() -> next(run), 180);
+                    } else {
+                        startRecordedRecovery(run, current);
+                    }
+                    return;
+                }
+            }
             cursor++;
             if (step.duration == 0) {
-                label("Stand alcançado. Seguindo a gravação automaticamente.");
+                label("Stand conferido visualmente. Próxima ação " + (cursor + 1) + ".");
                 next(run);
                 return;
             }
-            int[] location = new int[2];
-            controls.getLocationOnScreen(location);
-            if (step.xy[0] >= location[0] && step.xy[0] < location[0] + controls.getWidth()
-                    && step.xy[1] >= location[1] && step.xy[1] < location[1] + controls.getHeight()) {
-                finish("Rota parada: o próximo gesto começa sobre o controle flutuante.");
+            if (touchesControls(step.xy)) {
+                finish("Rota parada: gesto começa sobre o painel flutuante.");
                 return;
             }
-            inject(step, run, () -> next(run));
+            inject(step, run, () -> {
+                if (step.hasSqm())
+                    main.postDelayed(() -> confirmReplayStep(run, step,
+                            SystemClock.elapsedRealtime() + 1800L), 180);
+                else next(run);
+            });
         }, step.wait);
+    }
+
+    private void confirmReplayStep(int run, Route.Step expected, long deadline) {
+        if (epoch != run || mode != Mode.PLAYING) return;
+        RecordedRouteRecovery.Cell current = confirmedPlaybackPosition();
+        if (current != null && current.x == expected.sqmX && current.y == expected.sqmY) {
+            next(run);
+        } else if (SystemClock.elapsedRealtime() < deadline) {
+            main.postDelayed(() -> confirmReplayStep(run, expected, deadline), 150);
+        } else if (current != null) {
+            startRecordedRecovery(run, current);
+        } else {
+            // No further gesture may be dispatched without a new player position.
+            awaitingPositionSince = SystemClock.elapsedRealtime();
+            label("Movimento não confirmado; aguardando recuperar posição SQM.");
+            main.postDelayed(() -> next(run), 200);
+        }
+    }
+
+    private void startRecordedRecovery(int run, RecordedRouteRecovery.Cell current) {
+        if (epoch != run || mode != Mode.PLAYING) return;
+        if (route.confirmedEdges.isEmpty() || recordedCheckpoints().isEmpty()) {
+            finish("Desvio confirmado, mas a hunt não tem Stands e conexões SQM verificadas.");
+            return;
+        }
+        loadDirections(route.target);
+        if (directionLayout == null || !inTarget(directionLayout)
+                || !layoutMatches(directionLayout) || directionToBind != directions.length) {
+            finish("Recuperação SQM exige os quatro controles de Direções configurados.");
+            return;
+        }
+        for (float[] point : directions) {
+            if (point == null || touchesControls(point)) {
+                finish("Recuperação parada: controle direcional sem calibração ou sob painel.");
+                return;
+            }
+        }
+        recoveryBlockedEdges.clear();
+        RecordedRouteRecovery.Choice found = RecordedRouteRecovery.choose(
+                current, recordedCheckpoints(), route.confirmedEdges, cursor,
+                recoveryBlockedEdges);
+        if (found == null) {
+            finish("Desvio: nenhum Stand SQM acessível pela rota visual já confirmada.");
+            return;
+        }
+        mode = Mode.RECOVERING;
+        recoveryIndex = found.actionIndex;
+        recoveryGoal = found.path.get(found.path.size() - 1);
+        recoveryLast = recoveryExpected = null;
+        recoveryStationaryFrames = recoveryTries = 0;
+        recoveryLastFrameNanos = 0L;
+        recoveryStartedAt = SystemClock.elapsedRealtime();
+        label("Gravação pausada. Retornando ao Stand da ação " + (recoveryIndex + 1) + ".");
+        main.postDelayed(() -> driveRecordedRecovery(run), 100);
+    }
+
+    private void driveRecordedRecovery(int run) {
+        if (epoch != run || mode != Mode.RECOVERING) return;
+        if (!inTarget(route) || !layoutMatches(route)) {
+            finish("Recuperação interrompida: a tela do jogo mudou.");
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (now - recoveryStartedAt > 45000L) {
+            finish("Recuperação SQM encerrada: sem chegar ao Stand em 45 segundos.");
+            return;
+        }
+        RecordedRouteRecovery.Cell current = confirmedPlaybackPosition();
+        if (current == null) {
+            label("Comandos pausados: aguardando posição visual confiável.");
+            main.postDelayed(() -> driveRecordedRecovery(run), 180);
+            return;
+        }
+        if (recoveryExpected != null) {
+            if (current.equals(recoveryExpected)) {
+                recoveryLast = recoveryExpected = null;
+                recoveryTries = 0;
+            } else if (current.equals(recoveryLast) && now - recoveryCommandAt < 1500L) {
+                main.postDelayed(() -> driveRecordedRecovery(run), 170);
+                return;
+            } else {
+                recoveryBlockedEdges.add(RecordedRouteRecovery.edgeKey(recoveryLast, recoveryExpected));
+                recoveryLast = recoveryExpected = null;
+                if (++recoveryTries >= 6) {
+                    finish("Recuperação SQM interrompida: movimentos recusados ou obstáculos.");
+                    return;
+                }
+            }
+        }
+        if (current.equals(recoveryGoal)) {
+            ScreenCaptureService.MinimapSnapshot snapshot = ScreenCaptureService.latestMinimap;
+            if (snapshot != null && snapshot.timestampNanos > recoveryLastFrameNanos) {
+                recoveryLastFrameNanos = snapshot.timestampNanos;
+                recoveryStationaryFrames++;
+            }
+            if (recoveryStationaryFrames >= 2) {
+                int resumed = recoveryIndex + 1;
+                recoveryIndex = -1;
+                recoveryGoal = null;
+                cursor = resumed;
+                awaitingPositionSince = 0L;
+                mode = Mode.PLAYING;
+                label("Stand confirmado em X=" + current.x + ", Y=" + current.y
+                        + ". Retomando gesto " + (cursor + 1) + ", sem repetir gestos antigos.");
+                main.postDelayed(() -> next(run), 150);
+            } else {
+                main.postDelayed(() -> driveRecordedRecovery(run), 160);
+            }
+            return;
+        }
+        recoveryStationaryFrames = 0;
+        List<RecordedRouteRecovery.Cell> path = RecordedRouteRecovery.path(
+                current, recoveryGoal, route.confirmedEdges, recoveryBlockedEdges);
+        if (path.size() < 2) {
+            RecordedRouteRecovery.Choice alternative = RecordedRouteRecovery.choose(
+                    current, recordedCheckpoints(), route.confirmedEdges, cursor,
+                    recoveryBlockedEdges);
+            if (alternative == null) {
+                finish("Recuperação parada: todos os caminhos confirmados estão bloqueados.");
+                return;
+            }
+            recoveryIndex = alternative.actionIndex;
+            recoveryGoal = alternative.path.get(alternative.path.size()-1);
+            main.postDelayed(() -> driveRecordedRecovery(run), 100);
+            return;
+        }
+        RecordedRouteRecovery.Cell nextCell = path.get(1);
+        int direction = nextCell.y < current.y ? 0 : nextCell.x > current.x ? 1
+                : nextCell.y > current.y ? 2 : 3;
+        float[] point = directions[direction];
+        if (touchesControls(point)) {
+            finish("Controle de movimento bloqueado pelo painel.");
+            return;
+        }
+        recoveryLast = current;
+        recoveryExpected = nextCell;
+        recoveryCommandAt = now;
+        inject(new Route.Step(0, 55, point), run,
+                () -> main.postDelayed(() -> driveRecordedRecovery(run), 170));
     }
 
     private boolean inject(Route.Step step, int run, Runnable completed) {
