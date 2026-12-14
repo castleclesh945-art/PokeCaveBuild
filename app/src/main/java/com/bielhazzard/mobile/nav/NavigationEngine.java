@@ -134,6 +134,16 @@ public final class NavigationEngine {
         return update(map, observedPosition, confidence, nowMillis);
     }
 
+    synchronized void returnToSegmentStart() {
+        returningToStand = true;
+    }
+
+    synchronized boolean isOffCourse(AStarPlanner.Cell cell, long frameNanos) {
+        if (frameNanos <= lastFeedbackFrame || cell.equals(dispatchedFrom)
+                || cell.equals(dispatchedTo) || activePath.contains(cell)) return false;
+        return dispatchedTo != null || !originalRoute.contains(cell);
+    }
+
     public synchronized Decision update(GridMap map, AStarPlanner.Cell observedPosition,
                                         double confidence, long nowMillis) {
         if(map==null) throw new IllegalArgumentException("Map is required");

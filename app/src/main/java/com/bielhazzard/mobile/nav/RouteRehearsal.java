@@ -17,6 +17,7 @@ final class RouteRehearsal {
     private long lastDriveProgressAt;
     private NavigationEngine engine;
     private boolean returningToStart;
+    private AStarPlanner.Cell recoveryStand;
     private int segmentStart;
     private int nextStand;
     private String status = "";
@@ -124,6 +125,7 @@ final class RouteRehearsal {
     boolean startDriving(AStarPlanner.Cell position) {
         if (driving || !prepareRun(position, true)) return false;
         driving = true;
+        recoveryStand = null;
         lastDrivePosition = position;
         lastDriveProgressAt = -1;
         status = returningToStart ? "Voltando ao início da rota." : "Navegando pelos SQMs observados.";
@@ -143,6 +145,15 @@ final class RouteRehearsal {
             status = "Rota SQM parada: sem avanço ou posição recuperada por 12 segundos.";
             return false;
         }
+        if (inside(cell) && Double.isFinite(confidence)
+                && confidence >= NavigationEngine.MIN_CONFIDENCE && confidence <= 1) {
+            if (cell.equals(recoveryStand)) {
+                recoveryStand = null;
+            } else if (recoveryStand == null && !returningToStart
+                    && !stands.isEmpty() && engine.isOffCourse(cell, frameNanos)) {
+                targetNearestStand(cell);
+            }
+        }
         NavigationEngine.Decision decision = engine.updateWithFeedback(
                 traversed, cell, confidence, frameNanos, nowMillis);
         if (decision.state == NavigationEngine.State.ARRIVED) {
@@ -160,12 +171,31 @@ final class RouteRehearsal {
                 status = "Comando direcional recusado.";
             } else {
                 engine.stepDispatched(cell, next, frameNanos, nowMillis);
-                status = decision.reason;
+                status = recoveryStand == null ? decision.reason
+                        : "Voltando ao Stand SQM mais próximo.";
             }
         } else if (decision.state != NavigationEngine.State.WAITING_FOR_STEP) {
             status = decision.reason;
         }
         return driving;
+    }
+
+    private void targetNearestStand(AStarPlanner.Cell cell) {
+        int nearest = 0;
+        int bestDistance = Integer.MAX_VALUE;
+        for (int index = 0; index < stands.size(); index++) {
+            AStarPlanner.Cell stand = trail.get(stands.get(index));
+            int distance = Math.abs(stand.x - cell.x) + Math.abs(stand.y - cell.y);
+            if (distance < bestDistance) {
+                nearest = index;
+                bestDistance = distance;
+            }
+        }
+        segmentStart = stands.get(nearest);
+        nextStand = nearest + 1;
+        recoveryStand = trail.get(segmentStart);
+        startSegment();
+        engine.returnToSegmentStart();
     }
 
     void stopDriving() {
@@ -197,7 +227,9 @@ final class RouteRehearsal {
     }
 
     private void startSegment() {
-        engine = new NavigationEngine(trail.subList(segmentStart, segmentEnd() + 1), true);
+        List<AStarPlanner.Cell> segment = trail.subList(segmentStart, segmentEnd() + 1);
+        if (segment.size() == 1) segment = java.util.Arrays.asList(segment.get(0), segment.get(0));
+        engine = new NavigationEngine(segment, true);
     }
 
     private boolean inside(AStarPlanner.Cell cell) {

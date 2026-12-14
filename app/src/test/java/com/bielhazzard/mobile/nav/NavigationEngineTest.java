@@ -790,6 +790,25 @@ public final class NavigationEngineTest {
         check(standRecovery.equals(Arrays.asList(1, 2, 3, 2)),
                 "after a displacement the bot returns west to the last Stand and resumes south");
         route.stopDriving();
+        RouteRehearsal gotoStand = new RouteRehearsal(8, 8);
+        AStarPlanner.Cell nearestStand = new AStarPlanner.Cell(4, 3);
+        AStarPlanner.Cell afterNearest = new AStarPlanner.Cell(4, 4);
+        gotoStand.toggleRecording(start);
+        gotoStand.observe(stand, 1, 0);
+        gotoStand.markStand(stand);
+        gotoStand.observe(end, 1, 0);
+        gotoStand.observe(nearestStand, 1, 0);
+        gotoStand.markStand(nearestStand);
+        gotoStand.observe(afterNearest, 1, 0);
+        check(gotoStand.startDriving(start), "the route with two stops starts at its origin");
+        java.util.List<Integer> gotoCommands = new java.util.ArrayList<>();
+        gotoStand.drive(start, 1, 1, 10, gotoCommands::add);
+        gotoStand.drive(stand, 1, 2, 20, gotoCommands::add);
+        gotoStand.drive(stand, 1, 3, 30, gotoCommands::add);
+        gotoStand.drive(afterNearest, 1, 4, 40, gotoCommands::add);
+        gotoStand.drive(nearestStand, 1, 5, 50, gotoCommands::add);
+        check(gotoCommands.equals(Arrays.asList(1, 2, 0, 2)),
+                "a deviation selects the nearer marked Stand, reaches it, then resumes its segment");
         check(route.startDriving(start), "a stopped trace can be started again");
         route.drive(start, 1, 10, 600, commands::add);
         int dispatched = commands.size();
