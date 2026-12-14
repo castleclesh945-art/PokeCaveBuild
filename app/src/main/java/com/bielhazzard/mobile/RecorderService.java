@@ -327,14 +327,18 @@ public final class RecorderService extends AccessibilityService {
         if (directionToBind != directions.length || !inTarget(directionLayout)
                 || !layoutMatches(directionLayout)) return;
         automaticAttempted = true;
+        startAutomaticCalibration(false);
+    }
+
+    private void startAutomaticCalibration(boolean fromScene) {
         mode = Mode.CALIBRATING;
         int run = ++epoch;
         label("Calibração automática em andamento. Mantenha o personagem em área livre.");
-        ScreenCaptureService.calibrate(false);
-        waitForCalibration(run, 1, SystemClock.uptimeMillis() + 5000);
+        ScreenCaptureService.calibrate(fromScene);
+        waitForCalibration(run, fromScene, 1, SystemClock.uptimeMillis() + 5000);
     }
 
-    private void waitForCalibration(int run, int phase, long deadline) {
+    private void waitForCalibration(int run, boolean fromScene, int phase, long deadline) {
         if (epoch != run || mode != Mode.CALIBRATING) return;
         if (!inTarget(directionLayout) || !layoutMatches(directionLayout)) {
             finish("Calibração automática interrompida: o jogo saiu da tela ou girou.");
@@ -342,17 +346,22 @@ public final class RecorderService extends AccessibilityService {
         }
         if (ScreenCaptureService.calibrationPhase() != phase) {
             if (SystemClock.uptimeMillis() >= deadline) {
+                if (!fromScene) {
+                    ScreenCaptureService.cancelAutomaticCalibration();
+                    startAutomaticCalibration(true);
+                    return;
+                }
                 finish("Calibração automática não concluída. " + ScreenCaptureService.calibrationStatus);
             } else {
-                main.postDelayed(() -> waitForCalibration(run, phase, deadline), 100);
+                main.postDelayed(() -> waitForCalibration(run, fromScene, phase, deadline), 100);
             }
             return;
         }
         if (phase == 4) {
             finish("Escala calibrada automaticamente. Pode traçar a rota em SQMs.");
         } else if (phase == 2) {
-            ScreenCaptureService.calibrate(false);
-            waitForCalibration(run, 3, SystemClock.uptimeMillis() + 5000);
+            ScreenCaptureService.calibrate(fromScene);
+            waitForCalibration(run, fromScene, 3, SystemClock.uptimeMillis() + 5000);
         } else {
             float[] point = directions[phase == 1 ? 1 : 2];
             if (touchesControls(point)) {
@@ -361,8 +370,8 @@ public final class RecorderService extends AccessibilityService {
             }
             inject(new Route.Step(0, 40, point), run, () -> main.postDelayed(() -> {
                 if (epoch != run || mode != Mode.CALIBRATING) return;
-                ScreenCaptureService.calibrate(false);
-                waitForCalibration(run, phase + 1, SystemClock.uptimeMillis() + 5000);
+                ScreenCaptureService.calibrate(fromScene);
+                waitForCalibration(run, fromScene, phase + 1, SystemClock.uptimeMillis() + 5000);
             }, 450));
         }
     }
