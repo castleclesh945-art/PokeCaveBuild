@@ -64,7 +64,7 @@ public final class RecorderService extends AccessibilityService {
         @Override public void run() {
             if (mode != Mode.RECORDING) return;
             observeRecordedPosition();
-            main.postDelayed(this, 25);
+            main.postDelayed(this, 16);
         }
     };
     private Button record, stand, play, stop, calibrate;

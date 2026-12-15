@@ -46,7 +46,7 @@ public final class ScreenCaptureService extends Service {
     private static volatile ScreenCaptureService activeService;
     public static volatile Frame latestFrame;
     private static final long MIN_MINIMAP_INTERVAL_NANOS = 80_000_000L;
-    private static final long RECORDING_MINIMAP_INTERVAL_NANOS = 50_000_000L;
+    private static final long RECORDING_MINIMAP_INTERVAL_NANOS = 33_000_000L;
     public static volatile MinimapSnapshot latestMinimap;
     static volatile String rehearsalStatus = "";
     static volatile String calibrationStatus = "";
