@@ -62,6 +62,7 @@ final class Route {
             JSONObject raw = new JSONObject().put("wait", step.wait).put("duration", step.duration)
                     .put("path", path);
             if (step.hasSqm()) raw.put("sqm", new JSONArray().put(step.sqmX).put(step.sqmY));
+            if (step.mapDestination) raw.put("mapDestination", true);
             if (step.automaticStand) raw.put("automaticStand", true);
             data.put(raw);
         }
@@ -107,6 +108,9 @@ final class Route {
                 step.sqmX = validatedSqm(sqm, 0);
                 step.sqmY = validatedSqm(sqm, 1);
             }
+            step.mapDestination = raw.optBoolean("mapDestination", false);
+            if (step.mapDestination && (duration == 0 || !step.hasSqm()))
+                throw new JSONException("Destino SQM inválido");
             step.automaticStand = raw.optBoolean("automaticStand", false);
             if (step.automaticStand && (step.duration != 0 || !step.hasSqm()))
                 throw new JSONException("Stand automático inválido");
@@ -149,6 +153,7 @@ final class Route {
         final float[] xy;
         int sqmX = Integer.MIN_VALUE, sqmY = Integer.MIN_VALUE;
         boolean automaticStand;
+        boolean mapDestination;
         Step(long wait, long duration, float[] xy) {
             this.wait = wait;
             this.duration = duration;

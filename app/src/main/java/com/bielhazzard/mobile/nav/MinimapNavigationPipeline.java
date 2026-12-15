@@ -339,6 +339,36 @@ public final class MinimapNavigationPipeline {
         return mapBuilder.cell(position.x(), position.y());
     }
 
+    public synchronized int[] mapCellAt(float screenX, float screenY, long now) {
+        MinimapRegion.Crop crop = clickableMinimap(now);
+        if (crop == null || !insideMinimap(crop, screenX, screenY)) return null;
+        double x = position.x() + position.cellOffsetX()
+                + (screenX - crop.left - (crop.width - 1) / 2.0) / calibration.pixelsPerSqmX();
+        double y = position.y() + position.cellOffsetY()
+                + (screenY - crop.top - (crop.height - 1) / 2.0) / calibration.pixelsPerSqmY();
+        return new int[]{(int) Math.round(x), (int) Math.round(y)};
+    }
+
+    public synchronized float[] mapScreenPoint(int x, int y, long now) {
+        MinimapRegion.Crop crop = clickableMinimap(now);
+        if (crop == null) return null;
+        float screenX = (float) (crop.left + (crop.width - 1) / 2.0
+                + (x - position.x() - position.cellOffsetX()) * calibration.pixelsPerSqmX());
+        float screenY = (float) (crop.top + (crop.height - 1) / 2.0
+                + (y - position.y() - position.cellOffsetY()) * calibration.pixelsPerSqmY());
+        return insideMinimap(crop, screenX, screenY) ? new float[]{screenX, screenY} : null;
+    }
+
+    private MinimapRegion.Crop clickableMinimap(long now) {
+        return latestCrop != null && latestCrop.stride == 1 && rehearsalCell(now) != null
+                ? latestCrop : null;
+    }
+
+    private boolean insideMinimap(MinimapRegion.Crop crop, float x, float y) {
+        return x >= crop.left && x < crop.left + crop.width
+                && y >= crop.top && y < crop.top + crop.height;
+    }
+
     public synchronized boolean writeSavedRoute(java.io.DataOutput out) throws java.io.IOException {
         if (!calibration.isReady() || landmarks.isEmpty() || !rehearsal.writeTrace(out)) return false;
         out.writeDouble(calibration.pixelsPerSqmX());

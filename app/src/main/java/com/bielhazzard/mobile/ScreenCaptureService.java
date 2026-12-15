@@ -432,6 +432,24 @@ public final class ScreenCaptureService extends Service {
         }
     }
 
+    static int[] mapCellAt(float x, float y, int width, int height) {
+        ScreenCaptureService service = activeService;
+        if (service == null) return null;
+        synchronized (service) {
+            if (service.sceneTracking || service.captureWidth != width || service.captureHeight != height) return null;
+            return service.navigationPipeline.mapCellAt(x, y, System.nanoTime());
+        }
+    }
+
+    static float[] mapScreenPoint(int x, int y, int width, int height) {
+        ScreenCaptureService service = activeService;
+        if (service == null) return null;
+        synchronized (service) {
+            if (service.sceneTracking || service.captureWidth != width || service.captureHeight != height) return null;
+            return service.navigationPipeline.mapScreenPoint(x, y, System.nanoTime());
+        }
+    }
+
     static boolean startDriving() {
         ScreenCaptureService service = activeService;
         if (service == null) {

@@ -905,11 +905,18 @@ public final class NavigationEngineTest {
         long frame = 80_000_000L;
         pipeline.acceptFrame(origin, frame);
         pipeline.acceptFrame(origin, frame += 80_000_000L);
+        float[] mapPoint = pipeline.mapScreenPoint(2, 0, frame);
+        check(mapPoint != null && Arrays.equals(pipeline.mapCellAt(mapPoint[0], mapPoint[1], frame),
+                        new int[]{2, 0}), "a map tap resolves to a fixed SQM");
         pipeline.rehearse("trace", frame);
         for (MinimapRegion.Crop crop : Arrays.asList(east, south)) {
             pipeline.acceptFrame(crop, frame += 80_000_000L);
             pipeline.updateRehearsal(frame, frame / 1_000_000L);
         }
+        float[] shiftedPoint = pipeline.mapScreenPoint(2, 0, frame);
+        check(shiftedPoint != null && Math.abs(shiftedPoint[0] - mapPoint[0] + 3) < .01
+                        && Math.abs(shiftedPoint[1] - mapPoint[1] + 3) < .01,
+                "the same SQM moves on screen as the map follows the character");
         pipeline.rehearse("trace", frame);
         try {
             java.io.ByteArrayOutputStream saved = new java.io.ByteArrayOutputStream();

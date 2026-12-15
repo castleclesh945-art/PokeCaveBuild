@@ -67,7 +67,9 @@ public final class RecorderService extends AccessibilityService {
             main.postDelayed(this, 16);
         }
     };
-    private Button record, stand, play, stop, calibrate;
+    private Button record, stand, play, stop, calibrate, destination;
+    private boolean markingMapDestination;
+    private boolean recoveringMapDestination;
     private LinearLayout rehearsalControls;
     private Hunts hunts;
     private String nextName = "";
@@ -129,6 +131,13 @@ public final class RecorderService extends AccessibilityService {
         stop = button(buttons, "Parar", v -> finish(mode == Mode.DRIVING ? "Rota SQM parada." : "Parado."));
         button(buttons, "Fechar", v -> { finish("Parado."); removeControls(); });
         controls.addView(buttons);
+        LinearLayout destinationControls = new LinearLayout(this);
+        destination = button(destinationControls, "Marcar destino no mapa", v -> {
+            if (mode != Mode.RECORDING || sending || finger) return;
+            markingMapDestination = true;
+            label("Toque no SQM desejado dentro do minimapa.");
+        });
+        controls.addView(destinationControls);
         rehearsalControls = new LinearLayout(this);
         button(rehearsalControls, "Traçar SQM", v -> showRehearsal("trace"));
         button(rehearsalControls, "Stand SQM", v -> showRehearsal("stand"));
@@ -231,6 +240,7 @@ public final class RecorderService extends AccessibilityService {
         calibrate.setEnabled(mode == Mode.IDLE);
         rehearsalControls.setVisibility(mode == Mode.IDLE ? View.VISIBLE : View.GONE);
         stand.setEnabled(mode == Mode.RECORDING);
+        destination.setVisibility(mode == Mode.RECORDING ? View.VISIBLE : View.GONE);
         play.setEnabled(mode == Mode.IDLE);
         stop.setText(mode == Mode.DRIVING ? "Parar SQM" : "Parar");
         stop.setEnabled(mode != Mode.IDLE);
@@ -583,6 +593,16 @@ public final class RecorderService extends AccessibilityService {
         for (int i = 0; i < path.length; i++) path[i] = points.get(i);
         points.clear();
         Route.Step step = new Route.Step(Math.max(0L, Math.min(120000L, startedAt - previousAt)), duration, path);
+        if (markingMapDestination) {
+            markingMapDestination = false;
+            int[] cell = ScreenCaptureService.mapCellAt(path[0], path[1], draft.width, draft.height);
+            if (cell == null) {
+                label("Calibre pelo minimapa e toque dentro dele para marcar o destino.");
+                return;
+            }
+            step.atSqm(cell[0], cell[1], false);
+            step.mapDestination = true;
+        }
         int run = epoch;
         sending = true;
         captureParams.flags = TOUCH_FLAGS | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
@@ -595,7 +615,7 @@ public final class RecorderService extends AccessibilityService {
             }
             inject(step, run, () -> {
                 draft.steps.add(step);
-                pendingGestureIndex = draft.steps.size() - 1;
+                pendingGestureIndex = step.mapDestination ? -1 : draft.steps.size() - 1;
                 previousAt = SystemClock.uptimeMillis();
                 sending = false;
                 if (draft.steps.size() >= Route.LIMIT) {
@@ -829,8 +849,8 @@ public final class RecorderService extends AccessibilityService {
             main.postDelayed(() -> next(run), 200);
             return;
         }
-        if (!playbackLocationReady(run)) return;
         Route.Step step = route.steps.get(cursor);
+        if (!step.mapDestination && !playbackLocationReady(run)) return;
         main.postDelayed(() -> {
             if (epoch != run || mode != Mode.PLAYING) return;
             if (!inTarget(route) || !layoutMatches(route)) {
@@ -838,6 +858,10 @@ public final class RecorderService extends AccessibilityService {
                 return;
             }
             // Location can change during the recorded wait; check again before input.
+            if (step.mapDestination) {
+                playMapDestination(run, step);
+                return;
+            }
             if (!playbackLocationReady(run)) return;
             if (step.duration == 0 && step.hasSqm()) {
                 RecordedRouteRecovery.Cell current = confirmedPlaybackPosition();
@@ -869,6 +893,52 @@ public final class RecorderService extends AccessibilityService {
         }, step.wait);
     }
 
+    private void playMapDestination(int run, Route.Step step) {
+        if (epoch != run || mode != Mode.PLAYING) return;
+        if (!inTarget(route) || !layoutMatches(route)) {
+            finish("Destino pausado: o jogo saiu da tela ou mudou de orientação.");
+            return;
+        }
+        RecordedRouteRecovery.Cell current = confirmedPlaybackPosition();
+        if (current == null) {
+            long now = SystemClock.elapsedRealtime();
+            if (awaitingPositionSince == 0L) awaitingPositionSince = now;
+            if (now - awaitingPositionSince >= 12000L)
+                finish("A posição SQM é necessária para executar o destino no mapa.");
+            else main.postDelayed(() -> playMapDestination(run, step), 150);
+            return;
+        }
+        awaitingPositionSince = 0L;
+        if (current.x == step.sqmX && current.y == step.sqmY) {
+            cursor++;
+            next(run);
+            return;
+        }
+        float[] point = ScreenCaptureService.mapScreenPoint(step.sqmX, step.sqmY, route.width, route.height);
+        if (point == null || touchesControls(point)) {
+            startRecordedRecovery(run, current, step);
+            return;
+        }
+        label("Indo ao destino SQM marcado no mapa.");
+        inject(new Route.Step(0, 40, point), run,
+                () -> awaitMapDestination(run, step, SystemClock.elapsedRealtime() + 8000));
+    }
+
+    private void awaitMapDestination(int run, Route.Step step, long deadline) {
+        if (epoch != run || mode != Mode.PLAYING) return;
+        RecordedRouteRecovery.Cell current = confirmedPlaybackPosition();
+        if (current != null && current.x == step.sqmX && current.y == step.sqmY) {
+            cursor++;
+            next(run);
+        } else if (SystemClock.elapsedRealtime() < deadline) {
+            main.postDelayed(() -> awaitMapDestination(run, step, deadline), 100);
+        } else if (current != null) {
+            startRecordedRecovery(run, current, step);
+        } else {
+            finish("Destino SQM não confirmado pela captura.");
+        }
+    }
+
     private void confirmReplayStep(int run, Route.Step expected, long deadline) {
         if (epoch != run || mode != Mode.PLAYING) return;
         RecordedRouteRecovery.Cell current = confirmedPlaybackPosition();
@@ -887,8 +957,12 @@ public final class RecorderService extends AccessibilityService {
     }
 
     private void startRecordedRecovery(int run, RecordedRouteRecovery.Cell current) {
+        startRecordedRecovery(run, current, null);
+    }
+
+    private void startRecordedRecovery(int run, RecordedRouteRecovery.Cell current, Route.Step destinationStep) {
         if (epoch != run || mode != Mode.PLAYING) return;
-        if (route.confirmedEdges.isEmpty() || recordedCheckpoints().isEmpty()) {
+        if (route.confirmedEdges.isEmpty() || (destinationStep == null && recordedCheckpoints().isEmpty())) {
             finish("Desvio confirmado, mas a hunt não tem Stands e conexões SQM verificadas.");
             return;
         }
@@ -905,16 +979,21 @@ public final class RecorderService extends AccessibilityService {
             }
         }
         recoveryBlockedEdges.clear();
-        RecordedRouteRecovery.Choice found = RecordedRouteRecovery.choose(
-                current, recordedCheckpoints(), route.confirmedEdges, cursor,
-                recoveryBlockedEdges);
-        if (found == null) {
-            finish("Desvio: nenhum Stand SQM acessível pela rota visual já confirmada.");
-            return;
+        recoveringMapDestination = destinationStep != null;
+        if (recoveringMapDestination) {
+            recoveryIndex = cursor;
+            recoveryGoal = new RecordedRouteRecovery.Cell(destinationStep.sqmX, destinationStep.sqmY);
+        } else {
+            RecordedRouteRecovery.Choice found = RecordedRouteRecovery.choose(
+                    current, recordedCheckpoints(), route.confirmedEdges, cursor, recoveryBlockedEdges);
+            if (found == null) {
+                finish("Desvio: nenhum Stand SQM acessível pela rota visual já confirmada.");
+                return;
+            }
+            recoveryIndex = found.actionIndex;
+            recoveryGoal = found.path.get(found.path.size() - 1);
         }
         mode = Mode.RECOVERING;
-        recoveryIndex = found.actionIndex;
-        recoveryGoal = found.path.get(found.path.size() - 1);
         recoveryLast = recoveryExpected = null;
         recoveryStationaryFrames = recoveryTries = 0;
         recoveryLastFrameNanos = 0L;
@@ -981,6 +1060,10 @@ public final class RecorderService extends AccessibilityService {
         List<RecordedRouteRecovery.Cell> path = RecordedRouteRecovery.path(
                 current, recoveryGoal, route.confirmedEdges, recoveryBlockedEdges);
         if (path.size() < 2) {
+            if (recoveringMapDestination) {
+                finish("Sem caminho confirmado até o destino SQM fixo.");
+                return;
+            }
             RecordedRouteRecovery.Choice alternative = RecordedRouteRecovery.choose(
                     current, recordedCheckpoints(), route.confirmedEdges, cursor,
                     recoveryBlockedEdges);
@@ -1039,6 +1122,8 @@ public final class RecorderService extends AccessibilityService {
         epoch++;
         main.removeCallbacksAndMessages(null);
         Mode previous = mode;
+        markingMapDestination = false;
+        recoveringMapDestination = false;
         if (previous == Mode.RECORDING) {
             recordingSqmFrames = false;
             ScreenCaptureService.clearRecordingFrames();
