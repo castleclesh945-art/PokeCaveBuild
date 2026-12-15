@@ -46,6 +46,7 @@ public final class ScreenCaptureService extends Service {
     private static volatile ScreenCaptureService activeService;
     public static volatile Frame latestFrame;
     private static final long MIN_MINIMAP_INTERVAL_NANOS = 80_000_000L;
+    private static final long RECORDING_MINIMAP_INTERVAL_NANOS = 50_000_000L;
     public static volatile MinimapSnapshot latestMinimap;
     static volatile String rehearsalStatus = "";
     static volatile String calibrationStatus = "";
@@ -197,7 +198,9 @@ public final class ScreenCaptureService extends Service {
                 return;
             }
             long sampledAt = System.nanoTime();
-            if (lastMinimapAt != 0 && sampledAt - lastMinimapAt < MIN_MINIMAP_INTERVAL_NANOS) return;
+            long interval = RecorderService.recordingSqmFrames
+                    ? RECORDING_MINIMAP_INTERVAL_NANOS : MIN_MINIMAP_INTERVAL_NANOS;
+            if (lastMinimapAt != 0 && sampledAt - lastMinimapAt < interval) return;
             restoreSqmRoute(target);
             Frame frame = convert(image, sampledAt);
             if (frame == null) {

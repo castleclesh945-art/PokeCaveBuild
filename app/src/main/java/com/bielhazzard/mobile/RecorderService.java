@@ -54,10 +54,17 @@ public final class RecorderService extends AccessibilityService {
                 return;
             }
             if (mode == Mode.IDLE) foregroundPackage = foreground();
-            if (mode == Mode.RECORDING) observeRecordedPosition();
             checkAutomaticCalibration();
             renderStatus();
             main.postDelayed(this, 250);
+        }
+    };
+    static volatile boolean recordingSqmFrames;
+    private final Runnable recordedPositionMonitor = new Runnable() {
+        @Override public void run() {
+            if (mode != Mode.RECORDING) return;
+            observeRecordedPosition();
+            main.postDelayed(this, 25);
         }
     };
     private Button record, stand, play, stop, calibrate;
@@ -512,6 +519,8 @@ public final class RecorderService extends AccessibilityService {
         nextName = "";
         previousAt = SystemClock.uptimeMillis();
         mode = Mode.RECORDING;
+        recordingSqmFrames = true;
+        main.post(recordedPositionMonitor);
         epoch++;
         capture = new View(this);
         capture.setBackgroundColor(Color.TRANSPARENT);
@@ -1018,6 +1027,7 @@ public final class RecorderService extends AccessibilityService {
         epoch++;
         main.removeCallbacksAndMessages(null);
         Mode previous = mode;
+        if (previous == Mode.RECORDING) recordingSqmFrames = false;
         if (previous == Mode.DRIVING) ScreenCaptureService.stopDriving();
         if (previous == Mode.CALIBRATING) ScreenCaptureService.cancelAutomaticCalibration();
         mode = Mode.IDLE;
