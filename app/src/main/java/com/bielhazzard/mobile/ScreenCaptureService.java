@@ -47,6 +47,21 @@ public final class ScreenCaptureService extends Service {
     public static volatile Frame latestFrame;
     private static final long MIN_MINIMAP_INTERVAL_NANOS = 80_000_000L;
     private static final long RECORDING_MINIMAP_INTERVAL_NANOS = 33_000_000L;
+    private static final int RECORDING_FRAME_BUFFER_SIZE = 16;
+    private static final java.util.ArrayDeque<MinimapSnapshot> recordingFrames = new java.util.ArrayDeque<>();
+
+    static void clearRecordingFrames() {
+        synchronized (recordingFrames) {
+            recordingFrames.clear();
+        }
+    }
+
+    static MinimapSnapshot pollRecordingFrame() {
+        synchronized (recordingFrames) {
+            return recordingFrames.pollFirst();
+        }
+    }
+
     public static volatile MinimapSnapshot latestMinimap;
     static volatile String rehearsalStatus = "";
     static volatile String calibrationStatus = "";
@@ -572,12 +587,23 @@ public final class ScreenCaptureService extends Service {
     private void updateMinimap(Frame frame) {
         MinimapNavigationPipeline.Update update = navigationPipeline.acceptFrame(
                 frame.minimapCandidate, frame.timestampNanos);
-        latestMinimap = new MinimapSnapshot(update, frame.timestampNanos);
+        MinimapSnapshot snapshot = new MinimapSnapshot(update, frame.timestampNanos);
+        latestMinimap = snapshot;
+        synchronized (recordingFrames) {
+            if (RecorderService.recordingSqmFrames) {
+                if (recordingFrames.size() == RECORDING_FRAME_BUFFER_SIZE) {
+                    recordingFrames.clear();
+                    recordingFrames.addLast(new MinimapSnapshot(null, frame.timestampNanos));
+                }
+                recordingFrames.addLast(snapshot);
+            }
+        }
         rehearsalStatus = navigationPipeline.updateRehearsal(frame.timestampNanos,
                 android.os.SystemClock.elapsedRealtime());
     }
 
     private void invalidateFrames() {
+        clearRecordingFrames();
         calibrationQueued = false;
         if (handler != null) handler.removeCallbacks(calibrationTimeout);
         calibrationStatus = "";

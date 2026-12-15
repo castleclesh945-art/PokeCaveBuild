@@ -519,6 +519,7 @@ public final class RecorderService extends AccessibilityService {
         nextName = "";
         previousAt = SystemClock.uptimeMillis();
         mode = Mode.RECORDING;
+        ScreenCaptureService.clearRecordingFrames();
         recordingSqmFrames = true;
         main.post(recordedPositionMonitor);
         epoch++;
@@ -622,8 +623,19 @@ public final class RecorderService extends AccessibilityService {
      */
     private void observeRecordedPosition() {
         if (mode != Mode.RECORDING || draft == null) return;
-        ScreenCaptureService.MinimapSnapshot snapshot = ScreenCaptureService.latestMinimap;
-        if (!captureIsFresh() || snapshot == null || !snapshotIsFresh(snapshot.timestampNanos)
+        if (!captureIsFresh()) {
+            recordConfirmedAt = 0L;
+            candidateCount = 0;
+            ScreenCaptureService.clearRecordingFrames();
+            return;
+        }
+        ScreenCaptureService.MinimapSnapshot snapshot;
+        while ((snapshot = ScreenCaptureService.pollRecordingFrame()) != null)
+            observeRecordedFrame(snapshot);
+    }
+
+    private void observeRecordedFrame(ScreenCaptureService.MinimapSnapshot snapshot) {
+        if (!snapshotIsFresh(snapshot.timestampNanos) || snapshot.update == null
                 || !snapshot.update.accepted || snapshot.update.confidence < 0.90) {
             recordConfirmedAt = 0L;
             candidateCount = 0;
@@ -1027,7 +1039,10 @@ public final class RecorderService extends AccessibilityService {
         epoch++;
         main.removeCallbacksAndMessages(null);
         Mode previous = mode;
-        if (previous == Mode.RECORDING) recordingSqmFrames = false;
+        if (previous == Mode.RECORDING) {
+            recordingSqmFrames = false;
+            ScreenCaptureService.clearRecordingFrames();
+        }
         if (previous == Mode.DRIVING) ScreenCaptureService.stopDriving();
         if (previous == Mode.CALIBRATING) ScreenCaptureService.cancelAutomaticCalibration();
         mode = Mode.IDLE;
