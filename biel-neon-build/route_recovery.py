@@ -11,8 +11,8 @@ def nearest_checkpoint(tilemap, origin, actions, progress=0, *, now=None):
     """Return (action_index, confirmed_path) or None.
 
     Prefer the smallest actual walkable distance. On ties prefer checkpoints at
-    or before the interrupted action; repeated coordinates use the nearest
-    chronological occurrence, not the first occurrence of that coordinate.
+    or before the interrupted action only when chronological distances tie;
+    repeated coordinates use the nearest chronological occurrence.
     """
     origin = tuple(origin)
     if now is None:
@@ -39,9 +39,9 @@ def nearest_checkpoint(tilemap, origin, actions, progress=0, *, now=None):
             break
         if point in checkpoints:
             for index in checkpoints[point]:
-                # At equal distance do not jump forward through unexplored actions.
+                # Prefer the nearest occurrence; prefer past only on an exact tie.
                 penalty = 0 if index <= progress else 1
-                candidates.append((d, penalty, abs(index-progress), -index, index, point))
+                candidates.append((d, abs(index-progress), penalty, -index, index, point))
             best_distance = d
             continue
         for neighbor in sorted(tilemap.edges.get(point, ())):
