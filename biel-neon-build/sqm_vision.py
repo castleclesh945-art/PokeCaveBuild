@@ -114,12 +114,34 @@ def estimate_calibration(a,b,guess=None,expected_scroll=None):
     dist=float(max(map(abs,shift)))
     return dist,response
 
+def fixed_minimap_cell(position, point, shape, scales):
+    height, width = shape
+    x, y = point
+    if not (0 <= x < width and 0 <= y < height):
+        raise ValueError("Clique dentro do minimapa.")
+    return (round(position[0] + (x - (width - 1) / 2) / scales[0]),
+            round(position[1] + (y - (height - 1) / 2) / scales[1]))
+
+
+def measure_minimap_shift(before, after, axis, sign):
+    estimate = estimate_scene_shift(before, after, 4)
+    if estimate is None:
+        raise RuntimeError("O minimapa não apresentou um deslocamento reconhecível.")
+    shift, confidence = estimate
+    distance = shift[axis] * sign
+    if not .7 <= distance <= 40 or abs(shift[1-axis]) > max(.6, distance * .2) or confidence < .35:
+        raise RuntimeError("O deslocamento do minimapa não corresponde ao passo indicado.")
+    return distance
+
+
 class SQMTracker:
     """Relative visual odometry: screen-scene translation calibrated against one SQM."""
     def __init__(self, root, target, can_reconfigure=None):
         self.can_reconfigure=can_reconfigure or (lambda: True); self.background=False; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
         self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x450")
         self.roi=None; self.px_tile=None
+        self.minimap_roi = None
+        self.minimap_scale = None
         self.pos=[0,0]; self.last=None
         folder=os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"),"BielHazzard")
         os.makedirs(folder,exist_ok=True)
@@ -212,11 +234,95 @@ class SQMTracker:
         self.px_tile = scale
         self.invalidate()
 
+    def calibrate_minimap(self):
+        self.target.activate()
+        time.sleep(.25)
+        screen = self.screen()
+        title = "Selecione o minimapa com a cruz no centro e pressione Enter"
+        cv2.namedWindow(title, cv2.WINDOW_NORMAL)
+        try:
+            x, y, width, height = map(int, cv2.selectROI(title, screen, False, False))
+        finally:
+            cv2.destroyWindow(title)
+        if min(width, height) < 80:
+            raise ValueError("Selecione todo o interior do minimapa (mínimo de 80 × 80 px).")
+        roi = (x, y, width, height)
+        self.target.activate()
+        time.sleep(.25)
+        scales = []
+        try:
+            for axis, (forward, backward) in enumerate((("right", "left"), ("down", "up"))):
+                before = self.minimap_crop(roi)
+                if not self.target.isActive:
+                    raise RuntimeError("Mantenha o jogo em foco durante a calibração.")
+                pyautogui.press(forward, _pause=False)
+                time.sleep(.35)
+                moved = self.minimap_crop(roi)
+                scale = measure_minimap_shift(before, moved, axis, -1)
+                if not self.target.isActive:
+                    raise RuntimeError("O jogo perdeu o foco durante a calibração.")
+                pyautogui.press(backward, _pause=False)
+                time.sleep(.35)
+                restored = self.minimap_crop(roi)
+                reverse = measure_minimap_shift(moved, restored, axis, 1)
+                if abs(scale - reverse) > max(.5, scale * .2):
+                    raise RuntimeError("O retorno ao SQM inicial não foi confirmado.")
+                scales.append((scale + reverse) / 2)
+        finally:
+            self.invalidate()
+        self.minimap_roi, self.minimap_scale = roi, tuple(scales)
+        self.save_profile()
+
+    def minimap_crop(self, roi=None):
+        x, y, width, height = roi or self.minimap_roi
+        image = self.screen()
+        if x + width > image.shape[1] or y + height > image.shape[0]:
+            raise ValueError("A janela mudou. Recalibre o minimapa.")
+        return image[y:y+height, x:x+width]
+
+    def pick_fixed_minimap_cell(self, position):
+        if self.minimap_roi is None or self.minimap_scale is None:
+            raise ValueError("Calibre o minimapa antes de marcar um destino.")
+        image = self.minimap_crop()
+        point = []
+        title = "Clique no destino SQM ou pressione Esc para cancelar"
+        cv2.namedWindow(title, cv2.WINDOW_AUTOSIZE)
+        def clicked(event, x, y, flags, data):
+            if event == cv2.EVENT_LBUTTONUP:
+                point[:] = [x, y]
+        try:
+            cv2.imshow(title, image)
+            cv2.setMouseCallback(title, clicked)
+            while not point and cv2.getWindowProperty(title, cv2.WND_PROP_VISIBLE) >= 1:
+                if cv2.waitKey(25) == 27:
+                    break
+            return fixed_minimap_cell(position, point, image.shape, self.minimap_scale) if point else None
+        finally:
+            cv2.destroyAllWindows()
+
+    def restore_minimap_profile(self, profile):
+        self.minimap_roi = self.minimap_scale = None
+        if profile.get("window_size") != list(self.rect()[2:]):
+            return
+        roi, scale = profile.get("minimap_roi"), profile.get("minimap_scale")
+        if not isinstance(roi, list) or len(roi) != 4 or any(type(v) is not int for v in roi):
+            return
+        x, y, w, h = roi
+        width, height = self.rect()[2:]
+        if x < 0 or y < 0 or min(w, h) < 80 or x+w > width or y+h > height:
+            return
+        if not isinstance(scale, list) or len(scale) != 2 or any(
+                type(v) not in (int, float) or not .7 <= v <= 40 for v in scale):
+            return
+        self.minimap_roi, self.minimap_scale = tuple(roi), tuple(scale)
+
     def route_profile(self):
         if not self.calibrated:
             return None
         return {"window_size": list(self.rect()[2:]), "roi": self.roi.copy(),
-                "pixels_per_sqm": self.px_tile}
+                "pixels_per_sqm": self.px_tile,
+                "minimap_roi": list(self.minimap_roi) if self.minimap_roi else None,
+                "minimap_scale": list(self.minimap_scale) if self.minimap_scale else None}
 
     def restore_route_profile(self, profile):
         if not isinstance(profile, dict) or profile.get("window_size") != list(self.rect()[2:]):
@@ -232,6 +338,8 @@ class SQMTracker:
         if type(scale) not in (int, float) or not 4 <= scale <= 300:
             return False
         self.roi, self.px_tile = roi.copy(), float(scale)
+        if "minimap_roi" in profile:
+            self.restore_minimap_profile(profile)
         self.invalidate()
         self.status.set("Calibração da rota carregada. Aguardando reconhecer o ponto.")
         return True
@@ -329,9 +437,13 @@ class SQMTracker:
     def load_profile(self):
         try:
             d=json.load(open(self.path,encoding="utf8"));self.roi=d.get("roi");self.px_tile=d.get("pixels_per_sqm");self.pos=[0,0]
+            self.restore_minimap_profile(d)
         except:pass
     def save_profile(self):
-        try:json.dump({"roi":self.roi,"pixels_per_sqm":self.px_tile,"relative_position":self.pos,"updated":time.time()},open(self.path,"w",encoding="utf8"),indent=2)
+        try:
+            profile = self.route_profile() or {"roi": self.roi, "pixels_per_sqm": self.px_tile}
+            with open(self.path, "w", encoding="utf8") as stream:
+                json.dump(profile, stream, indent=2)
         except:pass
     def close(self):
         self.win.withdraw()

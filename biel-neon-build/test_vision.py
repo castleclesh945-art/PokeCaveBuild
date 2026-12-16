@@ -3,7 +3,7 @@ from unittest.mock import patch
 import numpy as np
 import cv2
 from sqm_vision import estimate_scene_shift, estimate_feature_shift, estimate_grid_shift, same_stationary_scene
-from sqm_vision import estimate_consensus_shift, estimate_calibration
+from sqm_vision import estimate_consensus_shift, estimate_calibration, fixed_minimap_cell, measure_minimap_shift
 from lure_vision import count_matches
 
 class VisionTests(unittest.TestCase):
@@ -33,6 +33,13 @@ class VisionTests(unittest.TestCase):
         self.assertAlmostEqual(scale, 50, delta=1)
         with self.assertRaisesRegex(RuntimeError, "direção"):
             estimate_calibration(before, after, 50, (1, 0))
+
+    def test_fixed_minimap_destination_survives_camera_scroll(self):
+        self.assertEqual(fixed_minimap_cell((10, 20), (58, 44), (101, 101), (2, 3)), (14, 18))
+        self.assertEqual(fixed_minimap_cell((12, 21), (54, 41), (101, 101), (2, 3)), (14, 18))
+        before = self.scene[:100, :100]
+        after = self.scene[:100, 2:102]
+        self.assertAlmostEqual(measure_minimap_shift(before, after, 0, -1), 2, delta=.25)
 
     def test_calibration_scales(self):
         world=self.rng.integers(0,256,(800,1000),dtype=np.uint8)

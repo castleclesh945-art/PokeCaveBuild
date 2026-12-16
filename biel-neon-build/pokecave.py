@@ -95,7 +95,7 @@ class App:
   for label,cmd in [('Atualizar',self.refresh_windows),('Game',self.select_window)]:
    self.btn(extra,label,cmd).pack(side='left',padx=2)
   tools=tk.Frame(auxiliary,bg='#030914',highlightbackground=EDGE,highlightthickness=1);tools.pack(fill='x',padx=2,pady=(2,0))
-  for label,cmd in [('SQM',self.open_sqm),('Lure',self.open_conditions),('Segundo plano',self.toggle_background),('Localizar',self.restore_origin)]:
+  for label,cmd in [('SQM',self.open_sqm),('Destino fixo',self.mark_fixed_destination),('Calibrar mapa',self.calibrate_fixed_minimap),('Lure',self.open_conditions),('Segundo plano',self.toggle_background),('Localizar',self.restore_origin)]:
    self.btn(tools,label,cmd).pack(side='left',expand=True,fill='x',padx=2)
   routewin=tk.Toplevel(self.root);routewin.title('Detalhes da rota');routewin.withdraw();routewin.protocol('WM_DELETE_WINDOW',routewin.withdraw)
   self.tree=ttk.Treeview(routewin,columns=('n','kind','detail','delay'),show='headings')
@@ -133,6 +133,8 @@ class App:
   self.mode_button=self.btn(center,'Modo: Normal',self.toggle_background);self.mode_button.pack(fill='x',padx=12,pady=4)
   self.btn(center,'Condições — Lure',self.open_conditions).pack(fill='x',padx=12,pady=4)
   self.btn(center,'▶  Iniciar',self.start,'#18e65c').pack(fill='x',padx=12,pady=(18,7))
+  self.btn(center,'Calibrar minimapa',self.calibrate_fixed_minimap).pack(fill='x',padx=12,pady=3)
+  self.btn(center,'Marcar destino no mapa',self.mark_fixed_destination).pack(fill='x',padx=12,pady=3)
   self.btn(center,'⌖ Leitura visual de SQM',self.open_sqm,'#ffd45b').pack(fill='x',padx=12,pady=5);self.btn(center,'■  Parar SQM',self.stop,'#8a9ab5').pack(fill='x',padx=12,pady=5);cr=tk.Frame(center,bg='#030b17');cr.pack(fill='x',padx=8,pady=12);self.btn(cr,'⌖ Gravar rota',self.toggle_record).pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⚑ Stand',self.add_stand,'#ffd45b').pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⌫ Limpar',self.clear,'#ff4565').pack(side='left',fill='x',expand=True,padx=3);tk.Label(center,text='F8 alterna gravação; a visão registra os passos. Stand registra SQM.',bg='#030b17',fg='#8aa9c9',justify='center',wraplength=260).pack(pady=8)
   self.count=tk.StringVar(value='Total de Waypoints: 0');tk.Label(right,textvariable=self.count,bg='#030b17',fg='#19baff',font=('Segoe UI',11,'bold')).pack(anchor='w',padx=10,pady=8);self.tree=ttk.Treeview(right,columns=('n','kind','detail','delay'),show='headings',height=9)
   for col,title,width in [('n','#',30),('kind','Tipo',70),('detail','Passo / duração',120),('delay','Delay',55)]:self.tree.heading(col,text=title);self.tree.column(col,width=width,anchor='center')
@@ -252,6 +254,35 @@ class App:
    self.tracker.background=self.background
    self.tracker.restore_route_profile(self.route_sqm_profile)
   except Exception as e:messagebox.showerror('Leitura SQM',str(e))
+ def calibrate_fixed_minimap(self):
+  if self.running or self.recording:return
+  try:
+   self.capture_position()
+   self.tracker.calibrate_minimap()
+   self.tracker.win.withdraw()
+   self.status.set('Minimapa calibrado. Marque um destino no mapa.')
+  except Exception as error:
+   messagebox.showwarning('Calibrar minimapa',str(error))
+
+ def mark_fixed_destination(self):
+  if self.running:return
+  try:
+   if self.recording and not self.poll_recording(reschedule=False):return
+   scene=self.capture_position()
+   position=tuple(self.tracker.pos)
+   target=self.tracker.pick_fixed_minimap_cell(position)
+   if target is None:return
+   self.target.activate()
+   if not self.route:
+    self.tilemap.edges.setdefault(position,set())
+    self.append_waypoint(position)
+    self.remember_tile(position,scene)
+   self.route.append({'type':'destination','position':list(target),'wait':0})
+   self.render()
+   self.status.set(f'Destino fixo marcado no SQM {target}.')
+  except Exception as error:
+   messagebox.showwarning('Destino fixo',str(error))
+
  def restore_origin(self):
   if self.running or self.recording or not self.tracker or not self.tracker.calibrated or not (self.visual_refs or self.origin_reference):
    messagebox.showwarning('Origem','Pare a rota e configure a leitura SQM com referências salvas.');return
@@ -511,7 +542,7 @@ class App:
  def render(self):
   self.tree.delete(*self.tree.get_children())
   for i,a in enumerate(self.route,1):
-   typ=a['type'];detail=(a.get('direction','')+' • '+str(a.get('duration',''))+'s') if typ=='move' else str(a.get('position','Sem coordenada'));self.tree.insert('','end',values=(i,'Waypoint' if typ=='waypoint' else 'Stand',detail,round(a.get('wait',0),2)))
+   typ=a['type'];detail=(a.get('direction','')+' • '+str(a.get('duration',''))+'s') if typ=='move' else str(a.get('position','Sem coordenada'));self.tree.insert('','end',values=(i,{'waypoint':'Waypoint','stand':'Stand','destination':'Destino fixo'}.get(typ,typ),detail,round(a.get('wait',0),2)))
   self.count.set(f'Total de Waypoints: {len(self.route)}')
  def start(self):
   if not pyautogui or not self.target:messagebox.showwarning('Game','Selecione o game e confira dependências.');return
@@ -571,6 +602,7 @@ class App:
      action=self.route[index]
      next_index=index+1
      goal=tuple(action['position'])
+     fixed_destination=action['type']=='destination'
      remaining=float(action.get('wait',0)) if action['type']=='stand' else 0
      explored=set();failures={};traversals={};retry_until=None
      no_progress_since=None
@@ -592,7 +624,7 @@ class App:
         continue
        explored.clear();failures.clear();retry_until=None
        nearest=self.tilemap.nearest_stand_index(self.route, tracker.pos)
-       if self.run_correct and not recovering and nearest is not None and nearest!=index:
+       if self.run_correct and not fixed_destination and not recovering and nearest is not None and nearest!=index:
         next_index=nearest
         recovering=True
         break
@@ -622,7 +654,7 @@ class App:
        n=path[1]
        retry_until=None
       else:
-       option=self.tilemap.exploration_step(p,goal,explored) if self.run_correct and len(explored)<24 else None
+       option=self.tilemap.exploration_step(p,goal,explored) if (self.run_correct or fixed_destination) and len(explored)<24 else None
        if option is None:
         if retry_until is None:retry_until=time.monotonic()+20
         if time.monotonic()>=retry_until:
@@ -670,7 +702,7 @@ class App:
         traversals.clear()
        no_progress_since=None
        self.remember_tile(position,after)
-       if position!=n and self.run_correct and not recovering:
+       if position!=n and self.run_correct and not fixed_destination and not recovering:
         nearest=self.tilemap.nearest_stand_index(self.route, position)
         if nearest is not None and nearest!=index:
          next_index=nearest
@@ -736,7 +768,10 @@ class App:
    checked=[]
    for a in d['actions']:
     pos=tuple(a['position'])
-    if a['type'] not in ('stand','waypoint') or pos not in graph.edges:raise ValueError('Stand inválido')
+    if (len(pos)!=2 or any(type(v) is not int for v in pos)
+        or a['type'] not in ('stand','waypoint','destination')
+        or (a['type']!='destination' and pos not in graph.edges)):
+     raise ValueError('Destino SQM inválido')
     import math
     wait=float(a.get('wait',0))
     if not math.isfinite(wait) or not 0<=wait<=3600:raise ValueError('Tempo de espera inválido')
