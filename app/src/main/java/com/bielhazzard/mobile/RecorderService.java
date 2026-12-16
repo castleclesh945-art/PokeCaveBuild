@@ -67,7 +67,8 @@ public final class RecorderService extends AccessibilityService {
             main.postDelayed(this, 16);
         }
     };
-    private Button record, stand, play, stop, calibrate, destination;
+    private Button record, stand, play, stop, calibrate, destination, currentDestination;
+    private boolean recordAfterMapCalibration;
     private boolean markingMapDestination;
     private boolean recoveringMapDestination;
     private LinearLayout rehearsalControls;
@@ -132,11 +133,8 @@ public final class RecorderService extends AccessibilityService {
         button(buttons, "Fechar", v -> { finish("Parado."); removeControls(); });
         controls.addView(buttons);
         LinearLayout destinationControls = new LinearLayout(this);
-        destination = button(destinationControls, "Marcar destino no mapa", v -> {
-            if (mode != Mode.RECORDING || sending || finger) return;
-            markingMapDestination = true;
-            label("Toque no SQM desejado dentro do minimapa.");
-        });
+        destination = button(destinationControls, "Marcar destino no mapa", v -> markMapDestination());
+        currentDestination = button(destinationControls, "Marcar SQM atual", v -> markCurrentDestination());
         controls.addView(destinationControls);
         rehearsalControls = new LinearLayout(this);
         button(rehearsalControls, "Traçar SQM", v -> showRehearsal("trace"));
@@ -240,7 +238,8 @@ public final class RecorderService extends AccessibilityService {
         calibrate.setEnabled(mode == Mode.IDLE);
         rehearsalControls.setVisibility(mode == Mode.IDLE ? View.VISIBLE : View.GONE);
         stand.setEnabled(mode == Mode.RECORDING);
-        destination.setVisibility(mode == Mode.RECORDING ? View.VISIBLE : View.GONE);
+        destination.setVisibility(mode == Mode.IDLE || mode == Mode.RECORDING ? View.VISIBLE : View.GONE);
+        currentDestination.setVisibility(mode == Mode.RECORDING ? View.VISIBLE : View.GONE);
         play.setEnabled(mode == Mode.IDLE);
         stop.setText(mode == Mode.DRIVING ? "Parar SQM" : "Parar");
         stop.setEnabled(mode != Mode.IDLE);
@@ -397,6 +396,58 @@ public final class RecorderService extends AccessibilityService {
         }
     }
 
+    private void markMapDestination() {
+        if (mode == Mode.RECORDING) {
+            if (sending || finger) return;
+            if (!ScreenCaptureService.minimapCalibrated()) {
+                label("Use Marcar SQM atual ou encerre a gravação para calibrar o minimapa automaticamente.");
+                return;
+            }
+            markingMapDestination = true;
+            label("Toque no SQM desejado dentro do minimapa.");
+            return;
+        }
+        if (mode != Mode.IDLE) return;
+        if (!ScreenCaptureService.minimapCalibrated()) {
+            if (!captureIsFresh()) {
+                label("Ative a captura com o jogo aberto para calibrar o minimapa automaticamente.");
+                return;
+            }
+            loadDirections(foreground());
+            if (directionToBind != directions.length || !inTarget(directionLayout)
+                    || !layoutMatches(directionLayout)) {
+                label("Configure Direções uma vez para o app calibrar o minimapa automaticamente.");
+                return;
+            }
+            recordAfterMapCalibration = true;
+            automaticAttempted = true;
+            ScreenCaptureService.cancelAutomaticCalibration();
+            startAutomaticCalibration(false);
+            return;
+        }
+        beginRecord();
+        if (mode == Mode.RECORDING) markMapDestination();
+    }
+
+    private void markCurrentDestination() {
+        if (mode != Mode.RECORDING || sending || finger || !inTarget(draft)
+                || draft.steps.size() >= Route.LIMIT) return;
+        observeRecordedPosition();
+        if (!recordedPositionReliable || recordConfirmedAt == 0
+                || !ScreenCaptureService.confirmRecordedStand(recordedX, recordedY)) {
+            label("Aguardando reconhecer o SQM atual para marcar o destino.");
+            return;
+        }
+        markingMapDestination = false;
+        long now = SystemClock.uptimeMillis();
+        Route.Step step = new Route.Step(Math.max(0L, Math.min(120000L, now - previousAt)),
+                0, new float[0]).atSqm(recordedX, recordedY, false);
+        step.mapDestination = true;
+        draft.steps.add(step);
+        previousAt = now;
+        label("Destino fixo marcado no SQM atual.");
+    }
+
     private void checkAutomaticCalibration() {
         if (mode != Mode.IDLE || showingCalibration || sqmDialog != null) return;
         android.content.SharedPreferences settings = getSharedPreferences("settings", MODE_PRIVATE);
@@ -430,7 +481,7 @@ public final class RecorderService extends AccessibilityService {
         }
         if (ScreenCaptureService.calibrationPhase() != phase) {
             if (SystemClock.uptimeMillis() >= deadline) {
-                if (!fromScene) {
+                if (!fromScene && !recordAfterMapCalibration) {
                     ScreenCaptureService.cancelAutomaticCalibration();
                     startAutomaticCalibration(true);
                     return;
@@ -442,7 +493,12 @@ public final class RecorderService extends AccessibilityService {
             return;
         }
         if (phase == 4) {
+            boolean startMapRecording = recordAfterMapCalibration;
             finish("Escala calibrada automaticamente. Pode traçar a rota em SQMs.");
+            if (startMapRecording) {
+                beginRecord();
+                if (mode == Mode.RECORDING) markMapDestination();
+            }
         } else if (phase == 2) {
             ScreenCaptureService.calibrate(fromScene);
             waitForCalibration(run, fromScene, 3, SystemClock.uptimeMillis() + 5000);
@@ -597,7 +653,7 @@ public final class RecorderService extends AccessibilityService {
             markingMapDestination = false;
             int[] cell = ScreenCaptureService.mapCellAt(path[0], path[1], draft.width, draft.height);
             if (cell == null) {
-                label("Calibre pelo minimapa e toque dentro dele para marcar o destino.");
+                label("Toque fora do minimapa reconhecido ou posição visual indisponível. Tente marcar de novo.");
                 return;
             }
             step.atSqm(cell[0], cell[1], false);
@@ -774,7 +830,7 @@ public final class RecorderService extends AccessibilityService {
         List<RecordedRouteRecovery.Checkpoint> result = new ArrayList<>();
         for (int i = 0; i < route.steps.size(); i++) {
             Route.Step step = route.steps.get(i);
-            if (step.duration == 0 && step.hasSqm())
+            if (step.duration == 0 && !step.mapDestination && step.hasSqm())
                 result.add(new RecordedRouteRecovery.Checkpoint(i, step.sqmX, step.sqmY));
         }
         if (result.isEmpty() && route.hasOrigin)
@@ -1123,6 +1179,7 @@ public final class RecorderService extends AccessibilityService {
         main.removeCallbacksAndMessages(null);
         Mode previous = mode;
         markingMapDestination = false;
+        recordAfterMapCalibration = false;
         recoveringMapDestination = false;
         if (previous == Mode.RECORDING) {
             recordingSqmFrames = false;

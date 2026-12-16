@@ -29,7 +29,7 @@ final class Route {
     }
 
     boolean hasGestures() {
-        for (Step step : steps) if (step.duration != 0) return true;
+        for (Step step : steps) if (step.duration != 0 || step.mapDestination) return true;
         return false;
     }
 
@@ -109,7 +109,7 @@ final class Route {
                 step.sqmY = validatedSqm(sqm, 1);
             }
             step.mapDestination = raw.optBoolean("mapDestination", false);
-            if (step.mapDestination && (duration == 0 || !step.hasSqm()))
+            if (step.mapDestination && !step.hasSqm())
                 throw new JSONException("Destino SQM inválido");
             step.automaticStand = raw.optBoolean("automaticStand", false);
             if (step.automaticStand && (step.duration != 0 || !step.hasSqm()))

@@ -432,12 +432,27 @@ public final class ScreenCaptureService extends Service {
         }
     }
 
+    static boolean minimapCalibrated() {
+        ScreenCaptureService service = activeService;
+        if (service == null) return false;
+        synchronized (service) {
+            return !service.sceneTracking && service.navigationPipeline.calibrationPhase() == 4;
+        }
+    }
+
+    private boolean matchesMapAspect(int width, int height) {
+        if (width <= 0 || height <= 0 || captureWidth <= 0 || captureHeight <= 0) return false;
+        return Math.abs((long) captureWidth * height - (long) captureHeight * width)
+                <= Math.max(width, height);
+    }
+
     static int[] mapCellAt(float x, float y, int width, int height) {
         ScreenCaptureService service = activeService;
         if (service == null) return null;
         synchronized (service) {
-            if (service.sceneTracking || service.captureWidth != width || service.captureHeight != height) return null;
-            return service.navigationPipeline.mapCellAt(x, y, System.nanoTime());
+            if (service.sceneTracking || !service.matchesMapAspect(width, height)) return null;
+            return service.navigationPipeline.mapCellAt(x * service.captureWidth / width,
+                    y * service.captureHeight / height, System.nanoTime());
         }
     }
 
@@ -445,8 +460,11 @@ public final class ScreenCaptureService extends Service {
         ScreenCaptureService service = activeService;
         if (service == null) return null;
         synchronized (service) {
-            if (service.sceneTracking || service.captureWidth != width || service.captureHeight != height) return null;
-            return service.navigationPipeline.mapScreenPoint(x, y, System.nanoTime());
+            if (service.sceneTracking || !service.matchesMapAspect(width, height)) return null;
+            float[] point = service.navigationPipeline.mapScreenPoint(x, y, System.nanoTime());
+            if (point == null) return null;
+            return new float[]{point[0] * width / service.captureWidth,
+                    point[1] * height / service.captureHeight};
         }
     }
 
