@@ -3,7 +3,7 @@ from unittest.mock import patch
 import numpy as np
 import cv2
 from sqm_vision import estimate_scene_shift, estimate_feature_shift, estimate_grid_shift, same_stationary_scene
-from sqm_vision import estimate_consensus_shift, estimate_calibration, fixed_minimap_cell, measure_minimap_shift
+from sqm_vision import estimate_consensus_shift, estimate_calibration, fixed_minimap_cell, measure_minimap_shift, match_nearby_sqm
 from lure_vision import count_matches
 
 class VisionTests(unittest.TestCase):
@@ -40,6 +40,14 @@ class VisionTests(unittest.TestCase):
         before = self.scene[:100, :100]
         after = self.scene[:100, 2:102]
         self.assertAlmostEqual(measure_minimap_shift(before, after, 0, -1), 2, delta=.25)
+
+    def test_relocalizes_after_camera_moves_from_saved_view(self):
+        world = self.rng.integers(0, 256, (600, 720), dtype=np.uint8)
+        saved = world[100:400, 100:460]
+        moved = world[125:425, 150:510]
+        self.assertEqual(match_nearby_sqm(saved, moved, 25)[1], (2, 1))
+        unrelated = self.rng.integers(0, 256, saved.shape, dtype=np.uint8)
+        self.assertIsNone(match_nearby_sqm(saved, unrelated, 25))
 
     def test_calibration_scales(self):
         world=self.rng.integers(0,256,(800,1000),dtype=np.uint8)

@@ -315,6 +315,7 @@ class App:
   if self.origin_reference:
    refs.setdefault(tuple(self.origin_reference['position']),self.origin_reference['image'])
   scores=[]
+  nearby_refs=[]
   for p,variants in refs.items():
    if isinstance(variants,str):variants=[variants]
    best=-1.0
@@ -322,14 +323,28 @@ class App:
     ref=self.decode_reference(encoded)
     if ref is None or ref.shape!=now.shape or np.std(ref)<8:continue
     score=float(cv2.matchTemplate(now,ref,cv2.TM_CCOEFF_NORMED)[0,0])
-    if np.isfinite(score):best=max(best,score)
+    if np.isfinite(score):
+     best=max(best,score)
+     nearby_refs.append((score,p,encoded))
    if best>=0:scores.append((best,p))
   scores.sort(reverse=True)
-  if not scores or scores[0][0]<.90:raise ValueError('Nenhum SQM reconhecido com confiança.')
-  score,p=scores[0]
-  if len(scores)>1 and score-scores[1][0]<.04:raise ValueError('Cenários semelhantes: localização ambígua.')
+  if scores and scores[0][0]>=.90 and (len(scores)==1 or scores[0][0]-scores[1][0]>=.04):
+   return scores[0]
 
-  return score,p
+  from sqm_vision import match_nearby_sqm
+  candidates={}
+  for _,p,encoded in sorted(nearby_refs,reverse=True)[:8]:
+   result=match_nearby_sqm(self.decode_reference(encoded),now,self.tracker.px_tile)
+   if result is not None:
+    score,(dx,dy)=result
+    cell=(p[0]+dx,p[1]+dy)
+    candidates[cell]=max(score,candidates.get(cell,0))
+  matches=sorted(((score,cell) for cell,score in candidates.items()),reverse=True)
+  if matches and (len(matches)==1 or matches[0][0]-matches[1][0]>=.04):
+   return matches[0]
+  if len(matches)>1 or (scores and scores[0][0]>=.90):
+   raise ValueError('Cenários semelhantes: localização ambígua.')
+  raise ValueError('Nenhum SQM reconhecido. Volte perto do ponto onde a rota foi marcada.')
  def compare_origin(self):
   try:
    score,p=self.match_location()
@@ -351,7 +366,7 @@ class App:
      deadline=time.monotonic()+15
     elif self.window_ready():
      score,p=self.match_location()
-     if score>=.96 and p in self.tilemap.edges:
+     if score>=.96:
       if self.stop_event.wait(.3):return False
       if not self.pause_event.is_set() or not self.lure_hold.is_set() or not self.window_ready():
        continue
@@ -359,6 +374,7 @@ class App:
       score2,p2=self.match_location(scene)
       if p2==p and score2>=.96:
        tracker.anchor(p,scene)
+       self.tilemap.edges.setdefault(p,set())
        return True
    except Exception:
     pass
@@ -385,6 +401,7 @@ class App:
   elif not tracker.confirm_stationary(scene):
    _,position=self.match_location(scene)
    tracker.anchor(position,scene)
+   self.tilemap.edges.setdefault(position,set())
   return scene
  def remember_tile(self,p,scene):
   if p not in self.visual_refs and len(self.visual_refs)>=500:return

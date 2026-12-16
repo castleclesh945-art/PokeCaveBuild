@@ -114,6 +114,32 @@ def estimate_calibration(a,b,guess=None,expected_scroll=None):
     dist=float(max(map(abs,shift)))
     return dist,response
 
+def match_nearby_sqm(reference, current, scale):
+    """Relocalize using overlapping artwork after the camera has scrolled."""
+    if reference.shape != current.shape or min(current.shape) < 80:
+        return None
+    motion = estimate_scene_shift(reference, current, scale)
+    if motion is None or motion[1] < .35:
+        return None
+    shift, _ = motion
+    offset = tuple(round(-pixel / scale) for pixel in shift)
+    if max(map(abs, offset)) > 3 or any(
+            abs(pixel / scale + cell) > .18 for pixel, cell in zip(shift, offset)):
+        return None
+    dx, dy = (round(-cell * scale) for cell in offset)
+    height, width = current.shape
+    left, top = max(0, -dx), max(0, -dy)
+    right, bottom = min(width, width - dx), min(height, height - dy)
+    if (right - left) * (bottom - top) < .4 * width * height:
+        return None
+    a = reference[top:bottom, left:right]
+    b = current[top+dy:bottom+dy, left+dx:right+dx]
+    if min(a.std(), b.std()) < 8:
+        return None
+    score = float(cv2.matchTemplate(b, a, cv2.TM_CCOEFF_NORMED)[0, 0])
+    return (score, offset) if np.isfinite(score) and score >= .94 else None
+
+
 def fixed_minimap_cell(position, point, shape, scales):
     height, width = shape
     x, y = point
