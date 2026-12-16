@@ -90,6 +90,7 @@ public final class RecorderService extends AccessibilityService {
     private int recordedX = UNKNOWN_SQM, recordedY = UNKNOWN_SQM, recordedMoves, movesSinceStand;
     private int pendingGestureIndex = -1;
     private boolean recordedPositionReliable, pendingAutomaticStand;
+    private boolean automaticRecordingStands = true;
     private int pendingStandX, pendingStandY;
     private int recoveryIndex = -1, recoveryTries;
     private RecordedRouteRecovery.Cell recoveryLast, recoveryExpected, recoveryGoal;
@@ -126,12 +127,19 @@ public final class RecorderService extends AccessibilityService {
         controls.setBackground(bg);
         LinearLayout buttons = new LinearLayout(this);
         record = button(buttons, "Gravar", v -> beginRecord());
-        stand = button(buttons, "Stand", v -> markStand());
+        stand = button(buttons, "Stand SQM", v -> markStand());
         play = button(buttons, "Start", v -> beginPlayback());
         calibrate = button(buttons, "Calibrar", v -> calibrate(false));
         stop = button(buttons, "Parar", v -> finish(mode == Mode.DRIVING ? "Rota SQM parada." : "Parado."));
         button(buttons, "Fechar", v -> { finish("Parado."); removeControls(); });
         controls.addView(buttons);
+        android.widget.CheckBox autoStand = new android.widget.CheckBox(this);
+        autoStand.setText("Stand automático a cada 4 SQMs");
+        autoStand.setTextColor(0xffd9e9f5);
+        autoStand.setChecked(getSharedPreferences("settings", MODE_PRIVATE).getBoolean("automatic_recording_stands", true));
+        autoStand.setEnabled(mode == Mode.IDLE);
+        autoStand.setOnCheckedChangeListener((v, checked) -> getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("automatic_recording_stands", checked).apply());
+        controls.addView(autoStand);
         LinearLayout destinationControls = new LinearLayout(this);
         destination = button(destinationControls, "Marcar destino no mapa", v -> markMapDestination());
         currentDestination = button(destinationControls, "Marcar SQM atual", v -> markCurrentDestination());
@@ -579,6 +587,7 @@ public final class RecorderService extends AccessibilityService {
         recordFrameNanos = recordConfirmedAt = 0L;
         visualCandidateX = visualCandidateY = recordedX = recordedY = UNKNOWN_SQM;
         candidateCount = recordedMoves = movesSinceStand = 0;
+        automaticRecordingStands = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("automatic_recording_stands", true);
         recordedPositionReliable = pendingAutomaticStand = false;
         pendingGestureIndex = -1;
         draftName = nextName;
@@ -700,6 +709,7 @@ public final class RecorderService extends AccessibilityService {
     private void observeRecordedPosition() {
         if (mode != Mode.RECORDING || draft == null) return;
         if (!captureIsFresh()) {
+            recordedPositionReliable = false;
             recordConfirmedAt = 0L;
             candidateCount = 0;
             ScreenCaptureService.clearRecordingFrames();
@@ -713,6 +723,7 @@ public final class RecorderService extends AccessibilityService {
     private void observeRecordedFrame(ScreenCaptureService.MinimapSnapshot snapshot) {
         if (!snapshotIsFresh(snapshot.timestampNanos) || snapshot.update == null
                 || !snapshot.update.accepted || snapshot.update.confidence < 0.90) {
+            recordedPositionReliable = false;
             recordConfirmedAt = 0L;
             candidateCount = 0;
             return;
@@ -772,7 +783,7 @@ public final class RecorderService extends AccessibilityService {
             if (action.duration != 0) action.atSqm(x, y, false);
             pendingGestureIndex = -1;
         }
-        if (movesSinceStand >= 4) {
+        if (automaticRecordingStands && movesSinceStand >= 4) {
             pendingStandX = x;
             pendingStandY = y;
             pendingAutomaticStand = true;
