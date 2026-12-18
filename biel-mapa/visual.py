@@ -76,7 +76,10 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
                     click(current)
                     clicked = True
         previous_position = current
-        cancel.wait(.22)
+        # Confirm arrivals and lock the next click quickly. Use a slower
+        # cadence during transit or while the terrain is unrecognized.
+        confirming = arrivals or (not clicked and current is not None and not offscreen)
+        cancel.wait(.065 if confirming else .14)
     if cancel.is_set():
         return
     if clicked:

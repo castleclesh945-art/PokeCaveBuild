@@ -54,6 +54,8 @@ class VisualTest(unittest.TestCase):
             follow_destination(capture, click, cancel, landmarks(origin, self.marker),
                                target, self.marker)
             self.assertEqual(capture.call_count, len(frames))
+            waits = [call.args[0] for call in cancel.wait.call_args_list[-5:]]
+            self.assertEqual(waits, [.065, .14, .14, .065, .065])
         self.assertEqual([call.args for call in click.call_args_list],
                          [((69, 104),), ((67, 105),)])
 
