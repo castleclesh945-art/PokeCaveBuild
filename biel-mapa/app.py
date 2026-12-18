@@ -13,12 +13,13 @@ import win32gui
 from PIL import ImageGrab
 from pynput import keyboard, mouse
 
+from attacks import repeat_attacks
 from hunt import load_hunt, save_hunt
 from visual import follow_destination, landmarks, locate, locate_marker
 from window_capture import capture_minimap, click_minimap, send_key
 
 
-HOTKEYS = {keyboard.Key.f7: "mark", keyboard.Key.f8: "record", keyboard.Key.f9: "play", keyboard.Key.f10: "stop"}
+HOTKEYS = {keyboard.Key.f6: "toggle_attacks", keyboard.Key.f7: "mark", keyboard.Key.f8: "record", keyboard.Key.f9: "play", keyboard.Key.f10: "stop"}
 
 
 class App:
@@ -30,6 +31,9 @@ class App:
         self.marker_image = None
         self.map_client_size = None
         self.actions = []
+        self.attack_actions = []
+        self.attack_cancel = threading.Event()
+        self.attack_worker = None
         self.recording = False
         self.last_event = 0
         self.keys = set()
@@ -41,9 +45,10 @@ class App:
         self.window = tk.StringVar()
         self.repeat_route = tk.BooleanVar(value=False)
         self.background_route = tk.BooleanVar(value=False)
+        self.attack_status = tk.StringVar(value="Ataques parados.")
         self.status = tk.StringVar(value="Selecione a janela do jogo com o minimapa aberto.")
         root.title("Biel Hazzard — Mapa")
-        root.geometry("550x605")
+        root.geometry("550x665")
         frame = ttk.Frame(root, padding=18)
         frame.pack(fill="both", expand=True)
         self.windows = ttk.Combobox(frame, textvariable=self.window, state="readonly")
@@ -51,7 +56,8 @@ class App:
         for name, action in (
             ("Atualizar janelas", self.refresh),
             ("Selecionar minimapa", self.configure_map),
-            ("Gravar / encerrar gravação · F8", self.record),
+            ("Gravar ataques · F8", self.record),
+            ("Iniciar / parar ataques · F6", self.toggle_attacks),
             ("Marcar destino no mapa · F7", self.mark),
             ("Testar destino", self.test_destination),
             ("Salvar Hunt", self.save_route),
@@ -64,6 +70,7 @@ class App:
         ttk.Checkbutton(frame, text="Segundo plano (destinos do mapa)",
                         variable=self.background_route).pack(anchor="w", pady=3)
         ttk.Label(frame, textvariable=self.status, wraplength=510).pack(fill="x", pady=6)
+        ttk.Label(frame, textvariable=self.attack_status, wraplength=510).pack(fill="x", pady=(0, 4))
         route_panel = ttk.LabelFrame(frame, text="Destinos da Hunt", padding=6)
         route_panel.pack(fill="both", expand=True)
         rows = ttk.Frame(route_panel)
@@ -76,9 +83,7 @@ class App:
         ttk.Button(route_panel, text="Apagar destino selecionado",
                    command=lambda: self.run_command(self.remove_destination)).pack(anchor="w", pady=(6, 0))
         self.keyboard = keyboard.Listener(on_press=self.key_down, on_release=self.key_up)
-        self.mouse = mouse.Listener(on_click=self.mouse_event, on_scroll=self.mouse_scroll)
         self.keyboard.start()
-        self.mouse.start()
         self.refresh()
         self.poll()
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -110,6 +115,8 @@ class App:
         if not target or not win32gui.IsWindow(target):
             raise ValueError("Selecione a janela do jogo.")
         if self.target != target:
+            if self.attack_worker or self.worker:
+                raise ValueError("Pare a Hunt e os ataques antes de trocar de janela.")
             if self.target is not None and self.actions:
                 raise ValueError("Selecione a janela usada para gravar esta rota.")
             if self.target is not None:
@@ -234,10 +241,7 @@ class App:
             if locate(frame, patches, point, player) != point:
                 raise ValueError("Aproxime o zoom do minimapa até o terreno ficar distinguível.")
             with self.lock:
-                self.actions.extend(("input", 0, ("key", key, False)) for key in self.keys)
-                self.keys.clear()
                 self.actions.append(("map", patches, point))
-                self.last_event = time.monotonic()
             count = self.refresh_destinations(select_last=True)
             self.status.set(f"Destino {count} marcado. Marque o próximo ou teste só este ponto.")
         finally:
@@ -258,13 +262,13 @@ class App:
                                                     filetypes=[("Hunt do Biel Hazzard", "*.hunt")])
             if filename:
                 count = save_hunt(Path(filename), self.roi, self.marker,
-                                  self.map_client_size, self.actions, self.marker_image)
+                                  self.map_client_size, self.actions + self.attack_actions, self.marker_image)
                 self.status.set(f"Hunt salva com {count} destinos em ordem.")
         finally:
             self.busy = False
 
     def load_route(self):
-        if self.worker or self.recording:
+        if self.worker or self.attack_worker or self.recording:
             return
         self.busy = True
         try:
@@ -279,7 +283,9 @@ class App:
                 return
             self.roi, self.marker, self.map_client_size = roi, marker, client_size
             self.marker_image = marker_image
-            self.actions = actions
+            self.actions = [action for action in actions if action[0] == "map"]
+            self.attack_actions = [action for action in actions if action[0] == "input"]
+            self.attack_status.set("Ataques carregados. F6 para iniciar." if self.attack_actions else "Ataques parados.")
             self.refresh_destinations()
             self.target = None
             if marker_image is None:
@@ -290,33 +296,78 @@ class App:
             self.busy = False
 
     def record(self):
-        if self.worker:
+        if self.worker or self.attack_worker:
             return
         if self.recording:
             with self.lock:
                 self.recording = False
-                self.actions.extend(("input", 0, ("key", key, False)) for key in self.keys)
+                self.attack_actions.extend(("input", 0, ("key", key, False)) for key in self.keys)
                 self.keys.clear()
             self.root.deiconify()
-            self.status.set(f"Gravação encerrada. {len(self.actions)} ações.")
+            self.attack_status.set("Ataques gravados. F6 para iniciar." if self.attack_actions else "Nenhuma tecla gravada.")
             return
         self.select()
         self.focus()
         with self.lock:
+            self.attack_actions.clear()
             self.last_event = time.monotonic()
             self.recording = True
+        self.attack_status.set("Gravando teclas de ataque. F8 para encerrar.")
 
     def store_input(self, data):
         with self.lock:
             if self.recording and not self.busy and self.foreground():
-                if data[0] == "key":
-                    if data[2]:
-                        self.keys.add(data[1])
-                    else:
-                        self.keys.discard(data[1])
+                _, vk, pressed = data
+                if pressed:
+                    self.keys.add(vk)
+                elif vk in self.keys:
+                    self.keys.remove(vk)
+                else:
+                    return
                 now = time.monotonic()
-                self.actions.append(("input", now-self.last_event, data))
+                self.attack_actions.append(("input", now-self.last_event, data))
                 self.last_event = now
+
+    def toggle_attacks(self):
+        if self.attack_worker:
+            self.attack_cancel.set()
+            return
+        if self.recording:
+            raise ValueError("Encerre a gravação com F8 antes de iniciar os ataques.")
+        if not self.attack_actions:
+            raise ValueError("Grave as teclas de ataque com F8 primeiro.")
+        self.select()
+        background = self.background_route.get()
+        if not background:
+            self.focus()
+        self.attack_cancel.clear()
+        self.attack_worker = threading.Thread(
+            target=self.play_attacks, args=(tuple(self.attack_actions), self.target, background), daemon=True
+        )
+        self.attack_status.set("Ataques rodando. F6 para parar.")
+        self.attack_worker.start()
+
+    def play_attacks(self, actions, target, background):
+        status = "Ataques parados."
+        try:
+            kb = keyboard.Controller()
+
+            def ready():
+                if not win32gui.IsWindow(target):
+                    raise RuntimeError("A janela do OTP foi fechada.")
+                return background or self.foreground()
+
+            def send(vk, pressed):
+                if background or not self.foreground():
+                    send_key(target, vk, pressed)
+                else:
+                    (kb.press if pressed else kb.release)(keyboard.KeyCode.from_vk(vk))
+
+            repeat_attacks(actions, self.attack_cancel, ready, send, lambda vk: send(vk, False))
+        except Exception as error:
+            status = f"Ataques parados: {error}"
+        finally:
+            self.commands.put(("attack_done", status))
 
     def key_down(self, key):
         if key not in HOTKEYS:
@@ -331,18 +382,6 @@ class App:
             vk = getattr(getattr(key, "value", key), "vk", None)
             if vk:
                 self.store_input(("key", vk, False))
-
-    def mouse_event(self, x, y, button, pressed):
-        if self.recording and self.foreground():
-            left, top, width, height = self.client_bounds()
-            if 0 <= x-left < width and 0 <= y-top < height:
-                self.store_input(("click", (x-left, y-top), button, pressed))
-
-    def mouse_scroll(self, x, y, dx, dy):
-        if self.recording and self.foreground():
-            left, top, width, height = self.client_bounds()
-            if 0 <= x-left < width and 0 <= y-top < height:
-                self.store_input(("scroll", (x-left, y-top), dx, dy))
 
     def navigate(self, patches, point, pointer, background=False):
         if background:
@@ -510,10 +549,17 @@ class App:
         while not self.commands.empty():
             command = self.commands.get()
             if isinstance(command, tuple):
-                if command[0] == "done":
-                    self.worker = None
-                    self.root.deiconify()
-                self.status.set(command[1])
+                if command[0] == "attack_done":
+                    self.attack_worker = None
+                    self.attack_status.set(command[1])
+                    if not self.worker:
+                        self.root.deiconify()
+                else:
+                    if command[0] == "done":
+                        self.worker = None
+                        if not self.attack_worker:
+                            self.root.deiconify()
+                    self.status.set(command[1])
             else:
                 self.run_command(getattr(self, command))
         self.root.after(40, self.poll)
@@ -525,11 +571,11 @@ class App:
 
     def close(self):
         self.cancel.set()
-        if self.worker:
+        self.attack_cancel.set()
+        if self.worker or self.attack_worker:
             self.root.after(80, self.close)
             return
         self.keyboard.stop()
-        self.mouse.stop()
         self.root.destroy()
 
 
