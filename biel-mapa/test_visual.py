@@ -153,6 +153,38 @@ class VisualTest(unittest.TestCase):
         click.assert_called_once_with(point)
         self.assertEqual(capture.call_count, 5)
 
+    def test_three_saved_destinations_over_different_terrain(self):
+        terrain = np.random.default_rng(49).integers(20, 150, (210, 160), dtype=np.uint8)
+        marker = (40, 80)
+        points = [(77, 91), (112, 104), (64, 142)]
+
+        def frame(position):
+            result = terrain.copy()
+            cv2.drawMarker(result, position, 255, markerSize=11)
+            return result
+
+        initial = frame(marker)
+        template = initial[76:85, 36:45].copy()
+        patches = landmarks(initial, marker)
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "rota.hunt"
+            save_hunt(path, (0, 0, 160, 210), marker, (640, 480),
+                      [("map", patches, point) for point in points], template)
+            _, marker, _, actions, template = load_hunt(path, include_marker=True)
+
+        click = Mock()
+        cancel = Mock()
+        cancel.is_set.return_value = False
+        before = initial
+        for _, patches, point in actions:
+            x, y = point
+            arrivals = [frame((x+1, y)), frame((x-1, y)), frame((x, y+1))]
+            capture = Mock(side_effect=[before, before, *arrivals])
+            follow_destination(capture, click, cancel, patches, point, marker, marker_image=template)
+            self.assertEqual(capture.call_count, 5)
+            before = arrivals[-1]
+        self.assertEqual([call.args[0] for call in click.call_args_list], points)
+
     def test_unrelated_map_never_returns_target(self):
         patches = landmarks(self.crop(0, 0), self.marker)
         self.assertIsNone(locate(self.crop(180, 150), patches, (40, 45), self.marker))

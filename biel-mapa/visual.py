@@ -50,9 +50,25 @@ def locate(frame, patches, point, marker):
 
 
 def locate_marker(frame, template):
+    # The white cross stays bright as the terrain behind it changes.
+    bright = int(template.max())
+    if bright >= 235:
+        threshold = bright - 18
+        pattern = cv2.compare(template, threshold, cv2.CMP_GE)
+        ink = cv2.countNonZero(pattern)
+        center = tuple(dimension // 2 for dimension in template.shape)
+        if 5 <= ink <= 40 and pattern[center]:
+            mask = cv2.compare(frame, threshold, cv2.CMP_GE)
+            position = match_marker_pattern(mask, pattern, .92)
+            if position is not None:
+                return position
+    return match_marker_pattern(frame, template, .82)
+
+
+def match_marker_pattern(frame, template, minimum_score):
     scores = cv2.matchTemplate(frame, template, cv2.TM_CCOEFF_NORMED)
     _, best, _, (x, y) = cv2.minMaxLoc(scores)
-    if best < .82:
+    if best < minimum_score:
         return None
     scores[max(0, y-3):y+4, max(0, x-3):x+4] = -1
     if best - scores.max() < .09:
