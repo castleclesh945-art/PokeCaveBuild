@@ -1,5 +1,6 @@
 """Register minimap images in pixel coordinates."""
 from collections import Counter
+import time
 
 import cv2
 import numpy as np
@@ -48,14 +49,38 @@ def locate(frame, patches, point, marker):
     return point[0]+x, point[1]+y
 
 
-def visible_click(point, marker, shape):
-    height, width = shape[:2]
-    if 3 <= point[0] < width-3 and 3 <= point[1] < height-3:
-        return point
-    dx, dy = (p-m for p, m in zip(point, marker))
-    limits = [1.0]
-    for delta, start, end in ((dx, marker[0], width), (dy, marker[1], height)):
-        if delta:
-            limits.append(((end-4 if delta > 0 else 3)-start)/delta)
-    fraction = max(0, min(limits))
-    return round(marker[0]+dx*fraction), round(marker[1]+dy*fraction)
+def follow_destination(capture, click, cancel, patches, point, marker, timeout=45):
+    deadline = time.monotonic() + timeout
+    clicked = False
+    arrivals = 0
+    previous_frame = None
+    current = None
+    previous_position = None
+    offscreen = False
+    while not cancel.is_set() and time.monotonic() < deadline:
+        frame = capture()
+        if not np.array_equal(frame, previous_frame):
+            current = locate(frame, patches, point, marker)
+            previous_frame = frame
+        if current == marker:
+            arrivals += 1
+            if arrivals == 3:
+                return
+        else:
+            arrivals = 0
+            if not clicked and current is not None:
+                x, y = current
+                height, width = frame.shape[:2]
+                offscreen = not (3 <= x < width - 3 and 3 <= y < height - 3)
+                if not offscreen and current == previous_position and not cancel.is_set():
+                    click(current)
+                    clicked = True
+        previous_position = current
+        cancel.wait(.22)
+    if cancel.is_set():
+        return
+    if clicked:
+        raise RuntimeError("Clique enviado. O minimapa não confirmou a chegada.")
+    if offscreen:
+        raise RuntimeError("O destino está fora da área visível do minimapa.")
+    raise RuntimeError("Não consegui localizar o destino. Confira o minimapa e o zoom.")

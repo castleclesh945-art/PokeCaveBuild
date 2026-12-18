@@ -11,7 +11,7 @@ import win32gui
 from PIL import ImageGrab
 from pynput import keyboard, mouse
 
-from visual import landmarks, locate, visible_click
+from visual import follow_destination, landmarks, locate
 
 
 HOTKEYS = {keyboard.Key.f7: "mark", keyboard.Key.f8: "record", keyboard.Key.f9: "play", keyboard.Key.f10: "stop"}
@@ -256,31 +256,19 @@ class App:
                 self.store_input(("scroll", (x-left, y-top), dx, dy))
 
     def navigate(self, patches, point, pointer):
-        deadline = time.monotonic()+45
-        click_after = 0
-        confirmed = 0
-        while not self.cancel.is_set() and time.monotonic() < deadline:
-            frame = self.capture(self.roi)
-            current = locate(frame, patches, point, self.marker)
-            if current is not None:
-                if max(abs(a-b) for a, b in zip(current, self.marker)) <= 2:
-                    confirmed += 1
-                    if confirmed >= 3:
-                        return
-                else:
-                    confirmed = 0
-                    now = time.monotonic()
-                    if now >= click_after and self.foreground():
-                        click = visible_click(current, self.marker, frame.shape)
-                        left, top, _, _ = self.client_bounds()
-                        pointer.position = (left+self.roi[0]+click[0], top+self.roi[1]+click[1])
-                        pointer.click(mouse.Button.left)
-                        click_after = now+1.2
-            else:
-                confirmed = 0
-            self.cancel.wait(.12)
-        if not self.cancel.is_set():
-            raise RuntimeError("Destino não alcançado. Confira o zoom e a caminhada pelo clique no minimapa.")
+        def click(destination):
+            if not self.foreground():
+                raise RuntimeError("O OTP perdeu o foco antes do clique.")
+            left, top, _, _ = self.client_bounds()
+            x, y = destination
+            pointer.position = (left + self.roi[0] + x, top + self.roi[1] + y)
+            if self.foreground() and not self.cancel.is_set():
+                pointer.click(mouse.Button.left)
+            elif not self.cancel.is_set():
+                raise RuntimeError("O OTP perdeu o foco antes do clique.")
+
+        follow_destination(lambda: self.capture(self.roi), click, self.cancel,
+                           patches, point, self.marker)
 
     def play(self):
         if self.recording or self.worker:
@@ -299,11 +287,16 @@ class App:
         kb, pointer = keyboard.Controller(), mouse.Controller()
         status = "Rota concluída."
         try:
+            destination_number = 0
             for kind, arg, value in actions:
                 if self.cancel.is_set():
                     break
                 if kind == "map":
-                    self.navigate(arg, value, pointer)
+                    destination_number += 1
+                    try:
+                        self.navigate(arg, value, pointer)
+                    except RuntimeError as error:
+                        raise RuntimeError(f"Destino {destination_number}: {error}") from error
                     continue
                 if self.cancel.wait(arg):
                     break
