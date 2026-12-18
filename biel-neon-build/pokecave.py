@@ -990,6 +990,16 @@ class App:
       remaining=None
       retry_until=None
       continue
+     if strict:
+      # A newly blocked edge can make the selected Stand unreachable.
+      # Re-evaluate from the confirmed position, retaining original progress.
+      alternative=nearest_checkpoint(self.tilemap,p,self.route,index)
+      if alternative is not None and alternative[0]!=recovery[0]:
+       recovery=checkpoint_from(p,index)
+       remaining=None
+       attempted_native=False
+       retry_until=None
+       continue
      if retry_until is None:
       retry_until=time.monotonic()+20
       announce('Caminho bloqueado; aguardando passagem até '+str(goal))
