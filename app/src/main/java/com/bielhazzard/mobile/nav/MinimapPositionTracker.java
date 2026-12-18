@@ -49,16 +49,19 @@ public final class MinimapPositionTracker {
         return true;
     }
 
-    boolean reanchor(int x, int y, long timestampNanos) {
+    boolean reanchor(int x, int y, double offsetX, double offsetY, long timestampNanos) {
         if (!continuityLost || !calibration.isReady() || timestampNanos <= lastTimestampNanos) return false;
-        playerPixelX = x * calibration.pixelsPerSqmX();
-        playerPixelY = y * calibration.pixelsPerSqmY();
+        playerPixelX = (x + offsetX) * calibration.pixelsPerSqmX();
+        playerPixelY = (y + offsetY) * calibration.pixelsPerSqmY();
         sqmX = x;
         sqmY = y;
         lastTimestampNanos = timestampNanos;
         continuityLost = false;
         return true;
     }
+
+    double cellOffsetX() { return playerPixelX / calibration.pixelsPerSqmX() - sqmX; }
+    double cellOffsetY() { return playerPixelY / calibration.pixelsPerSqmY() - sqmY; }
 
     public int x() { return sqmX; }
     public int y() { return sqmY; }
@@ -67,6 +70,8 @@ public final class MinimapPositionTracker {
     public void invalidate() {
         if (lastTimestampNanos != 0) continuityLost = true;
     }
+
+    void requireLandmark() { continuityLost = true; }
 
     public void reset() {
         continuityLost = false;

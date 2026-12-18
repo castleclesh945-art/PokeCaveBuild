@@ -43,7 +43,12 @@ public final class GridMap {
         if (contains(x,y)) temporaryBlocks.remove(index(x,y));
     }
     public boolean isWalkable(int x, int y, long nowMillis) {
-        if (!contains(x,y) || terrain(x,y) != FREE) return false;
+        return canEnter(x, y, nowMillis, false);
+    }
+
+    boolean canEnter(int x, int y, long nowMillis, boolean allowUnknown) {
+        if (!contains(x,y) || (terrain(x,y) != FREE
+                && !(allowUnknown && terrain(x,y) == UNKNOWN))) return false;
         Integer key = index(x,y);
         Long expiry = temporaryBlocks.get(key);
         if (expiry == null) return true;

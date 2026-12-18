@@ -3,10 +3,12 @@ name: Biel Hazzard Android
 # CI validates route safety, screen capture, motion analysis, and overlay diagnostics.
 on:
   push:
-    branches: [codex/biel-hazzard-mobile, biel-mobile-navigation-rebuild]
+    branches: [codex/biel-hazzard-mobile, biel-mobile-navigation-rebuild, finalize-mobile]
+  pull_request:
+    branches: [biel-mobile-navigation-rebuild]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -32,7 +34,7 @@ jobs:
           sed 's/<manifest xmlns:/<manifest package="com.bielhazzard.mobile.hunts" xmlns:/' "$src/AndroidManifest.xml" > "$out/AndroidManifest.xml"
           "$tools/aapt2" compile --dir "$src/res" -o "$out/resources.zip"
           "$tools/aapt2" link -I "$platform" --manifest "$out/AndroidManifest.xml" \
-            --min-sdk-version 24 --target-sdk-version 34 --version-code 1 --version-name 0.2.0 \
+            --min-sdk-version 24 --target-sdk-version 34 --version-code 2 --version-name 0.3.0 \
             -o "$out/package.apk" "$out/resources.zip"
           mapfile -t java_files < <(find "$src/java" -name '*.java' -print)
           javac -encoding UTF-8 -source 8 -target 8 -classpath "$platform" -d "$out/classes" "${java_files[@]}"
@@ -41,6 +43,8 @@ jobs:
             app/src/main/java/com/bielhazzard/mobile/nav/GridMap.java \
             app/src/main/java/com/bielhazzard/mobile/nav/AStarPlanner.java \
             app/src/main/java/com/bielhazzard/mobile/nav/NavigationEngine.java \
+            app/src/main/java/com/bielhazzard/mobile/nav/RouteRehearsal.java \
+            app/src/main/java/com/bielhazzard/mobile/nav/RecordedRouteRecovery.java \
             app/src/main/java/com/bielhazzard/mobile/nav/BlockMotionEstimator.java \
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapRegion.java \
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapMotionEstimator.java \
@@ -48,8 +52,10 @@ jobs:
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapPositionTracker.java \
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapMapBuilder.java \
             app/src/main/java/com/bielhazzard/mobile/nav/MinimapNavigationPipeline.java \
-            app/src/test/java/com/bielhazzard/mobile/nav/NavigationEngineTest.java
+            app/src/test/java/com/bielhazzard/mobile/nav/NavigationEngineTest.java \
+            app/src/test/java/com/bielhazzard/mobile/nav/RecordedRouteRecoveryTest.java
           java -cp "$out/test-classes" com.bielhazzard.mobile.nav.NavigationEngineTest
+          java -cp "$out/test-classes" com.bielhazzard.mobile.nav.RecordedRouteRecoveryTest
           jar cf "$out/classes.jar" -C "$out/classes" .
           "$tools/d8" --lib "$platform" --min-api 24 --output "$out/dex" "$out/classes.jar"
           zip -j -q "$out/package.apk" "$out/dex/classes.dex"
@@ -72,3 +78,22 @@ jobs:
           name: Biel-Hazzard-Mobile
           path: deliver/Biel-Hazzard-Mobile-Hunts.apk
           if-no-files-found: error
+      - name: Publish signed APK for direct download
+        if: github.event_name == 'push' && github.ref == 'refs/heads/finalize-mobile'
+        shell: bash
+        run: |
+          set -euo pipefail
+          build="$RUNNER_TEMP/Biel-Hazzard-Mobile-Hunts.apk"
+          cp deliver/Biel-Hazzard-Mobile-Hunts.apk "$build"
+          branch="downloads/android-$(echo "$GITHUB_SHA" | cut -c1-7)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan "$branch"
+          git rm -rf . >/dev/null 2>&1 || true
+          git clean -fdx >/dev/null
+          cp "$build" Biel-Hazzard-Mobile-Hunts.apk
+          sha256sum Biel-Hazzard-Mobile-Hunts.apk > SHA256SUMS.txt
+          git add Biel-Hazzard-Mobile-Hunts.apk SHA256SUMS.txt
+          git commit -m "release(android): signed APK from $GITHUB_SHA"
+          git push origin "HEAD:refs/heads/$branch"
+          echo "APK_URL=https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$branch/Biel-Hazzard-Mobile-Hunts.apk" >> "$GITHUB_STEP_SUMMARY"

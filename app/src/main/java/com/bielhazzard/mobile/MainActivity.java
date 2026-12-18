@@ -48,10 +48,10 @@ public final class MainActivity extends Activity {
         scroll.addView(page);
         setContentView(scroll);
 
-        TextView title = label("Biel Hazzard Mobile", 28);
+        TextView title = label("Biel Hazzard Mobile 0.3.0", 28);
         title.setTextColor(0xff63d8ff);
         page.addView(title);
-        TextView limitation = label("Versão de diagnóstico. Você pode gravar hunts e testar a captura da tela. A navegação automática está bloqueada até a validação da posição e do terreno.", 14);
+        TextView limitation = label("Selecione uma hunt e toque em Start no controle flutuante, com o jogo aberto no ponto inicial. Start repete os gestos gravados. Use Simular para testar o traçado em SQMs.", 14);
         limitation.setTextColor(0xffffc66d);
         page.addView(limitation);
         page.addView(label("Minhas hunts", 19));
@@ -77,6 +77,16 @@ public final class MainActivity extends Activity {
         loop.setOnCheckedChangeListener((v, checked) -> getSharedPreferences("settings", MODE_PRIVATE)
                 .edit().putBoolean("loop", checked).apply());
         page.addView(loop);
+        Button game = addButton(page, "Escolher jogo para captura", v -> chooseCaptureGame((Button) v));
+        showCaptureGame(game);
+        Switch automatic = new Switch(this);
+        automatic.setText("Calibrar automaticamente ao abrir o jogo");
+        automatic.setTextColor(0xffd9e9f5);
+        automatic.setChecked(getSharedPreferences("settings", MODE_PRIVATE)
+                .getBoolean("automatic_calibration", true));
+        automatic.setOnCheckedChangeListener((v, checked) -> getSharedPreferences("settings", MODE_PRIVATE)
+                .edit().putBoolean("automatic_calibration", checked).apply());
+        page.addView(automatic);
         addButton(page, "Ativar captura visual", v -> requestScreenCapture());
         addButton(page, "Parar captura visual", v -> {
             stopService(new Intent(this, ScreenCaptureService.class));
@@ -91,8 +101,37 @@ public final class MainActivity extends Activity {
             }
             recorder.setNextName(name.getText().toString());
             recorder.showControls();
-            moveTaskToBack(true);
+            String target = getSharedPreferences("settings", MODE_PRIVATE).getString("capture_game", "");
+            Intent launch = target.isEmpty() ? null : getPackageManager().getLaunchIntentForPackage(target);
+            if (launch == null) moveTaskToBack(true);
+            else startActivity(launch);
         });
+    }
+
+    private void showCaptureGame(Button button) {
+        String name = getSharedPreferences("settings", MODE_PRIVATE).getString("capture_game_label", "");
+        button.setText(name.isEmpty() ? "Escolher jogo para captura" : "Jogo da captura • " + name);
+    }
+
+    private void chooseCaptureGame(Button button) {
+        android.content.pm.PackageManager manager = getPackageManager();
+        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        java.util.Map<String, String> apps = new java.util.LinkedHashMap<>();
+        for (android.content.pm.ResolveInfo info : manager.queryIntentActivities(launcher, 0)) {
+            String id = info.activityInfo.packageName;
+            if (!id.equals(getPackageName())) apps.putIfAbsent(id, info.loadLabel(manager).toString());
+        }
+        List<String> ids = new ArrayList<>(apps.keySet());
+        ids.sort(java.util.Comparator.comparing(apps::get, String.CASE_INSENSITIVE_ORDER));
+        String[] choices = new String[ids.size()];
+        for (int i = 0; i < ids.size(); i++) choices[i] = apps.get(ids.get(i)) + "  (" + ids.get(i) + ")";
+        new AlertDialog.Builder(this).setTitle("Escolher jogo para captura")
+                .setItems(choices, (dialog, which) -> {
+                    String id = ids.get(which);
+                    getSharedPreferences("settings", MODE_PRIVATE).edit()
+                            .putString("capture_game", id).putString("capture_game_label", apps.get(id)).apply();
+                    showCaptureGame(button);
+                }).setNegativeButton("Cancelar", null).show();
     }
 
     @Override protected void onResume() {

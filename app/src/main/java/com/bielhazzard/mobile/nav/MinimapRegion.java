@@ -20,13 +20,32 @@ public final class MinimapRegion {
 
     private MinimapRegion() { }
 
-    public static Crop isolate(byte[] grayscale, int width, int height) {
-        if (grayscale == null || width < 64 || height < 64
-                || (long) width * height != grayscale.length || width < height) return null;
+    @FunctionalInterface
+    public interface PixelReader {
+        int grayscaleAt(int x, int y);
+    }
 
-        int panelLeft = Math.round(width * LEFT_FRACTION);
+    public static Crop isolate(byte[] grayscale, int width, int height) {
+        if (grayscale == null || (long) width * height != grayscale.length) return null;
+        return isolate(width, height, (x, y) -> grayscale[y * width + x] & 255);
+    }
+
+    public static Crop isolate(int width, int height, PixelReader reader) {
+        if (width < 64 || height < 64 || width < height) return null;
+
+        int contentLeft = 0;
+        int contentRight = width;
+        // Landscape capture may include side bars that shift the game's right edge.
+        int maxBar = width / 10;
+        while (contentLeft < maxBar && isBlackColumn(reader, contentLeft, height)) contentLeft++;
+        while (width - contentRight < maxBar
+                && isBlackColumn(reader, contentRight - 1, height)) contentRight--;
+        if (contentLeft < width / 50 || contentLeft == maxBar) contentLeft = 0;
+        if (width - contentRight < width / 50 || width - contentRight == maxBar) contentRight = width;
+        int contentWidth = contentRight - contentLeft;
+        int panelLeft = contentLeft + Math.round(contentWidth * LEFT_FRACTION);
         int panelTop = Math.round(height * TOP_FRACTION);
-        int panelRight = Math.round(width * RIGHT_FRACTION);
+        int panelRight = contentLeft + Math.round(contentWidth * RIGHT_FRACTION);
         int panelBottom = Math.round(height * BOTTOM_FRACTION);
         if (panelLeft < 0 || panelTop < 0 || panelRight > width || panelBottom > height
                 || panelRight <= panelLeft || panelBottom <= panelTop) return null;
@@ -36,12 +55,35 @@ public final class MinimapRegion {
         int marginY = Math.round(panelHeight * INNER_MARGIN);
         int left = panelLeft + marginX, top = panelTop + marginY;
         int cropWidth = panelWidth - 2 * marginX, cropHeight = panelHeight - 2 * marginY;
+        return readCrop(left, top, cropWidth, cropHeight, 1, reader);
+    }
+
+    private static boolean isBlackColumn(PixelReader reader, int column, int height) {
+        for (int sample = 1; sample <= 12; sample++) {
+            if (reader.grayscaleAt(column, sample * height / 13) != 0) return false;
+        }
+        return true;
+    }
+
+    public static Crop isolateScene(int width, int height, PixelReader reader) {
+        if (width < 64 || height < 64 || width < height) return null;
+        int stride = Math.max(1, (width + 299) / 300);
+        return readCrop(Math.round(width * .22f), Math.round(height * .21f),
+                Math.round(width * .55f) / stride, Math.round(height * .63f) / stride,
+                stride, reader);
+    }
+
+    private static Crop readCrop(int left, int top, int cropWidth, int cropHeight,
+                                 int stride, PixelReader reader) {
         if (cropWidth < 32 || cropHeight < 32) return null;
 
         byte[] pixels = new byte[cropWidth * cropHeight];
         for (int y = 0; y < cropHeight; y++) {
-            System.arraycopy(grayscale, (top + y) * width + left,
-                    pixels, y * cropWidth, cropWidth);
+            for (int x = 0; x < cropWidth; x++) {
+                int grayscale = reader.grayscaleAt(left + x * stride, top + y * stride);
+                if (grayscale < 0 || grayscale > 255) return null;
+                pixels[y * cropWidth + x] = (byte) grayscale;
+            }
         }
 
         // The white cross/player marker is stationary at the center. A neutral
@@ -58,7 +100,7 @@ public final class MinimapRegion {
         // Reject blank/flat UI regions so the overlay cannot report a false
         // minimap candidate when the game is loading, covered, or not visible.
         if (countTexturedBlocks(pixels, cropWidth, cropHeight) < MIN_TEXTURED_BLOCKS) return null;
-        return new Crop(pixels, cropWidth, cropHeight, left, top);
+        return new Crop(pixels, cropWidth, cropHeight, left, top, stride);
     }
 
     private static int countTexturedBlocks(byte[] pixels, int width, int height) {
@@ -82,12 +124,14 @@ public final class MinimapRegion {
     public static final class Crop {
         public final byte[] grayscale;
         public final int width, height, left, top;
+        final int stride;
         Crop snapshot() {
-            return new Crop(grayscale.clone(), width, height, left, top);
+            return new Crop(grayscale.clone(), width, height, left, top, stride);
         }
-        private Crop(byte[] grayscale, int width, int height, int left, int top) {
+        Crop(byte[] grayscale, int width, int height, int left, int top, int stride) {
             this.grayscale = grayscale; this.width = width; this.height = height;
             this.left = left; this.top = top;
+            this.stride = stride;
         }
     }
 }

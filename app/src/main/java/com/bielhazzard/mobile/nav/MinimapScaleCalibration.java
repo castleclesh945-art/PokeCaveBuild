@@ -41,6 +41,19 @@ public final class MinimapScaleCalibration {
         return oldValue * 0.75 + sample * 0.25;
     }
 
+    boolean restoreScale(double x, double y) {
+        if (!Double.isFinite(x) || !Double.isFinite(y) || x < 0.5 || y < 0.5
+                || x > 40 || y > 40) return false;
+        pixelsPerSqmX = x;
+        pixelsPerSqmY = y;
+        return true;
+    }
+
+    void reset() {
+        pixelsPerSqmX = 0;
+        pixelsPerSqmY = 0;
+    }
+
     public boolean isReady() { return pixelsPerSqmX > 0 && pixelsPerSqmY > 0; }
     public double pixelsPerSqmX() { return pixelsPerSqmX; }
     public double pixelsPerSqmY() { return pixelsPerSqmY; }
