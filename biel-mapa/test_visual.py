@@ -132,6 +132,27 @@ class VisualTest(unittest.TestCase):
         click.assert_called_once_with(point)
         self.assertEqual(capture.call_count, 5)
 
+    def test_one_pixel_jitter_does_not_reset_arrival(self):
+        start = self.crop(35, 40)
+        frames = [start, start, self.crop(52, 50), self.crop(54, 50), self.crop(53, 51)]
+        cancel = Mock()
+        cancel.is_set.return_value = False
+        click = Mock()
+        follow_destination(Mock(side_effect=frames), click, cancel, landmarks(start, self.marker),
+                           (69, 104), self.marker)
+        click.assert_called_once_with((69, 104))
+
+    def test_click_already_within_one_pixel_can_confirm_arrival(self):
+        start = self.crop(35, 40)
+        point = (52, 94)
+        cancel = Mock()
+        cancel.is_set.return_value = False
+        click = Mock()
+        capture = Mock(side_effect=[start] * 5)
+        follow_destination(capture, click, cancel, landmarks(start, self.marker), point, self.marker)
+        click.assert_called_once_with(point)
+        self.assertEqual(capture.call_count, 5)
+
     def test_unrelated_map_never_returns_target(self):
         patches = landmarks(self.crop(0, 0), self.marker)
         self.assertIsNone(locate(self.crop(180, 150), patches, (40, 45), self.marker))

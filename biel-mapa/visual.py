@@ -83,12 +83,18 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
             click_distance is not None and distance is not None and distance <= 2
             and distance < click_distance
         )
-        if distance == 0 or near_after_movement:
+        # Rasterization can shift the cross by one pixel between captures.
+        # After a click, count consecutive readings within that same area.
+        within_pixel = click_distance is not None and distance is not None and distance <= 1
+        if within_pixel:
+            arrivals = arrivals + 1 if previous_offset is not None and max(map(abs, previous_offset)) <= 1 else 1
+        elif distance == 0 or near_after_movement:
             arrivals = arrivals + 1 if offset == previous_offset else 1
-            if arrivals == 3:
-                return
         else:
             arrivals = 0
+        if arrivals == 3:
+            return
+        if not arrivals:
             if click_distance is None and distance is not None:
                 x, y = current
                 height, width = frame.shape[:2]
