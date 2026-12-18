@@ -3,7 +3,7 @@ from unittest.mock import patch
 import numpy as np
 import cv2
 from sqm_vision import estimate_scene_shift, estimate_feature_shift, estimate_grid_shift, same_stationary_scene
-from sqm_vision import estimate_consensus_shift, estimate_calibration
+from sqm_vision import estimate_consensus_shift, estimate_calibration, fixed_minimap_cell, measure_minimap_shift, match_nearby_sqm
 from lure_vision import count_matches
 
 class VisionTests(unittest.TestCase):
@@ -24,6 +24,30 @@ class VisionTests(unittest.TestCase):
             self.assertIsNotNone(result,msg=f"Consensus missing for {(dx,dy)}")
             np.testing.assert_allclose(result[0],(-dx*55,-dy*55),atol=3)
         print(f"SQM consensus latency: median={np.median(timings):.1f}ms max={max(timings):.1f}ms")
+
+    def test_automatic_calibration_validates_scroll_direction(self):
+        world = self.rng.integers(0, 256, (400, 500), dtype=np.uint8)
+        before = world[50:350, 50:450]
+        after = world[50:350, 100:500]
+        scale, _ = estimate_calibration(before, after, 50, (-1, 0))
+        self.assertAlmostEqual(scale, 50, delta=1)
+        with self.assertRaisesRegex(RuntimeError, "direção"):
+            estimate_calibration(before, after, 50, (1, 0))
+
+    def test_fixed_minimap_destination_survives_camera_scroll(self):
+        self.assertEqual(fixed_minimap_cell((10, 20), (38, 184), (400, 90), (2, 3), (30, 190)), (14, 18))
+        self.assertEqual(fixed_minimap_cell((12, 21), (34, 181), (400, 90), (2, 3), (30, 190)), (14, 18))
+        before = self.scene[:100, :100]
+        after = self.scene[:100, 2:102]
+        self.assertAlmostEqual(measure_minimap_shift(before, after, 0, -1), 2, delta=.25)
+
+    def test_relocalizes_after_camera_moves_from_saved_view(self):
+        world = self.rng.integers(0, 256, (600, 720), dtype=np.uint8)
+        saved = world[100:400, 100:460]
+        moved = world[125:425, 150:510]
+        self.assertEqual(match_nearby_sqm(saved, moved, 25)[1], (2, 1))
+        unrelated = self.rng.integers(0, 256, saved.shape, dtype=np.uint8)
+        self.assertIsNone(match_nearby_sqm(saved, unrelated, 25))
 
     def test_calibration_scales(self):
         world=self.rng.integers(0,256,(800,1000),dtype=np.uint8)
@@ -137,6 +161,98 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(app.tracker.pos, [3, 1])
         self.assertIn((1, 0), app.tilemap.edges[(0, 0)])
         self.assertEqual(app.tilemap.export()['pending'], [])
+
+    def test_play_detours_around_failed_step_and_rejoins_original_stand(self):
+        from threading import Event
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from navigation import TileMap
+        from pokecave import App
+
+        app = App.__new__(App)
+        origin, blocked, stand = (0, 0), (1, 0), (2, 0)
+        detour = [origin, (0, 1), (1, 1), (2, 1), stand]
+        app.tilemap = TileMap()
+        for a, b in zip(detour, detour[1:]):
+            app.tilemap.observe(a, b)
+        app.tilemap.observe(origin, blocked)
+        app.tilemap.observe(blocked, stand)
+        app.route = [{'type': 'stand', 'position': stand, 'wait': 0}]
+        app.tracker = SimpleNamespace(pos=origin, crop=lambda: self.scene,
+                                      confirm_stationary=lambda scene: True)
+        app.tracker.anchor = lambda position, scene: setattr(app.tracker, 'pos', position)
+        app.remember_tile = Mock()
+        app.target = SimpleNamespace(isActive=True)
+        app.window_ready = lambda: True
+        app.stop_event, app.pause_event, app.lure_hold = Event(), Event(), Event()
+        app.pause_event.set()
+        app.lure_hold.set()
+        app.run_delay, app.run_repeat, app.run_correct = 0, False, False
+        app.status = Mock()
+        app.root = SimpleNamespace(after=lambda delay, callback: callback())
+        app.send_step = Mock()
+        observations = [(0, 0), (0, 1), (1, 0), (1, 0), (0, -1)]
+        app.verify_move = Mock(side_effect=[(delta, self.scene) for delta in observations])
+
+        app.play()
+
+        self.assertEqual([call.args[0] for call in app.send_step.call_args_list],
+                         ['right', 'down', 'right', 'right', 'up'])
+        self.assertEqual(app.tracker.pos, stand)
+        app.status.set.assert_called_with('Destino alcançado: ' + str(stand))
+        self.assertEqual(app.route[0]['position'], stand)
+        self.assertIn(blocked, app.tilemap.edges[origin])
+
+        # Repeated drift between the same two SQMs must end the run even
+        # though every movement has valid visual feedback.
+        app.tracker.pos = origin
+        app.status.reset_mock()
+        app.send_step.reset_mock()
+        app.verify_move.side_effect = [(delta, self.scene) for delta in
+                                       [(0, 1), (0, -1)] * 4 + [(0, 1)]]
+        app.play()
+        self.assertEqual(app.send_step.call_count, 9)
+        app.status.set.assert_called_with('Rota interrompida: Desvio repetido sem alcançar ' + str(stand))
+
+    def test_recovery_expires_when_game_window_stays_unavailable(self):
+        from threading import Event
+        from unittest.mock import Mock
+        from pokecave import App
+        app = App.__new__(App)
+        app.tracker = Mock()
+        app.stop_event = Mock()
+        app.stop_event.is_set.return_value = False
+        app.stop_event.wait.return_value = False
+        app.pause_event, app.lure_hold = Event(), Event()
+        app.pause_event.set()
+        app.lure_hold.set()
+        app.window_ready = lambda: False
+        app.match_location = Mock()
+        with patch('pokecave.time.monotonic', side_effect=[0, 5, 10, 15]):
+            self.assertFalse(app.recover_location())
+        app.match_location.assert_not_called()
+        app.tracker.anchor.assert_not_called()
+
+    def test_step_confirmation_requires_continuous_stationary_evidence(self):
+        from unittest.mock import Mock
+        from pokecave import App
+        app = App.__new__(App)
+        app.window_ready = lambda: True
+        app.stop_event = Mock()
+        app.stop_event.wait.return_value = False
+        app.tracker = Mock()
+        app.tracker.crop.return_value = self.scene
+        for times, displacements, expected in (
+            ([0, .08, .16], [(1, 0), (1, 0)], (1, 0)),
+            ([0, 1.18, 1.34, 1.51], [(0, 0)] * 3, (0, 0)),
+            ([0, 1.18, 1.34, 1.51], [None, (0, 0), (0, 0)], None),
+            ([0, 1.1, 1.51], [(0, 0)] * 2, None),
+        ):
+            with self.subTest(times=times, displacements=displacements):
+                app.tracker.displacement.side_effect = displacements
+                with patch('pokecave.time.monotonic', side_effect=times):
+                    delta, _ = app.verify_move(self.scene)
+                self.assertEqual(delta, expected)
 
     def test_snapshot_rejects_unrelated_terrain(self):
         from sqm_vision import SQMTracker

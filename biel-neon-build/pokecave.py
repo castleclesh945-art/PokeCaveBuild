@@ -12,17 +12,20 @@ except Exception:
 
 APP='Biel Hazzard • PokeCave External'
 BG='#050b18'; PANEL='#081426'; EDGE='#087cff'; CYAN='#19baff'; TXT='#d8eaff'; MUTED='#8aa9c9'; GREEN='#18e65c'; RED='#ff4565'
+class SqmLocationError(ValueError):
+ pass
+
 class App:
  def __init__(self,root):
   self.root=root;root.title(APP);root.geometry(f'{min(1040,root.winfo_screenwidth()-40)}x{min(720,root.winfo_screenheight()-100)}');root.minsize(800,480);root.configure(bg=BG)
   self.worker=None;self.closing=False;self.background=False;self.target=None;self.route=[];self.recording=False;self.running=False;self.paused=False;self.stop_event=threading.Event();self.pause_event=threading.Event();self.pause_event.set()
-  self.delay=tk.IntVar(value=50);self.repeat=tk.BooleanVar(value=True);self.auto_save=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.window_var=tk.StringVar();self.status=tk.StringVar(value='Pronto — atualize e selecione a janela do game.')
+  self.delay=tk.IntVar(value=0);self.repeat=tk.BooleanVar(value=True);self.auto_save=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.window_var=tk.StringVar();self.status=tk.StringVar(value='Pronto — atualize e selecione a janela do game.')
   self.lure_enabled=tk.BooleanVar(value=False);self.lure_limit=tk.IntVar(value=5);self.lure_count=None;self.lure_hold=threading.Event();self.lure_hold.set()
   self.lure_template=None;self.lure_display=tk.StringVar(value='Sem referência visual');self.lure_pending=False;self.lure_geometry=None;self.lure_streak=0
   self.load_lure_profile()
   self.lure_limit.trace_add('write',lambda *_:self.refresh_lure())
   self.root.after(500,self.poll_lure)
-  self.tilemap=TileMap();self.tracker=None;self.origin_reference=None;self.visual_refs={}
+  self.tilemap=TileMap();self.tracker=None;self.route_sqm_profile=None;self.origin_reference=None;self.visual_refs={}
   self._style();self._build();self.refresh_windows();root.protocol('WM_DELETE_WINDOW',self.close)
   if keyboard:self.listener=keyboard.Listener(on_press=self.on_key,on_release=self.on_release);self.listener.daemon=True;self.listener.start()
   else:self.listener=None
@@ -95,7 +98,7 @@ class App:
   for label,cmd in [('Atualizar',self.refresh_windows),('Game',self.select_window)]:
    self.btn(extra,label,cmd).pack(side='left',padx=2)
   tools=tk.Frame(auxiliary,bg='#030914',highlightbackground=EDGE,highlightthickness=1);tools.pack(fill='x',padx=2,pady=(2,0))
-  for label,cmd in [('SQM',self.open_sqm),('Lure',self.open_conditions),('Segundo plano',self.toggle_background),('Localizar',self.restore_origin)]:
+  for label,cmd in [('SQM',self.open_sqm),('Destino fixo',self.mark_fixed_destination),('Calibrar mapa',self.calibrate_fixed_minimap),('Lure',self.open_conditions),('Segundo plano',self.toggle_background),('Localizar',self.restore_origin)]:
    self.btn(tools,label,cmd).pack(side='left',expand=True,fill='x',padx=2)
   routewin=tk.Toplevel(self.root);routewin.title('Detalhes da rota');routewin.withdraw();routewin.protocol('WM_DELETE_WINDOW',routewin.withdraw)
   self.tree=ttk.Treeview(routewin,columns=('n','kind','detail','delay'),show='headings')
@@ -125,15 +128,17 @@ class App:
    slogan=tk.Frame(head,bg='#020711');slogan.pack(side='right',anchor='ne',padx=18,pady=25);tk.Label(slogan,text='Automatize',font=('Segoe UI',23,'italic'),fg='#dceaff',bg='#020711').pack(anchor='e');tk.Label(slogan,text='suas ROTAS!',font=('Segoe UI',24,'italic','bold'),fg='#18baff',bg='#020711').pack(anchor='e')
   select=self.panel(outer,'CLIENTE / JANELA DO GAME');select.pack(fill='x',pady=(4,10));self.combo=ttk.Combobox(select,textvariable=self.window_var,state='readonly');self.combo.pack(side='left',fill='x',expand=True,padx=8,pady=7);self.btn(select,'⟳ Atualizar',self.refresh_windows).pack(side='left',padx=4);self.btn(select,'Selecionar game',self.select_window,'#18e65c').pack(side='left',padx=4)
   cols=tk.Frame(outer,bg='#020711');cols.pack(fill='both',expand=True);left=self.panel(cols,'⚙ Configurações');left.pack(side='left',fill='both',expand=True,padx=(0,8));center=self.panel(cols,'▶ Controle');center.pack(side='left',fill='both',expand=True,padx=(0,8));right=self.panel(cols,'▤ Rota');right.pack(side='left',fill='both',expand=True)
-  self.interval=tk.IntVar(value=5);tk.Label(left,text='Intervalo de Waypoints:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(12,3));ir=tk.Frame(left,bg='#030b17');ir.pack(fill='x',padx=8);self.btn(ir,'−',lambda:self.interval.set(max(1,self.interval.get()-1))).pack(side='left');tk.Label(ir,textvariable=self.interval,bg='#030914',fg='#19baff',width=5,font=('Consolas',14,'bold')).pack(side='left',padx=7);self.btn(ir,'+',lambda:self.interval.set(min(100,self.interval.get()+1))).pack(side='left');tk.Label(ir,text='SQMs',bg='#030b17',fg='#d8edff').pack(side='left',padx=6)
-  self.auto_save=tk.BooleanVar(value=True);self.manual_stand=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.repeat=tk.BooleanVar(value=False)
+  self.interval=tk.IntVar(value=5);tk.Label(left,text='Intervalo de Stands SQM:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(12,3));ir=tk.Frame(left,bg='#030b17');ir.pack(fill='x',padx=8);self.btn(ir,'−',lambda:self.interval.set(max(1,self.interval.get()-1))).pack(side='left');tk.Label(ir,textvariable=self.interval,bg='#030914',fg='#19baff',width=5,font=('Consolas',14,'bold')).pack(side='left',padx=7);self.btn(ir,'+',lambda:self.interval.set(min(100,self.interval.get()+1))).pack(side='left');tk.Label(ir,text='SQMs',bg='#030b17',fg='#d8edff').pack(side='left',padx=6)
+  self.auto_save=tk.BooleanVar(value=True);self.manual_stand=tk.BooleanVar(value=True);self.correct=tk.BooleanVar(value=True);self.repeat=tk.BooleanVar(value=True)
   for var,label in [(self.auto_save,'Salvar curvas automaticamente'),(self.manual_stand,'Adicionar ponto manual (Stand)'),(self.correct,'Corrigir desvios da rota'),(self.repeat,'Repetir rota continuamente')]:tk.Checkbutton(left,text=label,variable=var,bg='#030b17',fg='#d8edff',selectcolor='#062b4b',activebackground='#030b17',activeforeground='white',wraplength=230,justify='left').pack(anchor='w',padx=9,pady=5)
-  tk.Label(left,text='Delay entre movimentos:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(9,2));dr=tk.Frame(left,bg='#030b17');dr.pack(fill='x',padx=8);self.delay=tk.IntVar(value=50);self.btn(dr,'−',lambda:self.delay.set(max(0,self.delay.get()-10))).pack(side='left');tk.Label(dr,textvariable=self.delay,bg='#030914',fg='#19baff',width=5,font=('Consolas',13,'bold')).pack(side='left',padx=7);self.btn(dr,'+',lambda:self.delay.set(min(1000,self.delay.get()+10))).pack(side='left');tk.Label(dr,text='ms',bg='#030b17',fg='#d8edff').pack(side='left',padx=6);tk.Label(left,text='F7 Stand • F8 gravar • F9 iniciar • F10 parar • F11 pausa',bg='#030b17',fg='#7399bd',wraplength=245).pack(anchor='w',padx=10,pady=12)
+  tk.Label(left,text='Delay entre movimentos:',bg='#030b17',fg='#d8edff').pack(anchor='w',padx=10,pady=(9,2));dr=tk.Frame(left,bg='#030b17');dr.pack(fill='x',padx=8);self.delay=tk.IntVar(value=0);self.btn(dr,'−',lambda:self.delay.set(max(0,self.delay.get()-10))).pack(side='left');tk.Label(dr,textvariable=self.delay,bg='#030914',fg='#19baff',width=5,font=('Consolas',13,'bold')).pack(side='left',padx=7);self.btn(dr,'+',lambda:self.delay.set(min(1000,self.delay.get()+10))).pack(side='left');tk.Label(dr,text='ms',bg='#030b17',fg='#d8edff').pack(side='left',padx=6);tk.Label(left,text='F7 Stand • F8 gravar • F9 iniciar • F10 parar • F11 pausa',bg='#030b17',fg='#7399bd',wraplength=245).pack(anchor='w',padx=10,pady=12)
   self.btn(center,'Reconhecer origem',self.restore_origin).pack(fill='x',padx=12,pady=4)
   self.mode_button=self.btn(center,'Modo: Normal',self.toggle_background);self.mode_button.pack(fill='x',padx=12,pady=4)
   self.btn(center,'Condições — Lure',self.open_conditions).pack(fill='x',padx=12,pady=4)
   self.btn(center,'▶  Iniciar',self.start,'#18e65c').pack(fill='x',padx=12,pady=(18,7))
-  self.btn(center,'⌖ Leitura visual de SQM',self.open_sqm,'#ffd45b').pack(fill='x',padx=12,pady=5);self.btn(center,'■  Parar',self.stop,'#8a9ab5').pack(fill='x',padx=12,pady=5);cr=tk.Frame(center,bg='#030b17');cr.pack(fill='x',padx=8,pady=12);self.btn(cr,'⌖ Gravar rota',self.toggle_record).pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⚑ Stand',self.add_stand,'#ffd45b').pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⌫ Limpar',self.clear,'#ff4565').pack(side='left',fill='x',expand=True,padx=3);tk.Label(center,text='F8 alterna gravação; a visão registra os passos. Stand registra SQM.',bg='#030b17',fg='#8aa9c9',justify='center',wraplength=260).pack(pady=8)
+  self.btn(center,'Calibrar minimapa',self.calibrate_fixed_minimap).pack(fill='x',padx=12,pady=3)
+  self.btn(center,'Marcar destino no mapa',self.mark_fixed_destination).pack(fill='x',padx=12,pady=3)
+  self.btn(center,'⌖ Leitura visual de SQM',self.open_sqm,'#ffd45b').pack(fill='x',padx=12,pady=5);self.btn(center,'■  Parar SQM',self.stop,'#8a9ab5').pack(fill='x',padx=12,pady=5);cr=tk.Frame(center,bg='#030b17');cr.pack(fill='x',padx=8,pady=12);self.btn(cr,'⌖ Gravar rota',self.toggle_record).pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⚑ Stand',self.add_stand,'#ffd45b').pack(side='left',fill='x',expand=True,padx=3);self.btn(cr,'⌫ Limpar',self.clear,'#ff4565').pack(side='left',fill='x',expand=True,padx=3);tk.Label(center,text='F8 alterna gravação; a visão registra os passos. Stand registra SQM.',bg='#030b17',fg='#8aa9c9',justify='center',wraplength=260).pack(pady=8)
   self.count=tk.StringVar(value='Total de Waypoints: 0');tk.Label(right,textvariable=self.count,bg='#030b17',fg='#19baff',font=('Segoe UI',11,'bold')).pack(anchor='w',padx=10,pady=8);self.tree=ttk.Treeview(right,columns=('n','kind','detail','delay'),show='headings',height=9)
   for col,title,width in [('n','#',30),('kind','Tipo',70),('detail','Passo / duração',120),('delay','Delay',55)]:self.tree.heading(col,text=title);self.tree.column(col,width=width,anchor='center')
   self.tree.pack(fill='both',expand=True,padx=7,pady=3);rr=tk.Frame(right,bg='#030b17');rr.pack(fill='x',padx=5,pady=7);self.btn(rr,'📂 Carregar',self.load).pack(side='left',expand=True,fill='x',padx=2);self.btn(rr,'💾 Salvar',self.save).pack(side='left',expand=True,fill='x',padx=2);self.btn(rr,'Remover',self.remove).pack(side='left',expand=True,fill='x',padx=2);self.status=tk.StringVar(value='✓ Pronto para usar!');tk.Label(right,textvariable=self.status,bg='#04170d',fg='#18e65c',font=('Segoe UI',11,'bold'),pady=10).pack(fill='x',padx=6,pady=(4,6));tk.Label(outer,text='BIEL HAZZARD  •  POKECAVE BOT',bg='#020711',fg='#8aa9c9',font=('Segoe UI',10,'bold')).pack(fill='x',pady=(8,0))
@@ -250,7 +255,37 @@ class App:
    if self.tracker and self.tracker.win.winfo_exists():self.tracker.win.deiconify();self.tracker.win.lift();return
    self.tracker=SQMTracker(self.root,self.target,lambda:not (self.running or self.recording or self.route))
    self.tracker.background=self.background
+   self.tracker.restore_route_profile(self.route_sqm_profile)
   except Exception as e:messagebox.showerror('Leitura SQM',str(e))
+ def calibrate_fixed_minimap(self):
+  if self.running or self.recording:return
+  try:
+   self.capture_position()
+   self.tracker.calibrate_minimap()
+   self.tracker.win.withdraw()
+   self.status.set('Minimapa calibrado. Marque um destino no mapa.')
+  except Exception as error:
+   messagebox.showwarning('Calibrar minimapa',str(error))
+
+ def mark_fixed_destination(self):
+  if self.running:return
+  try:
+   if self.recording and not self.poll_recording(reschedule=False):return
+   scene=self.capture_position()
+   position=tuple(self.tracker.pos)
+   target=self.tracker.pick_fixed_minimap_cell(position)
+   if target is None:return
+   self.target.activate()
+   if not self.route:
+    self.tilemap.edges.setdefault(position,set())
+    self.append_waypoint(position)
+   self.remember_tile(position,scene)
+   self.route.append({'type':'destination','position':list(target),'wait':0})
+   self.render()
+   self.status.set(f'Destino fixo marcado no SQM {target}.')
+  except Exception as error:
+   messagebox.showwarning('Destino fixo',str(error))
+
  def restore_origin(self):
   if self.running or self.recording or not self.tracker or not self.tracker.calibrated or not (self.visual_refs or self.origin_reference):
    messagebox.showwarning('Origem','Pare a rota e configure a leitura SQM com referências salvas.');return
@@ -278,11 +313,12 @@ class App:
  def match_location(self,scene=None):
   import cv2,numpy as np
   now=self.tracker.crop() if scene is None else scene
-  if np.std(now)<8:raise ValueError('Cenário sem textura suficiente.')
+  if np.std(now)<8:raise SqmLocationError('Cenário sem textura suficiente.')
   refs=dict(self.visual_refs)
   if self.origin_reference:
    refs.setdefault(tuple(self.origin_reference['position']),self.origin_reference['image'])
   scores=[]
+  nearby_refs=[]
   for p,variants in refs.items():
    if isinstance(variants,str):variants=[variants]
    best=-1.0
@@ -290,14 +326,31 @@ class App:
     ref=self.decode_reference(encoded)
     if ref is None or ref.shape!=now.shape or np.std(ref)<8:continue
     score=float(cv2.matchTemplate(now,ref,cv2.TM_CCOEFF_NORMED)[0,0])
-    if np.isfinite(score):best=max(best,score)
+    if np.isfinite(score):
+     best=max(best,score)
+     nearby_refs.append((score,p,encoded))
    if best>=0:scores.append((best,p))
   scores.sort(reverse=True)
-  if not scores or scores[0][0]<.90:raise ValueError('Nenhum SQM reconhecido com confiança.')
-  score,p=scores[0]
-  if len(scores)>1 and score-scores[1][0]<.04:raise ValueError('Cenários semelhantes: localização ambígua.')
+  if scores and scores[0][0]>=.90 and (len(scores)==1 or scores[0][0]-scores[1][0]>=.04):
+   return scores[0]
 
-  return score,p
+  from sqm_vision import match_nearby_sqm
+  candidates={}
+  ranked=sorted(nearby_refs,reverse=True)
+  previous_cell=tuple(self.tracker.pos)
+  local_refs=[ref for ref in ranked if ref[1]==previous_cell]
+  for _,p,encoded in dict.fromkeys(local_refs+ranked[:8]):
+   result=match_nearby_sqm(self.decode_reference(encoded),now,self.tracker.px_tile)
+   if result is not None:
+    score,(dx,dy)=result
+    cell=(p[0]+dx,p[1]+dy)
+    candidates[cell]=max(score,candidates.get(cell,0))
+  matches=sorted(((score,cell) for cell,score in candidates.items()),reverse=True)
+  if matches and (len(matches)==1 or matches[0][0]-matches[1][0]>=.04):
+   return matches[0]
+  if len(matches)>1 or (scores and scores[0][0]>=.90):
+   raise SqmLocationError('Cenários semelhantes: localização ambígua.')
+  raise SqmLocationError('Nenhum SQM reconhecido. Volte perto do ponto onde a rota foi marcada.')
  def compare_origin(self):
   try:
    score,p=self.match_location()
@@ -315,25 +368,36 @@ class App:
   deadline=time.monotonic()+15
   while not self.stop_event.is_set():
    try:
-    if self.pause_event.is_set() and self.lure_hold.is_set() and self.window_ready():
+    if not self.pause_event.is_set() or not self.lure_hold.is_set():
+     deadline=time.monotonic()+15
+    elif self.window_ready():
      score,p=self.match_location()
-     if score>=.96 and p in self.tilemap.edges:
+     if score>=.96:
       if self.stop_event.wait(.3):return False
+      if not self.pause_event.is_set() or not self.lure_hold.is_set() or not self.window_ready():
+       continue
       scene=tracker.crop()
       score2,p2=self.match_location(scene)
       if p2==p and score2>=.96:
        tracker.anchor(p,scene)
+       self.tilemap.edges.setdefault(p,set())
        return True
-    else:
-     deadline=time.monotonic()+15
    except Exception:
     pass
    if time.monotonic()>=deadline or self.stop_event.wait(.25):return False
   return False
  def capture_position(self):
+  if self.tracker is None:
+   self.open_sqm()
+   if self.tracker:self.tracker.win.withdraw()
   tracker=self.tracker
-  if not tracker or not tracker.calibrated:
-   raise ValueError('Selecione a área visual e calibre 1 SQM.')
+  if not tracker:raise ValueError('Selecione a janela do jogo.')
+  if not tracker.calibrated and not self.route:
+   self.status.set('Calibrando a leitura com passos de teste…')
+   tracker.measure_automatic_scale()
+   tracker.save_profile()
+  if not tracker.calibrated:
+   raise ValueError('A calibração da rota requer a mesma resolução e área visual.')
   if not self.background and not self.target.isActive:
    self.target.activate()
    time.sleep(.25)
@@ -343,6 +407,7 @@ class App:
   elif not tracker.confirm_stationary(scene):
    _,position=self.match_location(scene)
    tracker.anchor(position,scene)
+   self.tilemap.edges.setdefault(position,set())
   return scene
  def remember_tile(self,p,scene):
   if p not in self.visual_refs and len(self.visual_refs)>=500:return
@@ -378,7 +443,11 @@ class App:
   self.record_direction=direction
   self.record_steps=getattr(self,'record_steps',0)+distance
   if self.record_steps>=max(1,self.interval.get()):
-   self.append_waypoint(current)
+   stand={'type':'stand','position':list(current),'wait':0}
+   if self.route and self.route[-1]['position']==stand['position'] and self.route[-1]['type']=='waypoint':
+    self.route[-1]=stand
+   else:self.route.append(stand)
+   self.render()
    self.record_steps=0
  def append_waypoint(self,p):
   if self.route and tuple(self.route[-1].get('position',()))==tuple(p):return
@@ -496,7 +565,7 @@ class App:
  def render(self):
   self.tree.delete(*self.tree.get_children())
   for i,a in enumerate(self.route,1):
-   typ=a['type'];detail=(a.get('direction','')+' • '+str(a.get('duration',''))+'s') if typ=='move' else str(a.get('position','Sem coordenada'));self.tree.insert('','end',values=(i,'Waypoint' if typ=='waypoint' else 'Stand',detail,round(a.get('wait',0),2)))
+   typ=a['type'];detail=(a.get('direction','')+' • '+str(a.get('duration',''))+'s') if typ=='move' else str(a.get('position','Sem coordenada'));self.tree.insert('','end',values=(i,{'waypoint':'Waypoint','stand':'Stand','destination':'Destino fixo'}.get(typ,typ),detail,round(a.get('wait',0),2)))
   self.count.set(f'Total de Waypoints: {len(self.route)}')
  def start(self):
   if not pyautogui or not self.target:messagebox.showwarning('Game','Selecione o game e confira dependências.');return
@@ -508,21 +577,39 @@ class App:
    messagebox.showwarning('Rota','A gravação só tem um SQM. Grave até que a lista mostre pelo menos dois destinos.');return
   try:
    self.capture_position()
+  except SqmLocationError:
+   self.tracker.invalidate()
   except Exception as e:
    messagebox.showwarning('SQM',str(e));return
   self.recording=False
-  self.running=True;self.paused=False;self.stop_event.clear();self.pause_event.set();self.status.set('Executando rota… F10 interrompe.');self.run_delay=max(0,self.delay.get())/1000;self.run_repeat=bool(self.repeat.get());self.run_correct=bool(self.correct.get());self.worker=threading.Thread(target=self.play,daemon=True);self.worker.start()
+  initial_status=('Executando rota… F10 interrompe.' if self.tracker.valid
+                  else 'Aguardando reconhecer o SQM inicial… F10 interrompe.')
+  self.running=True;self.paused=False;self.stop_event.clear();self.pause_event.set();self.status.set(initial_status);self.run_delay=max(0,self.delay.get())/1000;self.run_repeat=bool(self.repeat.get());self.run_correct=bool(self.correct.get());self.worker=threading.Thread(target=self.play,daemon=True);self.worker.start()
  def verify_move(self,before):
   tracker=self.tracker
   deadline=time.monotonic()+1.5
   candidate=None
+  stationary_since=None
+  previous_sample=None
   while not self.stop_event.wait(.05):
+   if not self.window_ready():return None,None
    scene=tracker.crop()
    delta=tracker.displacement(before,scene)
+   now=time.monotonic()
+   # A stalled capture cannot provide continuous evidence of a blockage.
+   if previous_sample is not None and now-previous_sample>.25:
+    candidate=None
+    stationary_since=None
+   previous_sample=now
+   if delta==(0,0):
+    if stationary_since is None:stationary_since=now
+   else:
+    stationary_since=None
    if delta is not None and candidate==delta:
-    if delta!=(0,0) or time.monotonic()>=deadline:return delta,scene
+    if delta!=(0,0):return delta,scene
+    if now>=deadline and now-stationary_since>=.25:return delta,scene
    candidate=delta
-   if time.monotonic()>=deadline:return None,scene
+   if now>=deadline:return None,scene
   return None,None
  def send_step(self,direction):
   if self.target.isActive:
@@ -536,13 +623,20 @@ class App:
   tracker=self.tracker
   try:
    while not self.stop_event.is_set():
-    for action in self.route:
+    index=0
+    recovering=False
+    while index<len(self.route) and not self.stop_event.is_set():
+     action=self.route[index]
+     next_index=index+1
      goal=tuple(action['position'])
+     fixed_destination=action['type']=='destination'
      remaining=float(action.get('wait',0)) if action['type']=='stand' else 0
-     explored=set();failures={};retry_until=None
+     explored=set();failures={};traversals={};retry_until=None
+     no_progress_since=None
      while not self.stop_event.is_set():
       if not self.pause_event.is_set() or not self.lure_hold.is_set():
        retry_until=None
+       no_progress_since=None
        self.stop_event.wait(.1);continue
       before=None
       if self.window_ready():
@@ -551,28 +645,49 @@ class App:
       if before is None or not tracker.confirm_stationary(before):
        if not self.recover_location():
         if self.stop_event.is_set():break
-        raise RuntimeError('Localização inconclusiva. Destino pendente: '+str(goal))
+        if not self.run_repeat:raise RuntimeError('Localização inconclusiva. Destino pendente: '+str(goal))
+        self.root.after(0,lambda:self.status.set('Rota ativa. Aguardando reconhecer a posição.'))
+        no_progress_since=None
+        continue
        explored.clear();failures.clear();retry_until=None
+       nearest=self.tilemap.nearest_stand_index(self.route, tracker.pos)
+       if self.run_correct and not fixed_destination and not recovering and nearest is not None and nearest!=index:
+        next_index=nearest
+        recovering=True
+        break
        continue
       p=tuple(tracker.pos)
       if p==goal:
+       no_progress_since=None
        if remaining<=0:
+        recovering=False
         self.root.after(0,lambda g=goal:self.status.set('Destino alcançado: '+str(g)))
         break
        tick=min(.1,remaining)
        if not self.stop_event.wait(tick) and self.pause_event.is_set() and self.lure_hold.is_set():
         remaining-=tick
        continue
+      now=time.monotonic()
+      if no_progress_since is None:no_progress_since=now
+      if now-no_progress_since>=25:
+       if not self.run_repeat:raise RuntimeError('Sem avanço confirmado até '+str(goal))
+       explored.clear();failures.clear();traversals.clear()
+       no_progress_since=now
+       self.root.after(0,lambda:self.status.set('Rota ativa. Recalculando o caminho.'))
+       if self.stop_event.wait(.5):break
       path=self.tilemap.path(p,goal)
       probing=False
       if path and len(path)>1:
        n=path[1]
        retry_until=None
       else:
-       option=self.tilemap.exploration_step(p,goal,explored) if self.run_correct and len(explored)<24 else None
+       option=self.tilemap.exploration_step(p,goal,explored) if (self.run_correct or fixed_destination) and len(explored)<24 else None
        if option is None:
         if retry_until is None:retry_until=time.monotonic()+20
-        if time.monotonic()>=retry_until:raise RuntimeError('Sem caminho confirmado até '+str(goal))
+        if time.monotonic()>=retry_until:
+         if not self.run_repeat:raise RuntimeError('Sem caminho confirmado até '+str(goal))
+         explored.clear()
+         retry_until=None
         self.stop_event.wait(.5);continue
        n,probing=option
       delta=(n[0]-p[0],n[1]-p[1])
@@ -598,6 +713,7 @@ class App:
          else:actual=None
         except Exception:actual=None
       if actual is None:
+       self.remember_tile(p,before)
        tracker.invalidate()
        continue
       if actual!=(0,0):
@@ -606,11 +722,27 @@ class App:
         tracker.invalidate()
         continue
        tracker.anchor(position,after)
+       observed_edge=(p,position)
+       traversals[observed_edge]=traversals.get(observed_edge,0)+1
+       if traversals[observed_edge]>4:
+        if not self.run_repeat:raise RuntimeError('Desvio repetido sem alcançar '+str(goal))
+        self.tilemap.block(p,position)
+        traversals.clear()
+       no_progress_since=None
        self.remember_tile(position,after)
-      if actual!=delta and self.pause_event.is_set() and self.lure_hold.is_set():
+       if position!=n and self.run_correct and not fixed_destination and not recovering:
+        nearest=self.tilemap.nearest_stand_index(self.route, position)
+        if nearest is not None and nearest!=index:
+         next_index=nearest
+         recovering=True
+         self.root.after(0,lambda:self.status.set('Voltando ao Stand SQM mais próximo.'))
+         break
+      # A sideways displacement changes the starting tile but does not prove
+      # the intended edge is blocked. Replan from the visually observed tile.
+      if actual==(0,0) and self.pause_event.is_set() and self.lure_hold.is_set():
        edge=(p,n);failures[edge]=failures.get(edge,0)+1
        self.tilemap.block(p,n,seconds=120 if failures[edge]>=3 else 15)
-     if self.stop_event.is_set():break
+     index=next_index
     if not self.run_repeat or self.stop_event.wait(.05):break
   except Exception as e:
    self.root.after(0,lambda m=str(e):self.status.set('Rota interrompida: '+m))
@@ -641,7 +773,8 @@ class App:
   p=filedialog.asksaveasfilename(defaultextension='.bielroute',filetypes=[('Rota Biel Hazzard','*.bielroute')])
   if not p:return
   try:
-   with open(p+'.tmp','w',encoding='utf8') as f:json.dump({'format':'BielHazzardRoute','version':5,'actions':self.route,'map':self.tilemap.export(),'origin_reference':self.origin_reference,'visual_refs':[[list(p),img] for p,img in self.visual_refs.items()]},f,indent=2)
+   profile=self.tracker.route_profile() if self.tracker else self.route_sqm_profile
+   with open(p+'.tmp','w',encoding='utf8') as f:json.dump({'format':'BielHazzardRoute','version':5,'sqm_profile':profile,'actions':self.route,'map':self.tilemap.export(),'origin_reference':self.origin_reference,'visual_refs':[[list(p),img] for p,img in self.visual_refs.items()]},f,indent=2)
    os.replace(p+'.tmp',p)
    self.status.set('Rota e mapa salvos: '+os.path.basename(p))
   except Exception as e:messagebox.showerror('Salvar',str(e))
@@ -663,14 +796,20 @@ class App:
    checked=[]
    for a in d['actions']:
     pos=tuple(a['position'])
-    if a['type'] not in ('stand','waypoint') or pos not in graph.edges:raise ValueError('Stand inválido')
+    if (len(pos)!=2 or any(type(v) is not int for v in pos)
+        or a['type'] not in ('stand','waypoint','destination')
+        or (a['type']!='destination' and pos not in graph.edges)):
+     raise ValueError('Destino SQM inválido')
     import math
     wait=float(a.get('wait',0))
     if not math.isfinite(wait) or not 0<=wait<=3600:raise ValueError('Tempo de espera inválido')
     checked.append({'type':a['type'],'position':list(pos),'wait':wait})
    self.reset_reference_cache();self.route=checked;self.tilemap=graph;self.origin_reference=d.get('origin_reference');self.visual_refs={tuple(p):([img] if isinstance(img,str) else img[:3]) for p,img in d.get('visual_refs',[])[:500] if tuple(p) in graph.edges and isinstance(img,(str,list))}
-   if self.tracker:self.tracker.invalidate()
-   self.render();self.status.set('Mapa carregado. Confirme a origem física antes de iniciar.')
+   self.route_sqm_profile=d.get('sqm_profile')
+   if self.tracker:
+    self.tracker.invalidate()
+    self.tracker.restore_route_profile(self.route_sqm_profile)
+   self.render();self.status.set('Rota carregada. Vá ao local gravado e clique em Rodar SQM para reconhecer a posição.')
   except Exception as e:messagebox.showerror('Carregar rota',str(e))
  def close(self):
   if self.closing:return

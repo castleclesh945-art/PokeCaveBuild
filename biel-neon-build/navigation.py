@@ -47,6 +47,9 @@ class TileMap:
     def path(self, origin, destination):
         a,b = tuple(origin),tuple(destination)
         now=time.monotonic()
+        return self._path(a, b, now, include_pending=False) or self._path(a, b, now, include_pending=True)
+
+    def _path(self, a, b, now, include_pending):
         queue = deque([a])
         parent = {a:None}
         while queue:
@@ -57,7 +60,10 @@ class TileMap:
                     result.append(p)
                     p = parent[p]
                 return result[::-1]
-            for n in sorted(self.edges.get(p,set()) | self.pending.get(p,set())):
+            neighbors = self.edges.get(p, set())
+            if include_pending:
+                neighbors = neighbors | self.pending.get(p, set())
+            for n in sorted(neighbors):
                 if n not in parent and self.blocked.get((p,n),0)<=now:
                     parent[n] = p
                     queue.append(n)
@@ -85,6 +91,13 @@ class TileMap:
         if not candidates:return None
         _,_,p,n,steps=min(candidates)
         return (steps[0],False) if steps else (n,True)
+
+    @staticmethod
+    def nearest_stand_index(actions, position):
+        stands = (index for index, action in enumerate(actions) if action["type"] == "stand")
+        return min(stands, key=lambda index: sum(
+            abs(a - b) for a, b in zip(position, actions[index]["position"])
+        ), default=None)
 
     def arrived(self, position, index):
         return tuple(position) == self.stands[index]

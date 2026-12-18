@@ -95,7 +95,7 @@ def same_stationary_scene(previous,current,tile):
     motion=estimate_consensus_shift(previous,current,tile)
     return bool(motion is not None and motion[1]>=.35 and max(map(abs,motion[0]))<=tile*.08)
 
-def estimate_calibration(a,b,guess=None):
+def estimate_calibration(a,b,guess=None,expected_scroll=None):
     shift,response=cv2.phaseCorrelate(np.float32(a),np.float32(b))
     guess=guess or 54.7
     candidates=[estimate_scene_shift(a,b,guess),estimate_feature_shift(a,b,guess),estimate_grid_shift(a,b,guess)]
@@ -106,9 +106,62 @@ def estimate_calibration(a,b,guess=None):
     if len(best)<2 or any(np.linalg.norm(np.subtract(u[0],v[0]))>max(2,min(np.linalg.norm(u[0]),np.linalg.norm(v[0]))*.08) for u in best for v in best):
         raise RuntimeError("Métodos de calibração não concordam. Repita o movimento ou use a escala manual.")
     shift=np.median([v[0] for v in best],axis=0)
+    if expected_scroll is not None:
+        axis = 0 if expected_scroll[0] else 1
+        if shift[axis] * expected_scroll[axis] <= 0 or abs(shift[axis]) <= abs(shift[1-axis]):
+            raise RuntimeError("O movimento observado não corresponde à direção esperada.")
     response=float(np.median([v[1] for v in best]))
     dist=float(max(map(abs,shift)))
     return dist,response
+
+def match_nearby_sqm(reference, current, scale):
+    """Relocalize using overlapping artwork after the camera has scrolled."""
+    if reference.shape != current.shape or min(current.shape) < 80:
+        return None
+    motion = estimate_scene_shift(reference, current, scale)
+    if motion is None or motion[1] < .35:
+        return None
+    shift, _ = motion
+    offset = tuple(round(-pixel / scale) for pixel in shift)
+    if max(map(abs, offset)) > 3 or any(
+            abs(pixel / scale + cell) > .18 for pixel, cell in zip(shift, offset)):
+        return None
+    dx, dy = (round(-cell * scale) for cell in offset)
+    height, width = current.shape
+    left, top = max(0, -dx), max(0, -dy)
+    right, bottom = min(width, width - dx), min(height, height - dy)
+    if (right - left) * (bottom - top) < .4 * width * height:
+        return None
+    a = reference[top:bottom, left:right]
+    b = current[top+dy:bottom+dy, left+dx:right+dx]
+    if min(a.std(), b.std()) < 8:
+        return None
+    score = float(cv2.matchTemplate(b, a, cv2.TM_CCOEFF_NORMED)[0, 0])
+    return (score, offset) if np.isfinite(score) and score >= .94 else None
+
+
+def fixed_minimap_cell(position, point, shape, scales, origin):
+    height, width = shape
+    x, y = point
+    if not (0 <= x < width and 0 <= y < height):
+        raise ValueError("Clique dentro do minimapa.")
+    origin_x, origin_y = origin
+    if not (0 <= origin_x < width and 0 <= origin_y < height):
+        raise ValueError("Marque a posição atual dentro do minimapa.")
+    return (position[0] + round((x - origin_x) / scales[0]),
+            position[1] + round((y - origin_y) / scales[1]))
+
+
+def measure_minimap_shift(before, after, axis, sign):
+    estimate = estimate_scene_shift(before, after, 4)
+    if estimate is None:
+        raise RuntimeError("O minimapa não apresentou um deslocamento reconhecível.")
+    shift, confidence = estimate
+    distance = shift[axis] * sign
+    if not .7 <= distance <= 40 or abs(shift[1-axis]) > max(.6, distance * .2) or confidence < .35:
+        raise RuntimeError("O deslocamento do minimapa não corresponde ao passo indicado.")
+    return distance
+
 
 class SQMTracker:
     """Relative visual odometry: screen-scene translation calibrated against one SQM."""
@@ -116,6 +169,8 @@ class SQMTracker:
         self.can_reconfigure=can_reconfigure or (lambda: True); self.background=False; self.valid=False; self.root=root; self.target=target; self.win=tk.Toplevel(root)
         self.win.title("Biel Hazzard • Leitura visual SQM"); self.win.geometry("560x450")
         self.roi=None; self.px_tile=None
+        self.minimap_roi = None
+        self.minimap_scale = None
         self.pos=[0,0]; self.last=None
         folder=os.path.join(os.getenv("LOCALAPPDATA") or os.path.expanduser("~"),"BielHazzard")
         os.makedirs(folder,exist_ok=True)
@@ -124,7 +179,8 @@ class SQMTracker:
         ttk.Label(self.win,text="LOCALIZAÇÃO RELATIVA POR VISÃO (experimental)",font=("Segoe UI",11,"bold")).pack(pady=10)
         ttk.Label(self.win,text="Selecione somente a área do mapa/jogo, sem barras estáticas.").pack()
         ttk.Button(self.win,text="1 • Selecionar área visual",command=self.select_roi).pack(fill="x",padx=18,pady=5)
-        ttk.Button(self.win,text="2 • Calibrar escala (mover exatamente 1 SQM)",command=self.calibrate).pack(fill="x",padx=18,pady=5)
+        ttk.Button(self.win,text="Calibrar automaticamente",command=self.auto_calibrate).pack(fill="x",padx=18,pady=5)
+        ttk.Button(self.win,text="Calibrar manualmente (mover 1 SQM)",command=self.calibrate).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Ajustar escala manualmente (px/SQM)",command=self.manual_scale).pack(fill="x",padx=18,pady=5)
         ttk.Button(self.win,text="Zerar coordenada relativa",command=self.reset).pack(fill="x",padx=18,pady=5)
         self.status=tk.StringVar(value="Perfil não calibrado — selecione ROI e calibre.")
@@ -160,6 +216,171 @@ class SQMTracker:
             self.roi=[x,y,w,h];self.px_tile=None;self.last=None;self.valid=False;self.save_profile()
             self.status.set(f"Área visual selecionada {w}×{h}. Agora calibre 1 SQM.")
         except Exception as e:messagebox.showerror("ROI",str(e),parent=self.win)
+    def auto_calibrate(self):
+        if not self.can_reconfigure():
+            return
+        try:
+            self.measure_automatic_scale()
+            self.save_profile()
+            self.status.set(f"Calibração automática concluída: {self.px_tile:.1f}px/SQM.")
+        except Exception as error:
+            messagebox.showwarning("Calibração SQM", str(error), parent=self.win)
+
+    def measure_automatic_scale(self):
+        self.target.activate()
+        time.sleep(.2)
+        original_roi, original_scale = self.roi, self.px_tile
+        try:
+            if not self.roi:
+                height, width = self.screen().shape
+                self.roi = [width // 5, height // 5, width * 3 // 5, height * 3 // 5]
+            origin = self.crop()
+            scales = []
+            for forward, backward, scroll in (("right", "left", (-1, 0)), ("down", "up", (0, -1))):
+                before = self.crop()
+                if not self.target.isActive:
+                    raise RuntimeError("Mantenha o jogo em foco durante a calibração.")
+                pyautogui.press(forward, _pause=False)
+                time.sleep(.32)
+                moved = self.crop()
+                scale, _ = estimate_calibration(before, moved, original_scale, scroll)
+                if not self.target.isActive:
+                    raise RuntimeError("O jogo perdeu o foco durante a calibração.")
+                pyautogui.press(backward, _pause=False)
+                time.sleep(.32)
+                restored = self.crop()
+                reverse, _ = estimate_calibration(moved, restored, scale, tuple(-v for v in scroll))
+                if abs(reverse - scale) > max(2, scale * .15) or not same_stationary_scene(origin, restored, scale):
+                    raise RuntimeError("O retorno ao SQM inicial não pôde ser confirmado.")
+                scales.extend((scale, reverse))
+            scale = float(np.median(scales))
+            if max(abs(value - scale) for value in scales) > max(2, scale * .15):
+                raise RuntimeError("As escalas horizontal e vertical não concordam.")
+        except Exception:
+            self.roi, self.px_tile = original_roi, original_scale
+            self.invalidate()
+            raise
+        self.px_tile = scale
+        self.invalidate()
+
+    def calibrate_minimap(self):
+        self.target.activate()
+        time.sleep(.25)
+        screen = self.screen()
+        title = "Selecione a area do minimapa e pressione Enter"
+        cv2.namedWindow(title, cv2.WINDOW_NORMAL)
+        try:
+            x, y, width, height = map(int, cv2.selectROI(title, screen, False, False))
+        finally:
+            cv2.destroyWindow(title)
+        if min(width, height) < 80:
+            raise ValueError("Selecione todo o interior do minimapa (mínimo de 80 × 80 px).")
+        roi = (x, y, width, height)
+        self.target.activate()
+        time.sleep(.25)
+        scales = []
+        try:
+            for axis, (forward, backward) in enumerate((("right", "left"), ("down", "up"))):
+                before = self.minimap_crop(roi)
+                if not self.target.isActive:
+                    raise RuntimeError("Mantenha o jogo em foco durante a calibração.")
+                pyautogui.press(forward, _pause=False)
+                time.sleep(.35)
+                moved = self.minimap_crop(roi)
+                scale = measure_minimap_shift(before, moved, axis, -1)
+                if not self.target.isActive:
+                    raise RuntimeError("O jogo perdeu o foco durante a calibração.")
+                pyautogui.press(backward, _pause=False)
+                time.sleep(.35)
+                restored = self.minimap_crop(roi)
+                reverse = measure_minimap_shift(moved, restored, axis, 1)
+                if abs(scale - reverse) > max(.5, scale * .2):
+                    raise RuntimeError("O retorno ao SQM inicial não foi confirmado.")
+                scales.append((scale + reverse) / 2)
+        finally:
+            self.invalidate()
+        self.minimap_roi, self.minimap_scale = roi, tuple(scales)
+        self.save_profile()
+
+    def minimap_crop(self, roi=None):
+        x, y, width, height = roi or self.minimap_roi
+        image = self.screen()
+        if x + width > image.shape[1] or y + height > image.shape[0]:
+            raise ValueError("A janela mudou. Recalibre o minimapa.")
+        return image[y:y+height, x:x+width]
+
+    def pick_fixed_minimap_cell(self, position):
+        if self.minimap_roi is None or self.minimap_scale is None:
+            raise ValueError("Calibre o minimapa antes de marcar um destino.")
+        image = self.minimap_crop()
+        points = []
+        title = "Destino fixo no minimapa"
+        cv2.namedWindow(title, cv2.WINDOW_AUTOSIZE)
+        def clicked(event, x, y, flags, data):
+            if event == cv2.EVENT_LBUTTONUP and len(points) < 2:
+                points.append((x, y))
+        try:
+            cv2.imshow(title, image)
+            cv2.setWindowTitle(title, "1/2 Clique na cruz do personagem (Esc cancela)")
+            cv2.setMouseCallback(title, clicked)
+            origin_drawn = False
+            while len(points) < 2:
+                if cv2.waitKey(25) == 27 or cv2.getWindowProperty(title, cv2.WND_PROP_VISIBLE) < 1:
+                    return None
+                if len(points) == 1 and not origin_drawn:
+                    preview = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+                    cv2.drawMarker(preview, points[0], (0, 255, 255), markerSize=9)
+                    cv2.imshow(title, preview)
+                    origin_drawn = True
+                    cv2.setWindowTitle(title, "2/2 Clique no destino (Esc cancela)")
+            return fixed_minimap_cell(position, points[1], image.shape, self.minimap_scale, points[0])
+        finally:
+            cv2.destroyAllWindows()
+
+    def restore_minimap_profile(self, profile):
+        self.minimap_roi = self.minimap_scale = None
+        if profile.get("window_size") != list(self.rect()[2:]):
+            return
+        roi, scale = profile.get("minimap_roi"), profile.get("minimap_scale")
+        if not isinstance(roi, list) or len(roi) != 4 or any(type(v) is not int for v in roi):
+            return
+        x, y, w, h = roi
+        width, height = self.rect()[2:]
+        if x < 0 or y < 0 or min(w, h) < 80 or x+w > width or y+h > height:
+            return
+        if not isinstance(scale, list) or len(scale) != 2 or any(
+                type(v) not in (int, float) or not .7 <= v <= 40 for v in scale):
+            return
+        self.minimap_roi, self.minimap_scale = tuple(roi), tuple(scale)
+
+    def route_profile(self):
+        if not self.calibrated:
+            return None
+        return {"window_size": list(self.rect()[2:]), "roi": self.roi.copy(),
+                "pixels_per_sqm": self.px_tile,
+                "minimap_roi": list(self.minimap_roi) if self.minimap_roi else None,
+                "minimap_scale": list(self.minimap_scale) if self.minimap_scale else None}
+
+    def restore_route_profile(self, profile):
+        if not isinstance(profile, dict) or profile.get("window_size") != list(self.rect()[2:]):
+            return False
+        roi = profile.get("roi")
+        scale = profile.get("pixels_per_sqm")
+        width, height = self.rect()[2:]
+        if not isinstance(roi, list) or len(roi) != 4 or any(type(v) is not int for v in roi):
+            return False
+        x, y, w, h = roi
+        if x < 0 or y < 0 or min(w, h) < 80 or x+w > width or y+h > height:
+            return False
+        if type(scale) not in (int, float) or not 4 <= scale <= 300:
+            return False
+        self.roi, self.px_tile = roi.copy(), float(scale)
+        if "minimap_roi" in profile:
+            self.restore_minimap_profile(profile)
+        self.invalidate()
+        self.status.set("Calibração da rota carregada. Aguardando reconhecer o ponto.")
+        return True
+
     def calibrate(self):
         if not self.can_reconfigure():return
         try:
@@ -253,9 +474,13 @@ class SQMTracker:
     def load_profile(self):
         try:
             d=json.load(open(self.path,encoding="utf8"));self.roi=d.get("roi");self.px_tile=d.get("pixels_per_sqm");self.pos=[0,0]
+            self.restore_minimap_profile(d)
         except:pass
     def save_profile(self):
-        try:json.dump({"roi":self.roi,"pixels_per_sqm":self.px_tile,"relative_position":self.pos,"updated":time.time()},open(self.path,"w",encoding="utf8"),indent=2)
+        try:
+            profile = self.route_profile() or {"roi": self.roi, "pixels_per_sqm": self.px_tile}
+            with open(self.path, "w", encoding="utf8") as stream:
+                json.dump(profile, stream, indent=2)
         except:pass
     def close(self):
         self.win.withdraw()
