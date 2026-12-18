@@ -51,39 +51,47 @@ def locate(frame, patches, point, marker):
 
 def follow_destination(capture, click, cancel, patches, point, marker, timeout=45):
     deadline = time.monotonic() + timeout
-    clicked = False
+    click_position = None
     arrivals = 0
     previous_frame = None
     current = None
     previous_position = None
     offscreen = False
+    distance = None
     while not cancel.is_set() and time.monotonic() < deadline:
         frame = capture()
         if not np.array_equal(frame, previous_frame):
             current = locate(frame, patches, point, marker)
             previous_frame = frame
-        if current == marker:
-            arrivals += 1
+        distance = max(abs(x-y) for x, y in zip(current, marker)) if current is not None else None
+        near_after_movement = (
+            click_position is not None and distance is not None and distance <= 2
+            and distance < max(abs(x-y) for x, y in zip(click_position, marker))
+        )
+        if current == marker or near_after_movement:
+            arrivals = arrivals + 1 if current == previous_position else 1
             if arrivals == 3:
                 return
         else:
             arrivals = 0
-            if not clicked and current is not None:
+            if click_position is None and current is not None:
                 x, y = current
                 height, width = frame.shape[:2]
                 offscreen = not (3 <= x < width - 3 and 3 <= y < height - 3)
                 if not offscreen and current == previous_position and not cancel.is_set():
                     click(current)
-                    clicked = True
+                    click_position = current
         previous_position = current
         # Confirm arrivals and lock the next click quickly. Use a slower
         # cadence during transit or while the terrain is unrecognized.
-        confirming = arrivals or (not clicked and current is not None and not offscreen)
+        confirming = arrivals or (click_position is None and current is not None and not offscreen)
         cancel.wait(.065 if confirming else .14)
     if cancel.is_set():
         return
-    if clicked:
-        raise RuntimeError("Clique enviado. O minimapa não confirmou a chegada.")
+    if click_position is not None:
+        if distance is not None:
+            raise RuntimeError(f"Clique enviado. Chegada não confirmada: diferença de {distance} px no minimapa.")
+        raise RuntimeError("Clique enviado. O destino saiu da leitura do minimapa antes da chegada.")
     if offscreen:
         raise RuntimeError("O destino está fora da área visível do minimapa.")
     raise RuntimeError("Não consegui localizar o destino. Confira o minimapa e o zoom.")

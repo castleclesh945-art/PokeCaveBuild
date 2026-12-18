@@ -7,7 +7,7 @@ import numpy as np
 
 from hunt import load_hunt, save_hunt
 from visual import follow_destination, landmarks, locate
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 
 class VisualTest(unittest.TestCase):
@@ -85,6 +85,29 @@ class VisualTest(unittest.TestCase):
             follow_destination(capture, click, cancel, patches, point, marker)
         self.assertEqual([call.args for call in click.call_args_list],
                          [((69, 104),), ((67, 105),)])
+
+    def test_accepts_stable_two_pixel_snap_after_real_movement(self):
+        start = self.crop(35, 40)
+        shifted = self.crop(51, 51)
+        click = Mock()
+        cancel = Mock()
+        cancel.is_set.return_value = False
+        capture = Mock(side_effect=[start, start, shifted, shifted, shifted])
+        follow_destination(capture, click, cancel, landmarks(start, self.marker),
+                           (69, 105), self.marker)
+        click.assert_called_once_with((69, 105))
+        self.assertEqual(capture.call_count, 5)
+
+    def test_stationary_near_miss_cannot_confirm_arrival(self):
+        start = self.crop(35, 40)
+        click = Mock()
+        cancel = Mock()
+        cancel.is_set.return_value = False
+        with patch("visual.time.monotonic", side_effect=[0, 0, 1, 2, 3, 4, 5]):
+            with self.assertRaisesRegex(RuntimeError, "diferença de 2 px"):
+                follow_destination(lambda: start, click, cancel, landmarks(start, self.marker),
+                                   (53, 94), self.marker, timeout=5)
+        click.assert_called_once_with((53, 94))
 
     def test_unrelated_map_never_returns_target(self):
         patches = landmarks(self.crop(0, 0), self.marker)
