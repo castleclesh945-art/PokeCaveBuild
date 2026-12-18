@@ -55,7 +55,7 @@ class VisualTest(unittest.TestCase):
                                target, self.marker)
             self.assertEqual(capture.call_count, len(frames))
             waits = [call.args[0] for call in cancel.wait.call_args_list[-5:]]
-            self.assertEqual(waits, [.065, .14, .14, .065, .065])
+            self.assertEqual(waits, [.045, .10, .10, .045, .045])
         self.assertEqual([call.args for call in click.call_args_list],
                          [((69, 104),), ((67, 105),)])
 
@@ -184,6 +184,17 @@ class VisualTest(unittest.TestCase):
             self.assertEqual(capture.call_count, 5)
             before = arrivals[-1]
         self.assertEqual([call.args[0] for call in click.call_args_list], points)
+
+    def test_destination_at_cross_receives_its_click_before_completion(self):
+        frame = self.crop(35, 40)
+        click = Mock()
+        cancel = Mock()
+        cancel.is_set.return_value = False
+        capture = Mock(side_effect=[frame] * 5)
+        follow_destination(capture, click, cancel, landmarks(frame, self.marker),
+                           self.marker, self.marker)
+        click.assert_called_once_with(self.marker)
+        self.assertEqual(capture.call_count, 5)
 
     def test_unrelated_map_never_returns_target(self):
         patches = landmarks(self.crop(0, 0), self.marker)

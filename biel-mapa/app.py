@@ -356,6 +356,8 @@ class App:
         keys = set()
         buttons = set()
         kb, pointer = keyboard.Controller(), mouse.Controller()
+        total_destinations = sum(kind == "map" for kind, _, _ in actions)
+        destination_number = 0
         status = "Rota concluída."
         try:
             for lap in repeat(actions) if looping else (actions,):
@@ -367,10 +369,11 @@ class App:
                         break
                     if kind == "map":
                         destination_number += 1
+                        self.commands.put(("progress", f"Destino {destination_number} de {total_destinations}"))
                         try:
                             self.navigate(arg, value, pointer)
                         except RuntimeError as error:
-                            raise RuntimeError(f"Destino {destination_number}: {error}") from error
+                            raise RuntimeError(f"Destino {destination_number} de {total_destinations}: {error}") from error
                         continue
                     if self.cancel.wait(arg):
                         break
@@ -405,14 +408,18 @@ class App:
                 kb.release(key)
             for button in buttons:
                 pointer.release(button)
-            self.commands.put(("done", "Execução parada." if self.cancel.is_set() else status))
+            if self.cancel.is_set():
+                status = (f"Execução parada no destino {destination_number} de {total_destinations}."
+                          if destination_number else "Execução parada.")
+            self.commands.put(("done", status))
 
     def poll(self):
         while not self.commands.empty():
             command = self.commands.get()
             if isinstance(command, tuple):
-                self.worker = None
-                self.root.deiconify()
+                if command[0] == "done":
+                    self.worker = None
+                    self.root.deiconify()
                 self.status.set(command[1])
             else:
                 self.run_command(getattr(self, command))

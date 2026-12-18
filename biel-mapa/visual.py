@@ -104,7 +104,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         within_pixel = click_distance is not None and distance is not None and distance <= 1
         if within_pixel:
             arrivals = arrivals + 1 if previous_offset is not None and max(map(abs, previous_offset)) <= 1 else 1
-        elif distance == 0 or near_after_movement:
+        elif near_after_movement:
             arrivals = arrivals + 1 if offset == previous_offset else 1
         else:
             arrivals = 0
@@ -123,7 +123,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         # Confirm arrivals and lock the next click quickly. Use a slower
         # cadence during transit or while the terrain is unrecognized.
         confirming = arrivals or (click_distance is None and distance is not None and not offscreen)
-        cancel.wait(.065 if confirming else .14)
+        cancel.wait(.045 if confirming else .10)
     if cancel.is_set():
         return
     if click_distance is not None:
