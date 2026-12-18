@@ -35,8 +35,8 @@ class VisionTests(unittest.TestCase):
             estimate_calibration(before, after, 50, (1, 0))
 
     def test_fixed_minimap_destination_survives_camera_scroll(self):
-        self.assertEqual(fixed_minimap_cell((10, 20), (58, 44), (101, 101), (2, 3)), (14, 18))
-        self.assertEqual(fixed_minimap_cell((12, 21), (54, 41), (101, 101), (2, 3)), (14, 18))
+        self.assertEqual(fixed_minimap_cell((10, 20), (38, 184), (400, 90), (2, 3), (30, 190)), (14, 18))
+        self.assertEqual(fixed_minimap_cell((12, 21), (34, 181), (400, 90), (2, 3), (30, 190)), (14, 18))
         before = self.scene[:100, :100]
         after = self.scene[:100, 2:102]
         self.assertAlmostEqual(measure_minimap_shift(before, after, 0, -1), 2, delta=.25)

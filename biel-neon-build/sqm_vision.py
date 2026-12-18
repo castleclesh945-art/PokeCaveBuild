@@ -140,13 +140,16 @@ def match_nearby_sqm(reference, current, scale):
     return (score, offset) if np.isfinite(score) and score >= .94 else None
 
 
-def fixed_minimap_cell(position, point, shape, scales):
+def fixed_minimap_cell(position, point, shape, scales, origin):
     height, width = shape
     x, y = point
     if not (0 <= x < width and 0 <= y < height):
         raise ValueError("Clique dentro do minimapa.")
-    return (round(position[0] + (x - (width - 1) / 2) / scales[0]),
-            round(position[1] + (y - (height - 1) / 2) / scales[1]))
+    origin_x, origin_y = origin
+    if not (0 <= origin_x < width and 0 <= origin_y < height):
+        raise ValueError("Marque a posição atual dentro do minimapa.")
+    return (position[0] + round((x - origin_x) / scales[0]),
+            position[1] + round((y - origin_y) / scales[1]))
 
 
 def measure_minimap_shift(before, after, axis, sign):
@@ -264,7 +267,7 @@ class SQMTracker:
         self.target.activate()
         time.sleep(.25)
         screen = self.screen()
-        title = "Selecione o minimapa com a cruz no centro e pressione Enter"
+        title = "Selecione a area do minimapa e pressione Enter"
         cv2.namedWindow(title, cv2.WINDOW_NORMAL)
         try:
             x, y, width, height = map(int, cv2.selectROI(title, screen, False, False))
@@ -310,19 +313,27 @@ class SQMTracker:
         if self.minimap_roi is None or self.minimap_scale is None:
             raise ValueError("Calibre o minimapa antes de marcar um destino.")
         image = self.minimap_crop()
-        point = []
-        title = "Clique no destino SQM ou pressione Esc para cancelar"
+        points = []
+        title = "Destino fixo no minimapa"
         cv2.namedWindow(title, cv2.WINDOW_AUTOSIZE)
         def clicked(event, x, y, flags, data):
-            if event == cv2.EVENT_LBUTTONUP:
-                point[:] = [x, y]
+            if event == cv2.EVENT_LBUTTONUP and len(points) < 2:
+                points.append((x, y))
         try:
             cv2.imshow(title, image)
+            cv2.setWindowTitle(title, "1/2 Clique na cruz do personagem (Esc cancela)")
             cv2.setMouseCallback(title, clicked)
-            while not point and cv2.getWindowProperty(title, cv2.WND_PROP_VISIBLE) >= 1:
-                if cv2.waitKey(25) == 27:
-                    break
-            return fixed_minimap_cell(position, point, image.shape, self.minimap_scale) if point else None
+            origin_drawn = False
+            while len(points) < 2:
+                if cv2.waitKey(25) == 27 or cv2.getWindowProperty(title, cv2.WND_PROP_VISIBLE) < 1:
+                    return None
+                if len(points) == 1 and not origin_drawn:
+                    preview = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+                    cv2.drawMarker(preview, points[0], (0, 255, 255), markerSize=9)
+                    cv2.imshow(title, preview)
+                    origin_drawn = True
+                    cv2.setWindowTitle(title, "2/2 Clique no destino (Esc cancela)")
+            return fixed_minimap_cell(position, points[1], image.shape, self.minimap_scale, points[0])
         finally:
             cv2.destroyAllWindows()
 
