@@ -41,7 +41,7 @@ class App:
         self.repeat_route = tk.BooleanVar(value=False)
         self.status = tk.StringVar(value="Selecione a janela do jogo com o minimapa aberto.")
         root.title("Biel Hazzard — Mapa")
-        root.geometry("550x400")
+        root.geometry("550x435")
         frame = ttk.Frame(root, padding=18)
         frame.pack(fill="both", expand=True)
         self.windows = ttk.Combobox(frame, textvariable=self.window, state="readonly")
@@ -51,9 +51,10 @@ class App:
             ("Selecionar minimapa", self.configure_map),
             ("Gravar / encerrar gravação · F8", self.record),
             ("Marcar destino no mapa · F7", self.mark),
+            ("Ir ao último destino", self.go_to_last_destination),
             ("Salvar Hunt", self.save_route),
             ("Carregar Hunt", self.load_route),
-            ("Iniciar · F9", self.play),
+            ("Rodar Hunt · F9", self.play),
             ("Parar · F10", self.stop),
         ):
             ttk.Button(frame, text=name, command=lambda fn=action: self.run_command(fn)).pack(fill="x", pady=2)
@@ -223,7 +224,7 @@ class App:
                 self.actions.append(("map", patches, point))
                 self.last_event = time.monotonic()
             count = sum(kind == "map" for kind, _, _ in self.actions)
-            self.status.set(f"Destino {count} marcado. Marque o próximo ou clique em Iniciar.")
+            self.status.set(f"Destino {count} marcado. Marque o próximo ou teste só este ponto.")
         finally:
             self.busy = False
             if self.recording:
@@ -268,7 +269,7 @@ class App:
             if marker_image is None:
                 self.status.set(f"Hunt carregada com {len(actions)} destinos. Use Selecionar minimapa para atualizar a cruz.")
             else:
-                self.status.set(f"Hunt carregada com {len(actions)} destinos. Selecione o jogo e clique em Iniciar.")
+                self.status.set(f"Hunt carregada com {len(actions)} destinos. Selecione o jogo e clique em Rodar Hunt.")
         finally:
             self.busy = False
 
@@ -341,24 +342,37 @@ class App:
         follow_destination(lambda: self.capture(self.roi), click, self.cancel,
                            patches, point, self.marker, marker_image=self.marker_image)
 
+    def go_to_last_destination(self):
+        if self.recording or self.worker:
+            return
+        destination = next((action for action in reversed(self.actions) if action[0] == "map"), None)
+        if destination is None:
+            raise ValueError("Marque um destino antes de testar.")
+        self.start_replay((destination,), looping=False, single_destination=True)
+
     def play(self):
         if self.recording or self.worker:
             return
         if not self.actions:
             raise ValueError("Grave comandos ou marque um destino primeiro.")
+        self.start_replay(tuple(self.actions), looping=self.repeat_route.get())
+
+    def start_replay(self, actions, looping, single_destination=False):
         self.select()
         self.focus()
         self.cancel.clear()
-        self.worker = threading.Thread(target=self.replay, args=(tuple(self.actions), self.repeat_route.get()), daemon=True)
+        self.worker = threading.Thread(
+            target=self.replay, args=(actions, looping, single_destination), daemon=True
+        )
         self.worker.start()
 
-    def replay(self, actions, looping=False):
+    def replay(self, actions, looping=False, single_destination=False):
         keys = set()
         buttons = set()
         kb, pointer = keyboard.Controller(), mouse.Controller()
         total_destinations = sum(kind == "map" for kind, _, _ in actions)
         destination_number = 0
-        status = "Rota concluída."
+        status = "Último destino alcançado." if single_destination else "Rota concluída."
         try:
             for lap in repeat(actions) if looping else (actions,):
                 if self.cancel.is_set():
@@ -369,11 +383,13 @@ class App:
                         break
                     if kind == "map":
                         destination_number += 1
-                        self.commands.put(("progress", f"Destino {destination_number} de {total_destinations}"))
+                        progress = ("Teste do último destino" if single_destination else
+                                    f"Destino {destination_number} de {total_destinations}")
+                        self.commands.put(("progress", progress))
                         try:
                             self.navigate(arg, value, pointer)
                         except RuntimeError as error:
-                            raise RuntimeError(f"Destino {destination_number} de {total_destinations}: {error}") from error
+                            raise RuntimeError(f"{progress}: {error}") from error
                         continue
                     if self.cancel.wait(arg):
                         break
