@@ -107,7 +107,7 @@ class VisualTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "diferença de 3 px"):
                 follow_destination(lambda: start, click, cancel, landmarks(start, self.marker),
                                    (54, 94), self.marker, timeout=5)
-        click.assert_called_once_with((54, 94))
+        self.assertEqual([call.args[0] for call in click.call_args_list], [(54, 94)] * 4)
 
     def test_moving_cross_confirms_arrival_on_static_map(self):
         terrain = self.world[:260, :105]
@@ -224,6 +224,31 @@ class VisualTest(unittest.TestCase):
                            (69, 104), self.marker, on_capture_wait=wait_notice)
         click.assert_called_once_with((69, 104))
         self.assertEqual(wait_notice.call_count, 2)
+
+    def test_retries_ignored_click_and_stops_retrying_on_movement(self):
+        initial = self.crop(35, 40)
+        moving = self.crop(45, 44)
+        final = self.crop(53, 50)
+        point = (69, 104)
+        frames = [initial, initial, initial, moving, moving, final, final, final]
+        click, cancel = Mock(), Mock()
+        cancel.is_set.return_value = False
+        with patch("visual.time.monotonic", side_effect=range(9)):
+            follow_destination(Mock(side_effect=frames), click, cancel,
+                               landmarks(initial, self.marker), point, self.marker)
+        self.assertEqual([call.args[0] for call in click.call_args_list], [point, point])
+
+    def test_hunt_keeps_attack_keys_between_destinations(self):
+        frame = self.crop(35, 40)
+        patches = landmarks(frame, self.marker)
+        keys = [("input", .12, ("key", 112, True)), ("input", .05, ("key", 112, False))]
+        actions = [("map", patches, (40, 80)), *keys, ("map", patches, (70, 91))]
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "ataques.hunt"
+            save_hunt(path, (0, 0, 105, 190), self.marker, (640, 480), actions)
+            _, _, _, loaded = load_hunt(path)
+        self.assertEqual([action[0] for action in loaded], ["map", "input", "input", "map"])
+        self.assertEqual(loaded[1:3], keys)
 
     def test_unrelated_map_never_returns_target(self):
         patches = landmarks(self.crop(0, 0), self.marker)

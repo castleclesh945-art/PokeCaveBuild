@@ -15,7 +15,7 @@ from pynput import keyboard, mouse
 
 from hunt import load_hunt, save_hunt
 from visual import follow_destination, landmarks, locate, locate_marker
-from window_capture import capture_minimap, click_minimap
+from window_capture import capture_minimap, click_minimap, send_key
 
 
 HOTKEYS = {keyboard.Key.f7: "mark", keyboard.Key.f8: "record", keyboard.Key.f9: "play", keyboard.Key.f10: "stop"}
@@ -283,9 +283,9 @@ class App:
             self.refresh_destinations()
             self.target = None
             if marker_image is None:
-                self.status.set(f"Hunt carregada com {len(actions)} destinos. Use Selecionar minimapa para atualizar a cruz.")
+                self.status.set(f"Hunt carregada com {len(self.destination_indices())} destinos. Use Selecionar minimapa para atualizar a cruz.")
             else:
-                self.status.set(f"Hunt carregada com {len(actions)} destinos. Selecione o jogo e clique em Rodar Hunt.")
+                self.status.set(f"Hunt carregada com {len(self.destination_indices())} destinos. Selecione o jogo e clique em Rodar Hunt.")
         finally:
             self.busy = False
 
@@ -300,13 +300,9 @@ class App:
             self.root.deiconify()
             self.status.set(f"Gravação encerrada. {len(self.actions)} ações.")
             return
-        if self.actions and not messagebox.askyesno("Gravar", "Substituir a gravação e os destinos atuais?"):
-            return
         self.select()
         self.focus()
         with self.lock:
-            self.actions.clear()
-            self.refresh_destinations()
             self.last_event = time.monotonic()
             self.recording = True
 
@@ -324,13 +320,17 @@ class App:
 
     def key_down(self, key):
         if key not in HOTKEYS:
-            self.store_input(("key", key, True))
+            vk = getattr(getattr(key, "value", key), "vk", None)
+            if vk:
+                self.store_input(("key", vk, True))
 
     def key_up(self, key):
         if key in HOTKEYS:
             self.commands.put(HOTKEYS[key])
         else:
-            self.store_input(("key", key, False))
+            vk = getattr(getattr(key, "value", key), "vk", None)
+            if vk:
+                self.store_input(("key", vk, False))
 
     def mouse_event(self, x, y, button, pressed):
         if self.recording and self.foreground():
@@ -427,8 +427,8 @@ class App:
     def start_replay(self, actions, looping, test_number=None):
         self.select()
         background = self.background_route.get()
-        if background and any(kind != "map" for kind, _, _ in actions):
-            raise ValueError("Segundo plano está disponível para destinos do mapa. Desmarque para gravar ou repetir comandos.")
+        if background and any(kind == "input" and data[0] != "key" for kind, _, data in actions):
+            raise ValueError("Segundo plano aceita destinos e teclas. Desmarque para reproduzir ações do mouse gravadas.")
         if not background:
             self.focus()
         self.cancel.clear()
@@ -441,6 +441,12 @@ class App:
         keys = set()
         buttons = set()
         kb, pointer = keyboard.Controller(), mouse.Controller()
+        def replay_key(vk, pressed):
+            if background:
+                send_key(self.target, vk, pressed)
+            else:
+                (kb.press if pressed else kb.release)(keyboard.KeyCode.from_vk(vk))
+
         total_destinations = sum(kind == "map" for kind, _, _ in actions)
         destination_number = 0
         status = f"Destino {test_number} alcançado." if test_number is not None else "Rota concluída."
@@ -464,12 +470,12 @@ class App:
                         continue
                     if self.cancel.wait(arg):
                         break
-                    if not self.foreground():
+                    if not background and not self.foreground():
                         raise RuntimeError("Execução interrompida: a janela do jogo perdeu o foco.")
                     event, item, *data = value
                     if event == "key":
                         (pressed,) = data
-                        (kb.press if pressed else kb.release)(item)
+                        replay_key(item, pressed)
                         (keys.add if pressed else keys.discard)(item)
                     else:
                         x, y, width, height = self.client_bounds()
@@ -483,7 +489,7 @@ class App:
                             (pointer.press if pressed else pointer.release)(button)
                             (buttons.add if pressed else buttons.discard)(button)
                 for key in keys:
-                    kb.release(key)
+                    replay_key(key, False)
                 keys.clear()
                 for button in buttons:
                     pointer.release(button)
@@ -492,7 +498,7 @@ class App:
             status = str(exc)
         finally:
             for key in keys:
-                kb.release(key)
+                replay_key(key, False)
             for button in buttons:
                 pointer.release(button)
             if self.cancel.is_set():

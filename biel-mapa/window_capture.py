@@ -4,6 +4,7 @@ from ctypes import wintypes
 
 import cv2
 import numpy as np
+import win32api
 import win32con
 import win32gui
 import win32ui
@@ -57,3 +58,15 @@ def click_minimap(hwnd, x, y, expected_size):
     win32gui.PostMessage(hwnd, win32con.WM_MOUSEMOVE, 0, coords)
     win32gui.PostMessage(hwnd, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, coords)
     win32gui.PostMessage(hwnd, win32con.WM_LBUTTONUP, 0, coords)
+
+
+def send_key(hwnd, vk, pressed):
+    if not win32gui.IsWindow(hwnd):
+        raise RuntimeError("A janela do OTP foi fechada.")
+    scan = win32api.MapVirtualKey(vk, 4)
+    flags = 1 | ((scan & 0xff) << 16)
+    if scan >> 8 == 0xe0:
+        flags |= 1 << 24
+    if not pressed:
+        flags |= (1 << 30) | (1 << 31)
+    win32gui.PostMessage(hwnd, win32con.WM_KEYDOWN if pressed else win32con.WM_KEYUP, vk, flags)

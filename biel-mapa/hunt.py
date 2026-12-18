@@ -1,6 +1,7 @@
 """Persist ordered map destinations and their visual landmarks."""
 import base64
 import json
+import math
 import os
 from tempfile import NamedTemporaryFile
 
@@ -19,6 +20,15 @@ def save_hunt(path, roi, marker, client_size, actions, marker_image=None):
         raise ValueError("Marque pelo menos um destino antes de salvar.")
     data = {"version": 1, "roi": roi, "marker": marker,
             "client_size": client_size, "destinations": destinations}
+    key_events = []
+    destination_number = 0
+    for kind, value, action in actions:
+        if kind == "map":
+            destination_number += 1
+        elif action[0] == "key" and type(action[1]) is int:
+            key_events.append([destination_number, value, action[1], action[2]])
+    if key_events:
+        data["keys"] = key_events
     if marker_image is not None:
         data["marker_image"] = base64.b64encode(marker_image.tobytes()).decode("ascii")
     temp = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
@@ -77,6 +87,25 @@ def load_hunt(path, *, include_marker=False):
                 raise ValueError("Tamanho inválido de referência visual.")
             patches.append((px, py, np.frombuffer(pixels, dtype=np.uint8).reshape(h, w)))
         actions.append(("map", patches, point))
+    key_events = data.get("keys", [])
+    if not isinstance(key_events, list):
+        raise ValueError("Teclas gravadas inválidas na Hunt.")
+    by_destination = {}
+    for event in key_events:
+        if not isinstance(event, list) or len(event) != 4:
+            raise ValueError("Tecla gravada inválida na Hunt.")
+        index, delay, vk, pressed = event
+        if (type(index) is not int or not 0 <= index <= len(actions) or
+                type(delay) not in (float, int) or not math.isfinite(delay) or delay < 0 or
+                type(vk) is not int or not 1 <= vk <= 254 or type(pressed) is not bool):
+            raise ValueError("Tecla gravada inválida na Hunt.")
+        by_destination.setdefault(index, []).append(("input", delay, ("key", vk, pressed)))
+    if by_destination:
+        mixed = list(by_destination.get(0, []))
+        for index, action in enumerate(actions, 1):
+            mixed.append(action)
+            mixed.extend(by_destination.get(index, []))
+        actions = mixed
     route = (roi, marker, client_size, actions)
     if not include_marker:
         return route
