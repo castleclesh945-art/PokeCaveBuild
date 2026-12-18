@@ -91,16 +91,21 @@ class App:
         return bool(self.target and win32gui.GetForegroundWindow() == self.target)
 
     def focus(self):
+        if self.foreground():
+            return
         self.root.iconify()
-        for _ in range(15):
+        self.root.update_idletasks()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
             if self.foreground():
                 return
             try:
                 win32gui.SetForegroundWindow(self.target)
             except Exception:
                 pass
-            time.sleep(.06)
-        raise RuntimeError("Abra o jogo e use F8 ou F9 com a janela em foco.")
+            time.sleep(.07)
+        self.root.deiconify()
+        raise RuntimeError("Clique na janela do OTP e aperte F7 ou F9 dentro do jogo.")
 
     def client_bounds(self):
         _, _, width, height = win32gui.GetClientRect(self.target)
@@ -108,8 +113,11 @@ class App:
         return x, y, width, height
 
     def capture(self, roi=None):
-        if not self.foreground():
-            raise RuntimeError("A janela do jogo perdeu o foco.")
+        deadline = time.monotonic() + .8
+        while not self.foreground():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Clique na janela do OTP e tente novamente com o mapa aberto.")
+            time.sleep(.04)
         x, y, width, height = self.client_bounds()
         if roi:
             left, top, w, h = roi
@@ -117,6 +125,8 @@ class App:
                 raise ValueError("O tamanho da janela mudou. Selecione o minimapa novamente.")
             x, y, width, height = x+left, y+top, w, h
         image = ImageGrab.grab(bbox=(x, y, x+width, y+height), all_screens=True)
+        if not self.foreground():
+            raise RuntimeError("A captura foi interrompida por outra janela. Volte ao OTP e tente novamente.")
         return cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2GRAY)
 
     def choose_point(self, frame, title):
