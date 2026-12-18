@@ -76,7 +76,7 @@ def match_marker_pattern(frame, template, minimum_score):
     return x + template.shape[1]//2, y + template.shape[0]//2
 
 
-def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None):
+def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None):
     deadline = time.monotonic() + timeout
     click_sent = False
     arrivals = 0
@@ -86,8 +86,24 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
     player = marker
     offscreen = False
     distance = None
+    blank_since = None
     while not cancel.is_set() and time.monotonic() < deadline:
         frame = capture()
+        if frame is None:
+            now = time.monotonic()
+            if blank_since is None:
+                blank_since = now
+                if on_capture_wait is not None:
+                    on_capture_wait()
+            if now - blank_since >= 15:
+                raise RuntimeError("O minimapa ficou indisponível por 15 s. Deixe o OTP visível e tente novamente.")
+            previous_frame = previous_position = None
+            arrivals = 0
+            before_wait = time.monotonic()
+            cancel.wait(.2)
+            deadline += time.monotonic() - before_wait
+            continue
+        blank_since = None
         if not np.array_equal(frame, previous_frame):
             player = locate_marker(frame, marker_image) if marker_image is not None else marker
             current = locate(frame, patches, point, player or marker)

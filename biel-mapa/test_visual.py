@@ -214,6 +214,17 @@ class VisualTest(unittest.TestCase):
             follow_destination(Mock(side_effect=frames), click, cancel, saved_patches, point, marker)
         self.assertEqual([call.args[0] for call in click.call_args_list], [first, second])
 
+    def test_blank_frame_pauses_without_resending_the_click(self):
+        start = self.crop(35, 40)
+        arrival = self.crop(53, 50)
+        frames = [start, None, start, start, None, arrival, arrival, arrival]
+        click, wait_notice, cancel = Mock(), Mock(), Mock()
+        cancel.is_set.return_value = False
+        follow_destination(Mock(side_effect=frames), click, cancel, landmarks(start, self.marker),
+                           (69, 104), self.marker, on_capture_wait=wait_notice)
+        click.assert_called_once_with((69, 104))
+        self.assertEqual(wait_notice.call_count, 2)
+
     def test_unrelated_map_never_returns_target(self):
         patches = landmarks(self.crop(0, 0), self.marker)
         self.assertIsNone(locate(self.crop(180, 150), patches, (40, 45), self.marker))

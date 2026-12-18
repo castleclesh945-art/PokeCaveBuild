@@ -38,9 +38,7 @@ def capture_minimap(hwnd, roi, expected_size):
         pixels = np.frombuffer(bitmap.GetBitmapBits(True), dtype=np.uint8)
         frame = pixels.reshape(height, width, 4)[y:y+h, x:x+w]
         minimap = cv2.cvtColor(frame, cv2.COLOR_BGRA2GRAY)
-        if minimap.std() < 5:
-            raise RuntimeError("O minimapa ficou vazio em segundo plano. Mantenha o OTP em primeiro plano.")
-        return minimap
+        return minimap if minimap.std() >= 5 else None
     finally:
         if previous is not None:
             memory.SelectObject(previous)

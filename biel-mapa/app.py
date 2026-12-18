@@ -352,9 +352,18 @@ class App:
                 if not self.cancel.is_set():
                     click_minimap(self.target, x+destination[0], y+destination[1], self.map_client_size)
 
-            follow_destination(lambda: capture_minimap(self.target, self.roi, self.map_client_size),
-                               background_click, self.cancel, patches, point, self.marker,
-                               marker_image=self.marker_image)
+            def capture_background():
+                if self.foreground():
+                    return self.capture(self.roi)
+                return capture_minimap(self.target, self.roi, self.map_client_size)
+
+            follow_destination(
+                capture_background, background_click, self.cancel, patches, point, self.marker,
+                marker_image=self.marker_image,
+                on_capture_wait=lambda: self.commands.put(
+                    ("progress", "Minimapa vazio. Aguardando a imagem para retomar o mesmo destino.")
+                ),
+            )
             return
 
         def click(destination):
