@@ -77,7 +77,11 @@ def match_marker_pattern(frame, template, minimum_score):
 
 
 def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None):
-    deadline = time.monotonic() + timeout
+    started = time.monotonic()
+    deadline = started + timeout
+    absolute_deadline = started + 2 * timeout
+    best_distance = None
+    approach_deadline = 0
     click_sent = False
     motion_anchor = None
     next_click = 0
@@ -106,7 +110,10 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
             arrivals = 0
             before_wait = time.monotonic()
             cancel.wait(.2)
-            deadline += time.monotonic() - before_wait
+            pause = time.monotonic() - before_wait
+            deadline += pause
+            absolute_deadline += pause
+            approach_deadline += pause
             continue
         blank_since = None
         if not np.array_equal(frame, previous_frame):
@@ -124,15 +131,27 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         elif motion_anchor is None or max(abs(a-b) for a, b in zip(offset, motion_anchor)) >= 2:
             motion_anchor = offset
             next_click = now + .8
-        can_click = not click_sent or (not within_arrival_radius and now >= next_click)
+        if click_sent and distance is not None and distance + 2 <= best_distance:
+            best_distance = distance
+            approach_deadline = now + 2.4
+            deadline = max(deadline, min(now + 10, absolute_deadline))
+        stalled = now >= next_click
+        stopped_approaching = now >= approach_deadline
+        can_click = not click_sent or (not within_arrival_radius and (stalled or stopped_approaching))
         if can_click and distance is not None:
             x, y = current
             height, width = frame.shape[:2]
             offscreen = not (3 <= x < width - 3 and 3 <= y < height - 3)
-            if not offscreen and current == previous_position and not cancel.is_set():
+            stable_click = current == previous_position
+            if click_sent and previous_position is not None:
+                stable_click = max(abs(a-b) for a, b in zip(current, previous_position)) <= 2
+            if not offscreen and stable_click and not cancel.is_set():
                 click(current)
+                if not click_sent:
+                    best_distance = distance
                 click_sent = True
                 next_click = now + .8
+                approach_deadline = now + 2.4
         previous_position = current
         # Confirm arrivals and lock the next click quickly. Use a slower
         # cadence during transit or while the terrain is unrecognized.

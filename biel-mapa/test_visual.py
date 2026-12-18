@@ -263,6 +263,20 @@ class VisualTest(unittest.TestCase):
         self.assertEqual([action[0] for action in loaded], ["map", "input", "input", "map"])
         self.assertEqual(loaded[1:3], keys)
 
+    def test_reclicks_when_sideways_motion_leaves_target_69_pixels_away(self):
+        start = self.crop(35, 30)
+        arrival = self.crop(35, 99)
+        point = (51, 163)
+        frames = [start, start] + [self.crop(x, 30) for x in (37, 39, 41, 43, 45)]
+        frames += [arrival] * 3
+        click, cancel = Mock(), Mock()
+        cancel.is_set.return_value = False
+        times = [0, 0, .1, .6, 1.1, 1.6, 2.1, 2.6, 2.7, 2.8, 2.9]
+        with patch("visual.time.monotonic", side_effect=times):
+            follow_destination(Mock(side_effect=frames), click, cancel,
+                               landmarks(start, self.marker), point, self.marker)
+        self.assertEqual([call.args[0] for call in click.call_args_list], [point, (41, 163)])
+
     def test_unrelated_map_never_returns_target(self):
         patches = landmarks(self.crop(0, 0), self.marker)
         self.assertIsNone(locate(self.crop(180, 150), patches, (40, 45), self.marker))
