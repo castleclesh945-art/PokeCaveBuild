@@ -12,6 +12,9 @@ except Exception:
 
 APP='Biel Hazzard • PokeCave External'
 BG='#050b18'; PANEL='#081426'; EDGE='#087cff'; CYAN='#19baff'; TXT='#d8eaff'; MUTED='#8aa9c9'; GREEN='#18e65c'; RED='#ff4565'
+class SqmLocationError(ValueError):
+ pass
+
 class App:
  def __init__(self,root):
   self.root=root;root.title(APP);root.geometry(f'{min(1040,root.winfo_screenwidth()-40)}x{min(720,root.winfo_screenheight()-100)}');root.minsize(800,480);root.configure(bg=BG)
@@ -310,7 +313,7 @@ class App:
  def match_location(self,scene=None):
   import cv2,numpy as np
   now=self.tracker.crop() if scene is None else scene
-  if np.std(now)<8:raise ValueError('Cenário sem textura suficiente.')
+  if np.std(now)<8:raise SqmLocationError('Cenário sem textura suficiente.')
   refs=dict(self.visual_refs)
   if self.origin_reference:
    refs.setdefault(tuple(self.origin_reference['position']),self.origin_reference['image'])
@@ -343,8 +346,8 @@ class App:
   if matches and (len(matches)==1 or matches[0][0]-matches[1][0]>=.04):
    return matches[0]
   if len(matches)>1 or (scores and scores[0][0]>=.90):
-   raise ValueError('Cenários semelhantes: localização ambígua.')
-  raise ValueError('Nenhum SQM reconhecido. Volte perto do ponto onde a rota foi marcada.')
+   raise SqmLocationError('Cenários semelhantes: localização ambígua.')
+  raise SqmLocationError('Nenhum SQM reconhecido. Volte perto do ponto onde a rota foi marcada.')
  def compare_origin(self):
   try:
    score,p=self.match_location()
@@ -571,6 +574,8 @@ class App:
    messagebox.showwarning('Rota','A gravação só tem um SQM. Grave até que a lista mostre pelo menos dois destinos.');return
   try:
    self.capture_position()
+  except SqmLocationError:
+   self.tracker.invalidate()
   except Exception as e:
    messagebox.showwarning('SQM',str(e));return
   self.recording=False
