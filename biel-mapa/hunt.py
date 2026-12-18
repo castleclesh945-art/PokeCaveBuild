@@ -1,0 +1,78 @@
+"""Persist ordered map destinations and their visual landmarks."""
+import base64
+import json
+import os
+from tempfile import NamedTemporaryFile
+
+import numpy as np
+
+
+def save_hunt(path, roi, marker, client_size, actions):
+    destinations = [
+        {"point": point, "patches": [
+            [x, y, *patch.shape, base64.b64encode(patch.tobytes()).decode("ascii")]
+            for x, y, patch in patches
+        ]}
+        for kind, patches, point in actions if kind == "map"
+    ]
+    if not destinations:
+        raise ValueError("Marque pelo menos um destino antes de salvar.")
+    data = {"version": 1, "roi": roi, "marker": marker,
+            "client_size": client_size, "destinations": destinations}
+    temp = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                              suffix=".tmp", delete=False)
+    try:
+        with temp:
+            json.dump(data, temp, separators=(",", ":"))
+        os.replace(temp.name, path)
+    finally:
+        if os.path.exists(temp.name):
+            os.unlink(temp.name)
+    return len(destinations)
+
+
+def integers(value, count):
+    if not isinstance(value, list) or len(value) != count or any(type(x) is not int for x in value):
+        raise ValueError("Coordenadas inválidas na Hunt.")
+    return tuple(value)
+
+
+def load_hunt(path):
+    with path.open("r", encoding="utf-8") as file:
+        data = json.load(file)
+    if not isinstance(data, dict) or data.get("version") != 1:
+        raise ValueError("Formato de Hunt incompatível.")
+    roi = integers(data.get("roi"), 4)
+    marker = integers(data.get("marker"), 2)
+    client_size = integers(data.get("client_size"), 2)
+    x, y, width, height = roi
+    if (min(x, y) < 0 or min(width, height) < 56 or x+width > client_size[0] or
+            y+height > client_size[1] or not (4 <= marker[0] < width-4 and 4 <= marker[1] < height-4)):
+        raise ValueError("Área do minimapa inválida na Hunt.")
+
+    destinations = data.get("destinations")
+    if not isinstance(destinations, list) or not destinations:
+        raise ValueError("A Hunt precisa ter ao menos um destino.")
+    actions = []
+    for destination in destinations:
+        if not isinstance(destination, dict):
+            raise ValueError("Destino inválido na Hunt.")
+        point = integers(destination.get("point"), 2)
+        if not (0 <= point[0] < width and 0 <= point[1] < height):
+            raise ValueError("Destino fora da área do minimapa.")
+        entries = destination.get("patches")
+        if not isinstance(entries, list) or len(entries) < 2:
+            raise ValueError("Destino sem referências visuais suficientes.")
+        patches = []
+        for entry in entries:
+            if not isinstance(entry, list) or len(entry) != 5 or not isinstance(entry[4], str):
+                raise ValueError("Referência visual inválida na Hunt.")
+            px, py, h, w = integers(entry[:4], 4)
+            if min(px, py) < 0 or not (11 <= w <= 31 and 11 <= h <= 31) or px+w > width or py+h > height:
+                raise ValueError("Referência visual fora da área do minimapa.")
+            pixels = base64.b64decode(entry[4], validate=True)
+            if len(pixels) != h*w:
+                raise ValueError("Tamanho inválido de referência visual.")
+            patches.append((px, py, np.frombuffer(pixels, dtype=np.uint8).reshape(h, w)))
+        actions.append(("map", patches, point))
+    return roi, marker, client_size, actions

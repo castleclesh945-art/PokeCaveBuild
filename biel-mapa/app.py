@@ -3,7 +3,8 @@ import queue
 import threading
 import time
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -11,6 +12,7 @@ import win32gui
 from PIL import ImageGrab
 from pynput import keyboard, mouse
 
+from hunt import load_hunt, save_hunt
 from visual import follow_destination, landmarks, locate
 
 
@@ -23,6 +25,7 @@ class App:
         self.target = None
         self.roi = None
         self.marker = None
+        self.map_client_size = None
         self.actions = []
         self.recording = False
         self.last_event = 0
@@ -35,7 +38,7 @@ class App:
         self.window = tk.StringVar()
         self.status = tk.StringVar(value="Selecione a janela do jogo com o minimapa aberto.")
         root.title("Biel Hazzard — Mapa")
-        root.geometry("550x295")
+        root.geometry("550x370")
         frame = ttk.Frame(root, padding=18)
         frame.pack(fill="both", expand=True)
         self.windows = ttk.Combobox(frame, textvariable=self.window, state="readonly")
@@ -45,6 +48,8 @@ class App:
             ("Selecionar minimapa", self.configure_map),
             ("Gravar / encerrar gravação · F8", self.record),
             ("Marcar destino no mapa · F7", self.mark),
+            ("Salvar Hunt", self.save_route),
+            ("Carregar Hunt", self.load_route),
             ("Iniciar · F9", self.play),
             ("Parar · F10", self.stop),
         ):
@@ -59,6 +64,8 @@ class App:
         root.protocol("WM_DELETE_WINDOW", self.close)
 
     def run_command(self, action):
+        if self.busy:
+            return
         try:
             action()
         except Exception as exc:
@@ -83,9 +90,11 @@ class App:
         if not target or not win32gui.IsWindow(target):
             raise ValueError("Selecione a janela do jogo.")
         if self.target != target:
-            if self.actions:
+            if self.target is not None and self.actions:
                 raise ValueError("Selecione a janela usada para gravar esta rota.")
-            self.target, self.roi = target, None
+            if self.target is not None:
+                self.roi = None
+            self.target = target
 
     def foreground(self):
         return bool(self.target and win32gui.GetForegroundWindow() == self.target)
@@ -121,8 +130,8 @@ class App:
         x, y, width, height = self.client_bounds()
         if roi:
             left, top, w, h = roi
-            if left+w > width or top+h > height:
-                raise ValueError("O tamanho da janela mudou. Selecione o minimapa novamente.")
+            if (width, height) != self.map_client_size or left+w > width or top+h > height:
+                raise ValueError("Use o mesmo tamanho de janela que usou para marcar os destinos.")
             x, y, width, height = x+left, y+top, w, h
         image = ImageGrab.grab(bbox=(x, y, x+width, y+height), all_screens=True)
         if not self.foreground():
@@ -167,7 +176,12 @@ class App:
                 raise ValueError("Selecione uma área maior do minimapa.")
             marker = self.choose_point(frame[y:y+height, x:x+width], "Clique na cruz do personagem")
             if marker and 4 <= marker[0] < width-4 and 4 <= marker[1] < height-4:
-                self.roi, self.marker = roi, marker
+                geometry = (roi, marker, frame.shape[::-1])
+                if any(kind == "map" for kind, _, _ in self.actions) and geometry != (
+                    self.roi, self.marker, self.map_client_size
+                ):
+                    raise ValueError("Use a área de minimapa da Hunt atual para preservar os destinos.")
+                self.roi, self.marker, self.map_client_size = geometry
                 self.status.set("Minimapa selecionado. Marque um destino ou grave seus comandos.")
         finally:
             self.root.deiconify()
@@ -193,13 +207,51 @@ class App:
                 self.keys.clear()
                 self.actions.append(("map", patches, point))
                 self.last_event = time.monotonic()
-            self.status.set("Destino marcado. Use F9 para executar.")
+            count = sum(kind == "map" for kind, _, _ in self.actions)
+            self.status.set(f"Destino {count} marcado. Marque o próximo ou clique em Iniciar.")
         finally:
             self.busy = False
             if self.recording:
                 self.focus()
             else:
                 self.root.deiconify()
+
+    def save_route(self):
+        if self.worker or self.recording:
+            return
+        if not any(kind == "map" for kind, _, _ in self.actions):
+            raise ValueError("Marque pelo menos um destino antes de salvar.")
+        self.busy = True
+        try:
+            filename = filedialog.asksaveasfilename(parent=self.root, defaultextension=".hunt",
+                                                    filetypes=[("Hunt do Biel Hazzard", "*.hunt")])
+            if filename:
+                count = save_hunt(Path(filename), self.roi, self.marker,
+                                  self.map_client_size, self.actions)
+                self.status.set(f"Hunt salva com {count} destinos em ordem.")
+        finally:
+            self.busy = False
+
+    def load_route(self):
+        if self.worker or self.recording:
+            return
+        self.busy = True
+        try:
+            filename = filedialog.askopenfilename(parent=self.root,
+                                                   filetypes=[("Hunt do Biel Hazzard", "*.hunt")])
+            if not filename:
+                return
+            roi, marker, client_size, actions = load_hunt(Path(filename))
+            if self.actions and not messagebox.askyesno(
+                "Carregar Hunt", "Substituir a rota que está aberta?", parent=self.root
+            ):
+                return
+            self.roi, self.marker, self.map_client_size = roi, marker, client_size
+            self.actions = actions
+            self.target = None
+            self.status.set(f"Hunt carregada com {len(actions)} destinos. Selecione o jogo e clique em Iniciar.")
+        finally:
+            self.busy = False
 
     def record(self):
         if self.worker:

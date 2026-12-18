@@ -1,8 +1,11 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 import cv2
 import numpy as np
 
+from hunt import load_hunt, save_hunt
 from visual import follow_destination, landmarks, locate
 from unittest.mock import Mock
 
@@ -51,6 +54,33 @@ class VisualTest(unittest.TestCase):
             follow_destination(capture, click, cancel, landmarks(origin, self.marker),
                                target, self.marker)
             self.assertEqual(capture.call_count, len(frames))
+        self.assertEqual([call.args for call in click.call_args_list],
+                         [((69, 104),), ((67, 105),)])
+
+    def test_saved_hunt_replays_destinations_in_order(self):
+        start = self.crop(35, 40)
+        middle = self.crop(53, 50)
+        end = self.crop(69, 61)
+        roi = (10, 20, 105, 190)
+        client_size = (640, 480)
+        actions = [
+            ("map", landmarks(start, self.marker), (69, 104)),
+            ("input", 0, ("key", "x", True)),
+            ("map", landmarks(middle, self.marker), (67, 105)),
+        ]
+        with TemporaryDirectory() as folder:
+            file = Path(folder) / "rota.hunt"
+            self.assertEqual(save_hunt(file, roi, self.marker, client_size, actions), 2)
+            loaded_roi, marker, size, loaded = load_hunt(file)
+
+        self.assertEqual((loaded_roi, marker, size), (roi, self.marker, client_size))
+        self.assertEqual([point for _, _, point in loaded], [(69, 104), (67, 105)])
+        click = Mock()
+        cancel = Mock()
+        cancel.is_set.return_value = False
+        for (_, patches, point), (before, arrival) in zip(loaded, ((start, middle), (middle, end))):
+            capture = Mock(side_effect=[before, before, arrival, arrival, arrival])
+            follow_destination(capture, click, cancel, patches, point, marker)
         self.assertEqual([call.args for call in click.call_args_list],
                          [((69, 104),), ((67, 105),)])
 
