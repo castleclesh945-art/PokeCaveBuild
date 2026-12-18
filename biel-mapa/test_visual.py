@@ -98,16 +98,16 @@ class VisualTest(unittest.TestCase):
         click.assert_called_once_with((69, 105))
         self.assertEqual(capture.call_count, 5)
 
-    def test_stationary_near_miss_cannot_confirm_arrival(self):
+    def test_stationary_outside_arrival_radius_cannot_confirm(self):
         start = self.crop(35, 40)
         click = Mock()
         cancel = Mock()
         cancel.is_set.return_value = False
         with patch("visual.time.monotonic", side_effect=[0, 0, 1, 2, 3, 4, 5]):
-            with self.assertRaisesRegex(RuntimeError, "diferença de 2 px"):
+            with self.assertRaisesRegex(RuntimeError, "diferença de 3 px"):
                 follow_destination(lambda: start, click, cancel, landmarks(start, self.marker),
-                                   (53, 94), self.marker, timeout=5)
-        click.assert_called_once_with((53, 94))
+                                   (54, 94), self.marker, timeout=5)
+        click.assert_called_once_with((54, 94))
 
     def test_moving_cross_confirms_arrival_on_static_map(self):
         terrain = self.world[:260, :105]
@@ -195,6 +195,24 @@ class VisualTest(unittest.TestCase):
                            self.marker, self.marker)
         click.assert_called_once_with(self.marker)
         self.assertEqual(capture.call_count, 5)
+
+    def test_saved_hunt_advances_after_stationary_two_pixel_arrival(self):
+        start = self.crop(35, 40)
+        end = self.crop(53, 50)
+        first, second = (53, 94), (69, 104)
+        patches = landmarks(start, self.marker)
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "rota.hunt"
+            save_hunt(path, (0, 0, 105, 190), self.marker, (640, 480),
+                      [("map", patches, first), ("map", patches, second)])
+            _, marker, _, actions = load_hunt(path)
+
+        cancel = Mock()
+        cancel.is_set.return_value = False
+        click = Mock()
+        for (_, saved_patches, point), frames in zip(actions, ([start]*5, [start]*2 + [end]*3)):
+            follow_destination(Mock(side_effect=frames), click, cancel, saved_patches, point, marker)
+        self.assertEqual([call.args[0] for call in click.call_args_list], [first, second])
 
     def test_unrelated_map_never_returns_target(self):
         patches = landmarks(self.crop(0, 0), self.marker)

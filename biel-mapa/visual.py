@@ -78,12 +78,11 @@ def match_marker_pattern(frame, template, minimum_score):
 
 def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None):
     deadline = time.monotonic() + timeout
-    click_distance = None
+    click_sent = False
     arrivals = 0
     previous_frame = None
     current = None
     previous_position = None
-    previous_offset = None
     player = marker
     offscreen = False
     distance = None
@@ -95,38 +94,25 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
             previous_frame = frame
         offset = tuple(x-y for x, y in zip(current, player)) if current is not None and player is not None else None
         distance = max(map(abs, offset)) if offset is not None else None
-        near_after_movement = (
-            click_distance is not None and distance is not None and distance <= 2
-            and distance < click_distance
-        )
-        # Rasterization can shift the cross by one pixel between captures.
-        # After a click, count consecutive readings within that same area.
-        within_pixel = click_distance is not None and distance is not None and distance <= 1
-        if within_pixel:
-            arrivals = arrivals + 1 if previous_offset is not None and max(map(abs, previous_offset)) <= 1 else 1
-        elif near_after_movement:
-            arrivals = arrivals + 1 if offset == previous_offset else 1
-        else:
-            arrivals = 0
+        within_arrival_radius = distance is not None and distance <= 2
+        arrivals = arrivals + 1 if click_sent and within_arrival_radius else 0
         if arrivals == 3:
             return
-        if not arrivals:
-            if click_distance is None and distance is not None:
-                x, y = current
-                height, width = frame.shape[:2]
-                offscreen = not (3 <= x < width - 3 and 3 <= y < height - 3)
-                if not offscreen and current == previous_position and not cancel.is_set():
-                    click(current)
-                    click_distance = distance
+        if not click_sent and distance is not None:
+            x, y = current
+            height, width = frame.shape[:2]
+            offscreen = not (3 <= x < width - 3 and 3 <= y < height - 3)
+            if not offscreen and current == previous_position and not cancel.is_set():
+                click(current)
+                click_sent = True
         previous_position = current
-        previous_offset = offset
         # Confirm arrivals and lock the next click quickly. Use a slower
         # cadence during transit or while the terrain is unrecognized.
-        confirming = arrivals or (click_distance is None and distance is not None and not offscreen)
+        confirming = arrivals or (not click_sent and distance is not None and not offscreen)
         cancel.wait(.045 if confirming else .10)
     if cancel.is_set():
         return
-    if click_distance is not None:
+    if click_sent:
         if distance is not None:
             raise RuntimeError(f"Clique enviado. Chegada não confirmada: diferença de {distance} px no minimapa.")
         raise RuntimeError("Clique enviado. A cruz do personagem ou o destino não foi reconhecido após o clique.")
