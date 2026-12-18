@@ -15,6 +15,7 @@ from pynput import keyboard, mouse
 
 from hunt import load_hunt, save_hunt
 from visual import follow_destination, landmarks, locate, locate_marker
+from window_capture import capture_minimap, click_minimap
 
 
 HOTKEYS = {keyboard.Key.f7: "mark", keyboard.Key.f8: "record", keyboard.Key.f9: "play", keyboard.Key.f10: "stop"}
@@ -39,9 +40,10 @@ class App:
         self.busy = False
         self.window = tk.StringVar()
         self.repeat_route = tk.BooleanVar(value=False)
+        self.background_route = tk.BooleanVar(value=False)
         self.status = tk.StringVar(value="Selecione a janela do jogo com o minimapa aberto.")
         root.title("Biel Hazzard — Mapa")
-        root.geometry("550x575")
+        root.geometry("550x605")
         frame = ttk.Frame(root, padding=18)
         frame.pack(fill="both", expand=True)
         self.windows = ttk.Combobox(frame, textvariable=self.window, state="readonly")
@@ -59,6 +61,8 @@ class App:
         ):
             ttk.Button(frame, text=name, command=lambda fn=action: self.run_command(fn)).pack(fill="x", pady=2)
         ttk.Checkbutton(frame, text="Repetir rota", variable=self.repeat_route).pack(anchor="w", pady=3)
+        ttk.Checkbutton(frame, text="Segundo plano (destinos do mapa)",
+                        variable=self.background_route).pack(anchor="w", pady=3)
         ttk.Label(frame, textvariable=self.status, wraplength=510).pack(fill="x", pady=6)
         route_panel = ttk.LabelFrame(frame, text="Destinos da Hunt", padding=6)
         route_panel.pack(fill="both", expand=True)
@@ -340,7 +344,19 @@ class App:
             if 0 <= x-left < width and 0 <= y-top < height:
                 self.store_input(("scroll", (x-left, y-top), dx, dy))
 
-    def navigate(self, patches, point, pointer):
+    def navigate(self, patches, point, pointer, background=False):
+        if background:
+            x, y, _, _ = self.roi
+
+            def background_click(destination):
+                if not self.cancel.is_set():
+                    click_minimap(self.target, x+destination[0], y+destination[1], self.map_client_size)
+
+            follow_destination(lambda: capture_minimap(self.target, self.roi, self.map_client_size),
+                               background_click, self.cancel, patches, point, self.marker,
+                               marker_image=self.marker_image)
+            return
+
         def click(destination):
             if not self.foreground():
                 raise RuntimeError("O OTP perdeu o foco antes do clique.")
@@ -401,14 +417,18 @@ class App:
 
     def start_replay(self, actions, looping, test_number=None):
         self.select()
-        self.focus()
+        background = self.background_route.get()
+        if background and any(kind != "map" for kind, _, _ in actions):
+            raise ValueError("Segundo plano está disponível para destinos do mapa. Desmarque para gravar ou repetir comandos.")
+        if not background:
+            self.focus()
         self.cancel.clear()
         self.worker = threading.Thread(
-            target=self.replay, args=(actions, looping, test_number), daemon=True
+            target=self.replay, args=(actions, looping, test_number, background), daemon=True
         )
         self.worker.start()
 
-    def replay(self, actions, looping=False, test_number=None):
+    def replay(self, actions, looping=False, test_number=None, background=False):
         keys = set()
         buttons = set()
         kb, pointer = keyboard.Controller(), mouse.Controller()
@@ -429,7 +449,7 @@ class App:
                                     f"Destino {destination_number} de {total_destinations}")
                         self.commands.put(("progress", progress))
                         try:
-                            self.navigate(arg, value, pointer)
+                            self.navigate(arg, value, pointer, background)
                         except RuntimeError as error:
                             raise RuntimeError(f"{progress}: {error}") from error
                         continue
