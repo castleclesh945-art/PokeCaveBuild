@@ -41,7 +41,7 @@ class App:
         self.repeat_route = tk.BooleanVar(value=False)
         self.status = tk.StringVar(value="Selecione a janela do jogo com o minimapa aberto.")
         root.title("Biel Hazzard — Mapa")
-        root.geometry("550x435")
+        root.geometry("550x575")
         frame = ttk.Frame(root, padding=18)
         frame.pack(fill="both", expand=True)
         self.windows = ttk.Combobox(frame, textvariable=self.window, state="readonly")
@@ -51,7 +51,7 @@ class App:
             ("Selecionar minimapa", self.configure_map),
             ("Gravar / encerrar gravação · F8", self.record),
             ("Marcar destino no mapa · F7", self.mark),
-            ("Ir ao último destino", self.go_to_last_destination),
+            ("Testar destino", self.test_destination),
             ("Salvar Hunt", self.save_route),
             ("Carregar Hunt", self.load_route),
             ("Rodar Hunt · F9", self.play),
@@ -60,6 +60,17 @@ class App:
             ttk.Button(frame, text=name, command=lambda fn=action: self.run_command(fn)).pack(fill="x", pady=2)
         ttk.Checkbutton(frame, text="Repetir rota", variable=self.repeat_route).pack(anchor="w", pady=3)
         ttk.Label(frame, textvariable=self.status, wraplength=510).pack(fill="x", pady=6)
+        route_panel = ttk.LabelFrame(frame, text="Destinos da Hunt", padding=6)
+        route_panel.pack(fill="both", expand=True)
+        rows = ttk.Frame(route_panel)
+        rows.pack(fill="both", expand=True)
+        self.destinations = tk.Listbox(rows, height=4, exportselection=False)
+        scrollbar = ttk.Scrollbar(rows, orient="vertical", command=self.destinations.yview)
+        self.destinations.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        self.destinations.pack(side="left", fill="both", expand=True)
+        ttk.Button(route_panel, text="Apagar destino selecionado",
+                   command=lambda: self.run_command(self.remove_destination)).pack(anchor="w", pady=(6, 0))
         self.keyboard = keyboard.Listener(on_press=self.key_down, on_release=self.key_up)
         self.mouse = mouse.Listener(on_click=self.mouse_event, on_scroll=self.mouse_scroll)
         self.keyboard.start()
@@ -223,7 +234,7 @@ class App:
                 self.keys.clear()
                 self.actions.append(("map", patches, point))
                 self.last_event = time.monotonic()
-            count = sum(kind == "map" for kind, _, _ in self.actions)
+            count = self.refresh_destinations(select_last=True)
             self.status.set(f"Destino {count} marcado. Marque o próximo ou teste só este ponto.")
         finally:
             self.busy = False
@@ -265,6 +276,7 @@ class App:
             self.roi, self.marker, self.map_client_size = roi, marker, client_size
             self.marker_image = marker_image
             self.actions = actions
+            self.refresh_destinations()
             self.target = None
             if marker_image is None:
                 self.status.set(f"Hunt carregada com {len(actions)} destinos. Use Selecionar minimapa para atualizar a cruz.")
@@ -290,6 +302,7 @@ class App:
         self.focus()
         with self.lock:
             self.actions.clear()
+            self.refresh_destinations()
             self.last_event = time.monotonic()
             self.recording = True
 
@@ -342,13 +355,42 @@ class App:
         follow_destination(lambda: self.capture(self.roi), click, self.cancel,
                            patches, point, self.marker, marker_image=self.marker_image)
 
-    def go_to_last_destination(self):
+    def destination_indices(self):
+        return [index for index, action in enumerate(self.actions) if action[0] == "map"]
+
+    def refresh_destinations(self, select_last=False):
+        count = len(self.destination_indices())
+        self.destinations.delete(0, tk.END)
+        if count:
+            self.destinations.insert(tk.END, *(f"Destino {number}" for number in range(1, count + 1)))
+            if select_last:
+                self.destinations.selection_set(count - 1)
+                self.destinations.see(count - 1)
+        return count
+
+    def remove_destination(self):
         if self.recording or self.worker:
             return
-        destination = next((action for action in reversed(self.actions) if action[0] == "map"), None)
-        if destination is None:
+        selection = self.destinations.curselection()
+        if not selection:
+            raise ValueError("Selecione um destino na lista para apagar.")
+        number = selection[0]
+        del self.actions[self.destination_indices()[number]]
+        count = self.refresh_destinations()
+        if count:
+            self.destinations.selection_set(min(number, count - 1))
+        self.status.set(f"Destino {number + 1} apagado da lista. Salve a Hunt para guardar a alteração.")
+
+    def test_destination(self):
+        if self.recording or self.worker:
+            return
+        indices = self.destination_indices()
+        if not indices:
             raise ValueError("Marque um destino antes de testar.")
-        self.start_replay((destination,), looping=False, single_destination=True)
+        selection = self.destinations.curselection()
+        number = selection[0] if selection else len(indices) - 1
+        destination = self.actions[indices[number]]
+        self.start_replay((destination,), looping=False, test_number=number + 1)
 
     def play(self):
         if self.recording or self.worker:
@@ -357,22 +399,22 @@ class App:
             raise ValueError("Grave comandos ou marque um destino primeiro.")
         self.start_replay(tuple(self.actions), looping=self.repeat_route.get())
 
-    def start_replay(self, actions, looping, single_destination=False):
+    def start_replay(self, actions, looping, test_number=None):
         self.select()
         self.focus()
         self.cancel.clear()
         self.worker = threading.Thread(
-            target=self.replay, args=(actions, looping, single_destination), daemon=True
+            target=self.replay, args=(actions, looping, test_number), daemon=True
         )
         self.worker.start()
 
-    def replay(self, actions, looping=False, single_destination=False):
+    def replay(self, actions, looping=False, test_number=None):
         keys = set()
         buttons = set()
         kb, pointer = keyboard.Controller(), mouse.Controller()
         total_destinations = sum(kind == "map" for kind, _, _ in actions)
         destination_number = 0
-        status = "Último destino alcançado." if single_destination else "Rota concluída."
+        status = f"Destino {test_number} alcançado." if test_number is not None else "Rota concluída."
         try:
             for lap in repeat(actions) if looping else (actions,):
                 if self.cancel.is_set():
@@ -383,7 +425,7 @@ class App:
                         break
                     if kind == "map":
                         destination_number += 1
-                        progress = ("Teste do último destino" if single_destination else
+                        progress = (f"Teste do destino {test_number}" if test_number is not None else
                                     f"Destino {destination_number} de {total_destinations}")
                         self.commands.put(("progress", progress))
                         try:
