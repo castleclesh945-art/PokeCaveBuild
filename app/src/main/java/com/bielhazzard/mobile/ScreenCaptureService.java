@@ -63,6 +63,8 @@ public final class ScreenCaptureService extends Service {
     }
 
     public static volatile MinimapSnapshot latestMinimap;
+    static volatile HuntPanel.Region huntRegion;
+    static volatile HuntPanel.Frame huntFrame;
     static volatile String rehearsalStatus = "";
     static volatile String calibrationStatus = "";
     public static volatile String captureStatus = "Captura desligada";
@@ -229,7 +231,7 @@ public final class ScreenCaptureService extends Service {
                 handler.removeCallbacks(firstFrameTimeout);
                 captureStatus = "Captura ativa";
                 lastMinimapAt = sampledAt;
-                updateMinimap(frame);
+                if (huntRegion == null) updateMinimap(frame);
                 if (calibrationQueued) completeCalibration(frame);
             }
         } catch (RuntimeException error) {
@@ -320,6 +322,20 @@ public final class ScreenCaptureService extends Service {
             int b = buffer.get(index + 2) & 255;
             return (77 * r + 150 * g + 29 * b) >> 8;
         };
+        HuntPanel.Region selected = huntRegion;
+        if (selected != null) {
+            long aspectError = Math.abs((long) width * selected.screenH - (long) height * selected.screenW);
+            if (aspectError <= Math.max(width, height)) {
+                byte[] gray = new byte[selected.w * selected.h];
+                for (int y = 0; y < selected.h; y++) for (int x = 0; x < selected.w; x++)
+                    gray[y * selected.w + x] = (byte) pixels.grayscaleAt(
+                            (selected.x + x) * width / selected.screenW,
+                            (selected.y + y) * height / selected.screenH);
+                huntFrame = new HuntPanel.Frame(selected, gray, sampledAt);
+            } else huntFrame = null;
+            // The fixed-destination mode reads its own rectangle.
+            return new Frame(width, height, sampledAt, null, false);
+        }
         MinimapRegion.Crop region = sceneTracking ? MinimapRegion.isolateScene(width, height, pixels)
                 : MinimapRegion.isolate(width, height, pixels);
         return new Frame(width, height, sampledAt, region, sceneTracking);
@@ -706,6 +722,7 @@ public final class ScreenCaptureService extends Service {
         navigationPipeline.resetCalibration();
         latestFrame = null;
         latestMinimap = null;
+        huntFrame = null;
         rehearsalStatus = "";
         latestFrameAtMillis = 0L;
         lastMinimapAt = 0L;

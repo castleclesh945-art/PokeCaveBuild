@@ -37,6 +37,7 @@ public final class RecorderService extends AccessibilityService {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayList<Float> points = new ArrayList<>();
     private WindowManager windows;
+    private HuntPanel huntPanel;
     private View capture;
     private WindowManager.LayoutParams captureParams;
     private LinearLayout controls;
@@ -108,6 +109,16 @@ public final class RecorderService extends AccessibilityService {
     }
 
     void setNextName(String value) { nextName = value; }
+
+    void showHuntControls() {
+        if (windows == null || mode != Mode.IDLE) return;
+        removeControls();
+        if (huntPanel == null) huntPanel = new HuntPanel(this, windows);
+        huntPanel.show();
+    }
+
+    String huntForeground() { return foreground(); }
+    Point huntDisplay() { return displaySize(); }
 
     void showControls() {
         if (windows == null || mode != Mode.IDLE) return;
@@ -1247,8 +1258,12 @@ public final class RecorderService extends AccessibilityService {
         }
     }
 
-    @Override public void onInterrupt() { finish("Serviço interrompido."); }
+    @Override public void onInterrupt() {
+        if (huntPanel != null) huntPanel.close();
+        finish("Serviço interrompido.");
+    }
     @Override public void onDestroy() {
+        if (huntPanel != null) huntPanel.close();
         if (sqmDialog != null) sqmDialog.dismiss();
         if (connected == this) {
             connected = null;
