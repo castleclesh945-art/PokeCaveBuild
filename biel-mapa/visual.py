@@ -49,49 +49,65 @@ def locate(frame, patches, point, marker):
     return point[0]+x, point[1]+y
 
 
-def follow_destination(capture, click, cancel, patches, point, marker, timeout=45):
+def locate_marker(frame, template):
+    scores = cv2.matchTemplate(frame, template, cv2.TM_CCOEFF_NORMED)
+    _, best, _, (x, y) = cv2.minMaxLoc(scores)
+    if best < .82:
+        return None
+    scores[max(0, y-3):y+4, max(0, x-3):x+4] = -1
+    if best - scores.max() < .09:
+        return None
+    return x + template.shape[1]//2, y + template.shape[0]//2
+
+
+def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None):
     deadline = time.monotonic() + timeout
-    click_position = None
+    click_distance = None
     arrivals = 0
     previous_frame = None
     current = None
     previous_position = None
+    previous_offset = None
+    player = marker
     offscreen = False
     distance = None
     while not cancel.is_set() and time.monotonic() < deadline:
         frame = capture()
         if not np.array_equal(frame, previous_frame):
-            current = locate(frame, patches, point, marker)
+            player = locate_marker(frame, marker_image) if marker_image is not None else marker
+            current = locate(frame, patches, point, player or marker)
             previous_frame = frame
-        distance = max(abs(x-y) for x, y in zip(current, marker)) if current is not None else None
+        offset = tuple(x-y for x, y in zip(current, player)) if current is not None and player is not None else None
+        distance = max(map(abs, offset)) if offset is not None else None
         near_after_movement = (
-            click_position is not None and distance is not None and distance <= 2
-            and distance < max(abs(x-y) for x, y in zip(click_position, marker))
+            click_distance is not None and distance is not None and distance <= 2
+            and distance < click_distance
         )
-        if current == marker or near_after_movement:
-            arrivals = arrivals + 1 if current == previous_position else 1
+        if distance == 0 or near_after_movement:
+            arrivals = arrivals + 1 if offset == previous_offset else 1
             if arrivals == 3:
                 return
         else:
             arrivals = 0
-            if click_position is None and current is not None:
+            if click_distance is None and distance is not None:
                 x, y = current
                 height, width = frame.shape[:2]
                 offscreen = not (3 <= x < width - 3 and 3 <= y < height - 3)
                 if not offscreen and current == previous_position and not cancel.is_set():
                     click(current)
-                    click_position = current
+                    click_distance = distance
         previous_position = current
+        previous_offset = offset
         # Confirm arrivals and lock the next click quickly. Use a slower
         # cadence during transit or while the terrain is unrecognized.
-        confirming = arrivals or (click_position is None and current is not None and not offscreen)
+        confirming = arrivals or (click_distance is None and distance is not None and not offscreen)
         cancel.wait(.065 if confirming else .14)
     if cancel.is_set():
         return
-    if click_position is not None:
+    if click_distance is not None:
         if distance is not None:
             raise RuntimeError(f"Clique enviado. Chegada não confirmada: diferença de {distance} px no minimapa.")
-        raise RuntimeError("Clique enviado. O destino saiu da leitura do minimapa antes da chegada.")
+        raise RuntimeError("Clique enviado. A cruz do personagem ou o destino não foi reconhecido após o clique.")
     if offscreen:
         raise RuntimeError("O destino está fora da área visível do minimapa.")
     raise RuntimeError("Não consegui localizar o destino. Confira o minimapa e o zoom.")

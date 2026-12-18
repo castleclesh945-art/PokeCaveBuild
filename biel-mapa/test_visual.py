@@ -109,6 +109,29 @@ class VisualTest(unittest.TestCase):
                                    (53, 94), self.marker, timeout=5)
         click.assert_called_once_with((53, 94))
 
+    def test_moving_cross_confirms_arrival_on_static_map(self):
+        terrain = self.world[:260, :105]
+        point = (51, 186)
+        before, after = terrain.copy(), terrain.copy()
+        cv2.drawMarker(before, self.marker, 255, markerSize=11)
+        cv2.drawMarker(after, point, 255, markerSize=11)
+        x, y = self.marker
+        template = before[y-4:y+5, x-4:x+5].copy()
+        cancel = Mock()
+        cancel.is_set.return_value = False
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "rota.hunt"
+            save_hunt(path, (0, 0, 105, 260), self.marker, (640, 480),
+                      [("map", landmarks(before, self.marker), point)], template)
+            _, marker, _, actions, saved_template = load_hunt(path, include_marker=True)
+        _, patches, target = actions[0]
+        click = Mock()
+        capture = Mock(side_effect=[before, before, after, after, after])
+        follow_destination(capture, click, cancel, patches, target, marker,
+                           marker_image=saved_template)
+        click.assert_called_once_with(point)
+        self.assertEqual(capture.call_count, 5)
+
     def test_unrelated_map_never_returns_target(self):
         patches = landmarks(self.crop(0, 0), self.marker)
         self.assertIsNone(locate(self.crop(180, 150), patches, (40, 45), self.marker))

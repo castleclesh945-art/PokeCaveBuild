@@ -13,7 +13,7 @@ from PIL import ImageGrab
 from pynput import keyboard, mouse
 
 from hunt import load_hunt, save_hunt
-from visual import follow_destination, landmarks, locate
+from visual import follow_destination, landmarks, locate, locate_marker
 
 
 HOTKEYS = {keyboard.Key.f7: "mark", keyboard.Key.f8: "record", keyboard.Key.f9: "play", keyboard.Key.f10: "stop"}
@@ -25,6 +25,7 @@ class App:
         self.target = None
         self.roi = None
         self.marker = None
+        self.marker_image = None
         self.map_client_size = None
         self.actions = []
         self.recording = False
@@ -165,23 +166,31 @@ class App:
         try:
             self.focus()
             frame = self.capture()
-            title = "Selecione o interior do minimapa e pressione Enter"
-            cv2.namedWindow(title, cv2.WINDOW_NORMAL)
-            try:
-                roi = tuple(map(int, cv2.selectROI(title, frame, False, False)))
-            finally:
-                cv2.destroyAllWindows()
+            has_destinations = any(kind == "map" for kind, _, _ in self.actions)
+            if has_destinations:
+                roi = self.roi
+            else:
+                title = "Selecione o interior do minimapa e pressione Enter"
+                cv2.namedWindow(title, cv2.WINDOW_NORMAL)
+                try:
+                    roi = tuple(map(int, cv2.selectROI(title, frame, False, False)))
+                finally:
+                    cv2.destroyAllWindows()
             x, y, width, height = roi
             if min(width, height) < 56:
                 raise ValueError("Selecione uma área maior do minimapa.")
             marker = self.choose_point(frame[y:y+height, x:x+width], "Clique na cruz do personagem")
             if marker and 4 <= marker[0] < width-4 and 4 <= marker[1] < height-4:
                 geometry = (roi, marker, frame.shape[::-1])
-                if any(kind == "map" for kind, _, _ in self.actions) and geometry != (
-                    self.roi, self.marker, self.map_client_size
-                ):
+                if has_destinations and geometry[2] != self.map_client_size:
                     raise ValueError("Use a área de minimapa da Hunt atual para preservar os destinos.")
+                mx, my = marker
+                minimap = frame[y:y+height, x:x+width]
+                template = minimap[my-4:my+5, mx-4:mx+5].copy()
+                if template.std() < 12 or locate_marker(minimap, template) != marker:
+                    raise ValueError("Clique no centro da cruz do personagem, com o minimapa visível.")
                 self.roi, self.marker, self.map_client_size = geometry
+                self.marker_image = template
                 self.status.set("Minimapa selecionado. Marque um destino ou grave seus comandos.")
         finally:
             self.root.deiconify()
@@ -199,8 +208,11 @@ class App:
             point = self.choose_point(frame, "Clique no destino fixo")
             if point is None:
                 return
-            patches = landmarks(frame, self.marker)
-            if locate(frame, patches, point, self.marker) != point:
+            player = locate_marker(frame, self.marker_image) if self.marker_image is not None else self.marker
+            if player is None:
+                raise ValueError("A cruz do personagem não está visível no minimapa.")
+            patches = landmarks(frame, player)
+            if locate(frame, patches, point, player) != point:
                 raise ValueError("Aproxime o zoom do minimapa até o terreno ficar distinguível.")
             with self.lock:
                 self.actions.extend(("input", 0, ("key", key, False)) for key in self.keys)
@@ -227,7 +239,7 @@ class App:
                                                     filetypes=[("Hunt do Biel Hazzard", "*.hunt")])
             if filename:
                 count = save_hunt(Path(filename), self.roi, self.marker,
-                                  self.map_client_size, self.actions)
+                                  self.map_client_size, self.actions, self.marker_image)
                 self.status.set(f"Hunt salva com {count} destinos em ordem.")
         finally:
             self.busy = False
@@ -241,15 +253,19 @@ class App:
                                                    filetypes=[("Hunt do Biel Hazzard", "*.hunt")])
             if not filename:
                 return
-            roi, marker, client_size, actions = load_hunt(Path(filename))
+            roi, marker, client_size, actions, marker_image = load_hunt(Path(filename), include_marker=True)
             if self.actions and not messagebox.askyesno(
                 "Carregar Hunt", "Substituir a rota que está aberta?", parent=self.root
             ):
                 return
             self.roi, self.marker, self.map_client_size = roi, marker, client_size
+            self.marker_image = marker_image
             self.actions = actions
             self.target = None
-            self.status.set(f"Hunt carregada com {len(actions)} destinos. Selecione o jogo e clique em Iniciar.")
+            if marker_image is None:
+                self.status.set(f"Hunt carregada com {len(actions)} destinos. Use Selecionar minimapa para atualizar a cruz.")
+            else:
+                self.status.set(f"Hunt carregada com {len(actions)} destinos. Selecione o jogo e clique em Iniciar.")
         finally:
             self.busy = False
 
@@ -320,7 +336,7 @@ class App:
                 raise RuntimeError("O OTP perdeu o foco antes do clique.")
 
         follow_destination(lambda: self.capture(self.roi), click, self.cancel,
-                           patches, point, self.marker)
+                           patches, point, self.marker, marker_image=self.marker_image)
 
     def play(self):
         if self.recording or self.worker:

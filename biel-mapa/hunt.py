@@ -7,7 +7,7 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 
 
-def save_hunt(path, roi, marker, client_size, actions):
+def save_hunt(path, roi, marker, client_size, actions, marker_image=None):
     destinations = [
         {"point": point, "patches": [
             [x, y, *patch.shape, base64.b64encode(patch.tobytes()).decode("ascii")]
@@ -19,6 +19,8 @@ def save_hunt(path, roi, marker, client_size, actions):
         raise ValueError("Marque pelo menos um destino antes de salvar.")
     data = {"version": 1, "roi": roi, "marker": marker,
             "client_size": client_size, "destinations": destinations}
+    if marker_image is not None:
+        data["marker_image"] = base64.b64encode(marker_image.tobytes()).decode("ascii")
     temp = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
                               suffix=".tmp", delete=False)
     try:
@@ -37,7 +39,7 @@ def integers(value, count):
     return tuple(value)
 
 
-def load_hunt(path):
+def load_hunt(path, *, include_marker=False):
     with path.open("r", encoding="utf-8") as file:
         data = json.load(file)
     if not isinstance(data, dict) or data.get("version") != 1:
@@ -75,4 +77,15 @@ def load_hunt(path):
                 raise ValueError("Tamanho inválido de referência visual.")
             patches.append((px, py, np.frombuffer(pixels, dtype=np.uint8).reshape(h, w)))
         actions.append(("map", patches, point))
-    return roi, marker, client_size, actions
+    route = (roi, marker, client_size, actions)
+    if not include_marker:
+        return route
+    marker_image = None
+    if "marker_image" in data:
+        pixels = base64.b64decode(data["marker_image"], validate=True)
+        if len(pixels) != 81:
+            raise ValueError("Imagem da cruz inválida na Hunt.")
+        marker_image = np.frombuffer(pixels, dtype=np.uint8).reshape(9, 9)
+        if marker_image.std() < 12:
+            raise ValueError("Imagem da cruz sem contraste na Hunt.")
+    return (*route, marker_image)
