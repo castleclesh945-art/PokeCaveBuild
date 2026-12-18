@@ -279,7 +279,7 @@ class App:
    if not self.route:
     self.tilemap.edges.setdefault(position,set())
     self.append_waypoint(position)
-    self.remember_tile(position,scene)
+   self.remember_tile(position,scene)
    self.route.append({'type':'destination','position':list(target),'wait':0})
    self.render()
    self.status.set(f'Destino fixo marcado no SQM {target}.')
@@ -336,7 +336,10 @@ class App:
 
   from sqm_vision import match_nearby_sqm
   candidates={}
-  for _,p,encoded in sorted(nearby_refs,reverse=True)[:8]:
+  ranked=sorted(nearby_refs,reverse=True)
+  previous_cell=tuple(self.tracker.pos)
+  local_refs=[ref for ref in ranked if ref[1]==previous_cell]
+  for _,p,encoded in dict.fromkeys(local_refs+ranked[:8]):
    result=match_nearby_sqm(self.decode_reference(encoded),now,self.tracker.px_tile)
    if result is not None:
     score,(dx,dy)=result
@@ -579,7 +582,9 @@ class App:
   except Exception as e:
    messagebox.showwarning('SQM',str(e));return
   self.recording=False
-  self.running=True;self.paused=False;self.stop_event.clear();self.pause_event.set();self.status.set('Executando rota… F10 interrompe.');self.run_delay=max(0,self.delay.get())/1000;self.run_repeat=bool(self.repeat.get());self.run_correct=bool(self.correct.get());self.worker=threading.Thread(target=self.play,daemon=True);self.worker.start()
+  initial_status=('Executando rota… F10 interrompe.' if self.tracker.valid
+                  else 'Aguardando reconhecer o SQM inicial… F10 interrompe.')
+  self.running=True;self.paused=False;self.stop_event.clear();self.pause_event.set();self.status.set(initial_status);self.run_delay=max(0,self.delay.get())/1000;self.run_repeat=bool(self.repeat.get());self.run_correct=bool(self.correct.get());self.worker=threading.Thread(target=self.play,daemon=True);self.worker.start()
  def verify_move(self,before):
   tracker=self.tracker
   deadline=time.monotonic()+1.5
@@ -708,6 +713,7 @@ class App:
          else:actual=None
         except Exception:actual=None
       if actual is None:
+       self.remember_tile(p,before)
        tracker.invalidate()
        continue
       if actual!=(0,0):
