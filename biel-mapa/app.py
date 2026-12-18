@@ -1,4 +1,5 @@
 import ctypes
+from itertools import repeat
 import queue
 import threading
 import time
@@ -37,9 +38,10 @@ class App:
         self.worker = None
         self.busy = False
         self.window = tk.StringVar()
+        self.repeat_route = tk.BooleanVar(value=False)
         self.status = tk.StringVar(value="Selecione a janela do jogo com o minimapa aberto.")
         root.title("Biel Hazzard — Mapa")
-        root.geometry("550x370")
+        root.geometry("550x400")
         frame = ttk.Frame(root, padding=18)
         frame.pack(fill="both", expand=True)
         self.windows = ttk.Combobox(frame, textvariable=self.window, state="readonly")
@@ -55,6 +57,7 @@ class App:
             ("Parar · F10", self.stop),
         ):
             ttk.Button(frame, text=name, command=lambda fn=action: self.run_command(fn)).pack(fill="x", pady=2)
+        ttk.Checkbutton(frame, text="Repetir rota", variable=self.repeat_route).pack(anchor="w", pady=3)
         ttk.Label(frame, textvariable=self.status, wraplength=510).pack(fill="x", pady=6)
         self.keyboard = keyboard.Listener(on_press=self.key_down, on_release=self.key_up)
         self.mouse = mouse.Listener(on_click=self.mouse_event, on_scroll=self.mouse_scroll)
@@ -346,46 +349,55 @@ class App:
         self.select()
         self.focus()
         self.cancel.clear()
-        self.worker = threading.Thread(target=self.replay, args=(tuple(self.actions),), daemon=True)
+        self.worker = threading.Thread(target=self.replay, args=(tuple(self.actions), self.repeat_route.get()), daemon=True)
         self.worker.start()
 
-    def replay(self, actions):
+    def replay(self, actions, looping=False):
         keys = set()
         buttons = set()
         kb, pointer = keyboard.Controller(), mouse.Controller()
         status = "Rota concluída."
         try:
-            destination_number = 0
-            for kind, arg, value in actions:
+            for lap in repeat(actions) if looping else (actions,):
                 if self.cancel.is_set():
                     break
-                if kind == "map":
-                    destination_number += 1
-                    try:
-                        self.navigate(arg, value, pointer)
-                    except RuntimeError as error:
-                        raise RuntimeError(f"Destino {destination_number}: {error}") from error
-                    continue
-                if self.cancel.wait(arg):
-                    break
-                if not self.foreground():
-                    raise RuntimeError("Execução interrompida: a janela do jogo perdeu o foco.")
-                event, item, *data = value
-                if event == "key":
-                    (pressed,) = data
-                    (kb.press if pressed else kb.release)(item)
-                    (keys.add if pressed else keys.discard)(item)
-                else:
-                    x, y, width, height = self.client_bounds()
-                    if not (0 <= item[0] < width and 0 <= item[1] < height):
-                        raise RuntimeError("O tamanho da janela mudou desde a gravação.")
-                    pointer.position = x+item[0], y+item[1]
-                    if event == "scroll":
-                        pointer.scroll(*data)
+                destination_number = 0
+                for kind, arg, value in lap:
+                    if self.cancel.is_set():
+                        break
+                    if kind == "map":
+                        destination_number += 1
+                        try:
+                            self.navigate(arg, value, pointer)
+                        except RuntimeError as error:
+                            raise RuntimeError(f"Destino {destination_number}: {error}") from error
+                        continue
+                    if self.cancel.wait(arg):
+                        break
+                    if not self.foreground():
+                        raise RuntimeError("Execução interrompida: a janela do jogo perdeu o foco.")
+                    event, item, *data = value
+                    if event == "key":
+                        (pressed,) = data
+                        (kb.press if pressed else kb.release)(item)
+                        (keys.add if pressed else keys.discard)(item)
                     else:
-                        button, pressed = data
-                        (pointer.press if pressed else pointer.release)(button)
-                        (buttons.add if pressed else buttons.discard)(button)
+                        x, y, width, height = self.client_bounds()
+                        if not (0 <= item[0] < width and 0 <= item[1] < height):
+                            raise RuntimeError("O tamanho da janela mudou desde a gravação.")
+                        pointer.position = x+item[0], y+item[1]
+                        if event == "scroll":
+                            pointer.scroll(*data)
+                        else:
+                            button, pressed = data
+                            (pointer.press if pressed else pointer.release)(button)
+                            (buttons.add if pressed else buttons.discard)(button)
+                for key in keys:
+                    kb.release(key)
+                keys.clear()
+                for button in buttons:
+                    pointer.release(button)
+                buttons.clear()
         except Exception as exc:
             status = str(exc)
         finally:
