@@ -30,6 +30,15 @@ public final class VisualHuntTest {
         byte[] original = crop(world, 25, 30, X, Y);
         long[][] reference = VisualHunt.reference(original, W, H, X, Y);
         int mask = VisualHunt.markerMask(original, W, X, Y);
+        if (!Arrays.equals(VisualHunt.detectMarker(original, W, H), new int[]{X, Y, mask}))
+            throw new AssertionError("Could not find the unique cross without a tap.");
+        byte[] ambiguous = original.clone();
+        for (int d = -4; d <= 4; d++) {
+            ambiguous[48 * W + 110 + d] = (byte) 250;
+            ambiguous[(48 + d) * W + 110] = (byte) 250;
+        }
+        if (VisualHunt.detectMarker(ambiguous, W, H) != null)
+            throw new AssertionError("Two crosses must ask for a manual selection.");
         for (int dx = -4; dx <= 4; dx++) for (int dy = -4; dy <= 4; dy++) {
             int[] snapped = VisualHunt.snapMarker(original, W, H, X + dx, Y + dy);
             if (!Arrays.equals(snapped, new int[]{X, Y, mask}))

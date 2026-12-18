@@ -78,6 +78,7 @@ final class HuntPanel {
     private int[] lastTarget, motionAnchor;
     private byte[] lastPixels;
     private boolean clicked;
+    private int markerCalibration;
 
     HuntPanel(RecorderService service, WindowManager window) {
         this.service = service;
@@ -183,6 +184,8 @@ final class HuntPanel {
 
     private void configure() {
         if (!editable()) return;
+        markerCalibration++;
+        removePicker();
         String game = service.huntForeground();
         RecorderService.foregroundPackage = game;
         if (game.isEmpty() || game.equals(service.getPackageName())) {
@@ -196,7 +199,7 @@ final class HuntPanel {
         }
         if (!points.isEmpty()) {
             if (!game.equals(target)) { status.setText("Abra o jogo da Hunt carregada."); return; }
-            chooseMarker();
+            calibrateMarker();
             return;
         }
         status.setText("Toque no canto superior esquerdo do minimapa.");
@@ -210,12 +213,44 @@ final class HuntPanel {
                     target = game;
                     ScreenCaptureService.huntRegion = region;
                     markerMask = 0;
-                    chooseMarker();
+                    calibrateMarker();
                 } catch (IllegalArgumentException error) {
                     status.setText("Selecione o interior do minimapa, entre 40 e 420 pixels por lado.");
                 }
             });
         });
+    }
+
+    private void calibrateMarker() {
+        int run = ++markerCalibration;
+        status.setText("Procurando a cruz no minimapa…");
+        findAutomaticMarker(run, SystemClock.uptimeMillis() + 1000, 0L, null);
+    }
+
+    private void findAutomaticMarker(int run, long deadline, long sampledAt, int[] previous) {
+        if (panel == null || run != markerCalibration) return;
+        Frame frame = freshFrame();
+        if (frame != null && frame.timestamp != sampledAt) {
+            int[] candidate = VisualHunt.detectMarker(frame.pixels, region.w, region.h);
+            if (candidate != null && Arrays.equals(candidate, previous)) {
+                applyMarker(candidate);
+                return;
+            }
+            sampledAt = frame.timestamp;
+            previous = candidate;
+        }
+        if (SystemClock.uptimeMillis() >= deadline) {
+            chooseMarker();
+            return;
+        }
+        long frameTime = sampledAt;
+        int[] reference = previous;
+        main.postDelayed(() -> findAutomaticMarker(run, deadline, frameTime, reference), 100);
+    }
+
+    private void applyMarker(int[] marker) {
+        markerX = marker[0]; markerY = marker[1]; markerMask = marker[2];
+        status.setText("Minimapa configurado. Toque em Marcar ponto.");
     }
 
     private void chooseMarker() {
@@ -271,8 +306,7 @@ final class HuntPanel {
                 tip.setText("Não encontrei a cruz perto desse toque. Toque mais perto do centro.");
                 return true;
             }
-            markerX = marker[0]; markerY = marker[1]; markerMask = marker[2];
-            status.setText("Minimapa configurado. Toque em Marcar ponto.");
+            applyMarker(marker);
             currentDialog.dismiss();
             return true;
         });
@@ -530,6 +564,7 @@ final class HuntPanel {
     }
 
     private void restore(String name) {
+        markerCalibration++;
         try {
             JSONObject data = new JSONObject(files.getString(name, ""));
             JSONArray crop = data.getJSONArray("region"), marker = data.getJSONArray("marker");

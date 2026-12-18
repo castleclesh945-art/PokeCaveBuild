@@ -96,6 +96,22 @@ public final class VisualHunt {
         return match;
     }
 
+    public static int[] detectMarker(byte[] image, int w, int h) {
+        int[] match = null;
+        int arms = (1 << 7) | (1 << 11) | (1 << 13) | (1 << 17);
+        int diagonal = (1 << 6) | (1 << 8) | (1 << 16) | (1 << 18);
+        int tips = (1 << 2) | (1 << 10) | (1 << 14) | (1 << 22);
+        for (int y = 3; y < h - 3; y++) for (int x = 3; x < w - 3; x++) {
+            if ((image[y * w + x] & 255) < 224) continue;
+            int mask = markerMask(image, w, x, y);
+            if ((mask & arms) != arms || Integer.bitCount(mask & diagonal) > 1 ||
+                    Integer.bitCount(mask & tips) < 2 || Integer.bitCount(mask) > 13) continue;
+            if (match != null) return null;
+            match = new int[]{x, y, mask};
+        }
+        return match;
+    }
+
     public static int[] findMarker(byte[] image, int w, int h, int mask, int x, int y) {
         if (mask == 0) return null;
         if (markerMask(image, w, x, y) == mask) return new int[]{x, y};
