@@ -5,6 +5,8 @@ import android.accessibilityservice.GestureDescription;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Matrix;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
@@ -17,6 +19,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.bielhazzard.mobile.nav.VisualHunt;
@@ -216,22 +219,62 @@ final class HuntPanel {
     }
 
     private void chooseMarker() {
-        status.setText("Toque no centro da cruz branca do personagem.");
+        status.setText("Toque perto da cruz branca. A próxima tela amplia a região.");
         pick((x, y) -> {
             removePicker();
             Frame frame = freshFrame();
             int mx = x - region.x, my = y - region.y;
-            if (frame == null || mx < 3 || my < 3 || mx >= region.w - 3 || my >= region.h - 3) {
-                status.setText("Cruz fora do recorte ou captura indisponível. Selecione novamente.");
+            if (frame == null || mx < 0 || my < 0 || mx >= region.w || my >= region.h) {
+                status.setText("Toque dentro do minimapa com a captura ativa.");
                 return;
             }
-            int mask = VisualHunt.markerMask(frame.pixels, region.w, mx, my);
-            if ((mask & (1 << 12)) == 0 || Integer.bitCount(mask) < 3 || Integer.bitCount(mask) > 20) {
-                status.setText("A cruz branca não foi reconhecida. Toque no centro dela.");
-                return;
+            showMarkerPreview(frame, mx, my);
+        });
+    }
+
+    private void showMarkerPreview(Frame frame, int x, int y) {
+        final int side = Math.min(41, Math.min(frame.region.w, frame.region.h));
+        final int left = Math.max(0, Math.min(frame.region.w - side, x - side / 2));
+        final int top = Math.max(0, Math.min(frame.region.h - side, y - side / 2));
+        int[] colors = new int[side * side];
+        for (int row = 0; row < side; row++) for (int col = 0; col < side; col++) {
+            int value = frame.pixels[(top + row) * frame.region.w + left + col] & 255;
+            colors[row * side + col] = 0xff000000 | (value << 16) | (value << 8) | value;
+        }
+        Bitmap bitmap = Bitmap.createBitmap(colors, side, side, Bitmap.Config.ARGB_8888);
+        bitmap.setDensity(Bitmap.DENSITY_NONE);
+        LinearLayout content = new LinearLayout(service);
+        content.setOrientation(LinearLayout.VERTICAL);
+        TextView tip = new TextView(service);
+        tip.setText("Toque na cruz nesta imagem ampliada.");
+        content.addView(tip);
+        ImageView preview = new ImageView(service);
+        preview.setImageBitmap(bitmap);
+        preview.getDrawable().setFilterBitmap(false);
+        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        preview.setContentDescription("Imagem ampliada do minimapa");
+        int previewHeight = Math.min(frame.region.screenH / 2, frame.region.screenW / 2);
+        content.addView(preview, new LinearLayout.LayoutParams(-1, previewHeight));
+        showDialog(new AlertDialog.Builder(service).setTitle("Selecionar a cruz").setView(content)
+                .setNegativeButton("Cancelar", null));
+        AlertDialog currentDialog = dialog;
+        preview.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() != MotionEvent.ACTION_UP) return true;
+            Matrix inverse = new Matrix();
+            if (!preview.getImageMatrix().invert(inverse)) return true;
+            float[] point = {event.getX(), event.getY()};
+            inverse.mapPoints(point);
+            if (point[0] < 0 || point[1] < 0 || point[0] >= side || point[1] >= side) return true;
+            int[] marker = VisualHunt.snapMarker(frame.pixels, frame.region.w, frame.region.h,
+                    left + (int) point[0], top + (int) point[1]);
+            if (marker == null) {
+                tip.setText("Não encontrei a cruz perto desse toque. Toque mais perto do centro.");
+                return true;
             }
-            markerX = mx; markerY = my; markerMask = mask;
+            markerX = marker[0]; markerY = marker[1]; markerMask = marker[2];
             status.setText("Minimapa configurado. Toque em Marcar ponto.");
+            currentDialog.dismiss();
+            return true;
         });
     }
 

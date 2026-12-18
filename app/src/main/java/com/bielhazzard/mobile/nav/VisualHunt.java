@@ -75,6 +75,27 @@ public final class VisualHunt {
         return mask;
     }
 
+    public static int[] snapMarker(byte[] image, int w, int h, int nearX, int nearY) {
+        int best = Integer.MIN_VALUE;
+        int[] match = null;
+        for (int y = Math.max(3, nearY - 4); y <= Math.min(h - 4, nearY + 4); y++)
+            for (int x = Math.max(3, nearX - 4); x <= Math.min(w - 4, nearX + 4); x++) {
+                if ((image[y * w + x] & 255) < 224) continue;
+                int mask = markerMask(image, w, x, y);
+                int ink = Integer.bitCount(mask);
+                if (ink < 3 || ink > 20) continue;
+                // Prefer four continuous arms and a dark diagonal around the center.
+                int arms = Integer.bitCount(mask & ((1 << 7) | (1 << 11) | (1 << 13) | (1 << 17)));
+                int diagonals = Integer.bitCount(mask & ((1 << 6) | (1 << 8) | (1 << 16) | (1 << 18)));
+                if (arms < 3) continue;
+                int dx = x - nearX, dy = y - nearY;
+                int score = 32 * arms - 12 * diagonals - dx * dx - dy * dy;
+                if (score > best) { best = score; match = new int[]{x, y, mask}; }
+                else if (score == best) match = null;
+            }
+        return match;
+    }
+
     public static int[] findMarker(byte[] image, int w, int h, int mask, int x, int y) {
         if (mask == 0) return null;
         if (markerMask(image, w, x, y) == mask) return new int[]{x, y};

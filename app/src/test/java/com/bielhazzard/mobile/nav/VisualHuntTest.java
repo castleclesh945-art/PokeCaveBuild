@@ -30,6 +30,11 @@ public final class VisualHuntTest {
         byte[] original = crop(world, 25, 30, X, Y);
         long[][] reference = VisualHunt.reference(original, W, H, X, Y);
         int mask = VisualHunt.markerMask(original, W, X, Y);
+        for (int dx = -4; dx <= 4; dx++) for (int dy = -4; dy <= 4; dy++) {
+            int[] snapped = VisualHunt.snapMarker(original, W, H, X + dx, Y + dy);
+            if (!Arrays.equals(snapped, new int[]{X, Y, mask}))
+                throw new AssertionError("Imprecise cross tap was not recovered: " + dx + "," + dy);
+        }
         int[][] destinations = {{122, 80}, {142, 139}, {58, 57}};
         for (int[] point : destinations) {
             int px = point[0], py = point[1];
