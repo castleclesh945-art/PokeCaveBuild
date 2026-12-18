@@ -79,9 +79,8 @@ def match_marker_pattern(frame, template, minimum_score):
 def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None):
     deadline = time.monotonic() + timeout
     click_sent = False
-    click_offset = None
+    motion_anchor = None
     next_click = 0
-    movement_seen = False
     arrivals = 0
     previous_frame = None
     current = None
@@ -103,7 +102,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
                     on_capture_wait()
             if now - blank_since >= 15:
                 raise RuntimeError("O minimapa ficou indisponível por 15 s. Deixe o OTP visível e tente novamente.")
-            previous_frame = previous_position = None
+            previous_frame = previous_position = motion_anchor = None
             arrivals = 0
             before_wait = time.monotonic()
             cancel.wait(.2)
@@ -120,17 +119,18 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         arrivals = arrivals + 1 if click_sent and within_arrival_radius else 0
         if arrivals == 3:
             return
-        if click_offset is not None and offset is not None:
-            movement_seen |= max(abs(a-b) for a, b in zip(offset, click_offset)) >= 2
-        can_click = not click_sent or (not movement_seen and not within_arrival_radius and now >= next_click)
+        if offset is None:
+            motion_anchor = None
+        elif motion_anchor is None or max(abs(a-b) for a, b in zip(offset, motion_anchor)) >= 2:
+            motion_anchor = offset
+            next_click = now + .8
+        can_click = not click_sent or (not within_arrival_radius and now >= next_click)
         if can_click and distance is not None:
             x, y = current
             height, width = frame.shape[:2]
             offscreen = not (3 <= x < width - 3 and 3 <= y < height - 3)
             if not offscreen and current == previous_position and not cancel.is_set():
                 click(current)
-                if not click_sent:
-                    click_offset = offset
                 click_sent = True
                 next_click = now + .8
         previous_position = current

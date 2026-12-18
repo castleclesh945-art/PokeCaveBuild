@@ -233,10 +233,23 @@ class VisualTest(unittest.TestCase):
         frames = [initial, initial, initial, moving, moving, final, final, final]
         click, cancel = Mock(), Mock()
         cancel.is_set.return_value = False
-        with patch("visual.time.monotonic", side_effect=range(9)):
+        with patch("visual.time.monotonic", side_effect=[0, 0, .1, 1, 1.1, 1.2, 1.3, 1.4, 1.5]):
             follow_destination(Mock(side_effect=frames), click, cancel,
                                landmarks(initial, self.marker), point, self.marker)
         self.assertEqual([call.args[0] for call in click.call_args_list], [point, point])
+
+    def test_clicks_fresh_target_again_after_movement_stalls(self):
+        initial = self.crop(35, 40)
+        stalled = self.crop(45, 44)
+        final = self.crop(53, 50)
+        point = (69, 104)
+        frames = [initial, initial, stalled, stalled, stalled, final, final, final]
+        click, cancel = Mock(), Mock()
+        cancel.is_set.return_value = False
+        with patch("visual.time.monotonic", side_effect=[0, 0, .1, .3, .6, 1.2, 1.3, 1.4, 1.5]):
+            follow_destination(Mock(side_effect=frames), click, cancel,
+                               landmarks(initial, self.marker), point, self.marker)
+        self.assertEqual([call.args[0] for call in click.call_args_list], [point, (59, 100)])
 
     def test_hunt_keeps_attack_keys_between_destinations(self):
         frame = self.crop(35, 40)
