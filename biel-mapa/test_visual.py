@@ -107,7 +107,7 @@ class VisualTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "diferença de 3 px"):
                 follow_destination(lambda: start, click, cancel, landmarks(start, self.marker),
                                    (54, 94), self.marker, timeout=5)
-        self.assertEqual([call.args[0] for call in click.call_args_list], [(54, 94)] * 4)
+        self.assertEqual([call.args[0] for call in click.call_args_list], [(54, 94)] * 2)
 
     def test_moving_cross_confirms_arrival_on_static_map(self):
         terrain = self.world[:260, :105]
@@ -238,7 +238,7 @@ class VisualTest(unittest.TestCase):
                                landmarks(initial, self.marker), point, self.marker)
         self.assertEqual([call.args[0] for call in click.call_args_list], [point, point])
 
-    def test_clicks_fresh_target_again_after_movement_stalls(self):
+    def test_no_second_click_after_movement_stalls(self):
         initial = self.crop(35, 40)
         stalled = self.crop(45, 44)
         final = self.crop(53, 50)
@@ -249,7 +249,7 @@ class VisualTest(unittest.TestCase):
         with patch("visual.time.monotonic", side_effect=[0, 0, .1, .3, .6, 1.2, 1.3, 1.4, 1.5]):
             follow_destination(Mock(side_effect=frames), click, cancel,
                                landmarks(initial, self.marker), point, self.marker)
-        self.assertEqual([call.args[0] for call in click.call_args_list], [point, (59, 100)])
+        self.assertEqual([call.args[0] for call in click.call_args_list], [point])
 
     def test_hunt_keeps_attack_keys_between_destinations(self):
         frame = self.crop(35, 40)
@@ -263,7 +263,7 @@ class VisualTest(unittest.TestCase):
         self.assertEqual([action[0] for action in loaded], ["map", "input", "input", "map"])
         self.assertEqual(loaded[1:3], keys)
 
-    def test_reclicks_when_sideways_motion_leaves_target_69_pixels_away(self):
+    def test_sideways_motion_does_not_trigger_a_retry(self):
         start = self.crop(35, 30)
         arrival = self.crop(35, 99)
         point = (51, 163)
@@ -275,7 +275,18 @@ class VisualTest(unittest.TestCase):
         with patch("visual.time.monotonic", side_effect=times):
             follow_destination(Mock(side_effect=frames), click, cancel,
                                landmarks(start, self.marker), point, self.marker)
-        self.assertEqual([call.args[0] for call in click.call_args_list], [point, (41, 163)])
+        self.assertEqual([call.args[0] for call in click.call_args_list], [point])
+
+    def test_no_retry_when_motion_cannot_be_verified_after_a_blank_frame(self):
+        start, arrival = self.crop(35, 40), self.crop(53, 50)
+        point = (69, 104)
+        frames = [start, start, None, start, start, arrival, arrival, arrival]
+        click, cancel = Mock(), Mock()
+        cancel.is_set.return_value = False
+        with patch("visual.time.monotonic", side_effect=range(12)):
+            follow_destination(Mock(side_effect=frames), click, cancel,
+                               landmarks(start, self.marker), point, self.marker)
+        click.assert_called_once_with(point)
 
     def test_unrelated_map_never_returns_target(self):
         patches = landmarks(self.crop(0, 0), self.marker)

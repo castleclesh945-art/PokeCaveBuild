@@ -81,10 +81,9 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
     deadline = started + timeout
     absolute_deadline = started + 2 * timeout
     best_distance = None
-    approach_deadline = 0
-    click_sent = False
-    motion_anchor = None
-    next_click = 0
+    clicks = 0
+    stationary_offset = None
+    retry_at = 0
     arrivals = 0
     previous_frame = None
     current = None
@@ -106,14 +105,13 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
                     on_capture_wait()
             if now - blank_since >= 15:
                 raise RuntimeError("O minimapa ficou indisponível por 15 s. Deixe o OTP visível e tente novamente.")
-            previous_frame = previous_position = motion_anchor = None
+            previous_frame = previous_position = stationary_offset = None
             arrivals = 0
             before_wait = time.monotonic()
             cancel.wait(.2)
             pause = time.monotonic() - before_wait
             deadline += pause
             absolute_deadline += pause
-            approach_deadline += pause
             continue
         blank_since = None
         if not np.array_equal(frame, previous_frame):
@@ -123,43 +121,35 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         offset = tuple(x-y for x, y in zip(current, player)) if current is not None and player is not None else None
         distance = max(map(abs, offset)) if offset is not None else None
         within_arrival_radius = distance is not None and distance <= 2
-        arrivals = arrivals + 1 if click_sent and within_arrival_radius else 0
+        arrivals = arrivals + 1 if clicks and within_arrival_radius else 0
         if arrivals == 3:
             return
-        if offset is None:
-            motion_anchor = None
-        elif motion_anchor is None or max(abs(a-b) for a, b in zip(offset, motion_anchor)) >= 2:
-            motion_anchor = offset
-            next_click = now + .8
-        if click_sent and distance is not None and distance + 2 <= best_distance:
+        if clicks and offset != stationary_offset:
+            stationary_offset = None
+        if clicks and distance is not None and distance + 2 <= best_distance:
             best_distance = distance
-            approach_deadline = now + 2.4
             deadline = max(deadline, min(now + 10, absolute_deadline))
-        stalled = now >= next_click
-        stopped_approaching = now >= approach_deadline
-        can_click = not click_sent or (not within_arrival_radius and (stalled or stopped_approaching))
-        if can_click and distance is not None:
+        retry = (clicks == 1 and stationary_offset is not None
+                 and not within_arrival_radius and now >= retry_at)
+        if (clicks == 0 or retry) and distance is not None:
             x, y = current
             height, width = frame.shape[:2]
             offscreen = not (3 <= x < width - 3 and 3 <= y < height - 3)
-            stable_click = current == previous_position
-            if click_sent and previous_position is not None:
-                stable_click = max(abs(a-b) for a, b in zip(current, previous_position)) <= 2
-            if not offscreen and stable_click and not cancel.is_set():
+            if not offscreen and current == previous_position and not cancel.is_set():
                 click(current)
-                if not click_sent:
+                if clicks == 0:
                     best_distance = distance
-                click_sent = True
-                next_click = now + .8
-                approach_deadline = now + 2.4
+                    stationary_offset = offset
+                    retry_at = now + .8
+                clicks += 1
         previous_position = current
         # Confirm arrivals and lock the next click quickly. Use a slower
         # cadence during transit or while the terrain is unrecognized.
-        confirming = arrivals or (not click_sent and distance is not None and not offscreen)
+        confirming = arrivals or (clicks == 0 and distance is not None and not offscreen)
         cancel.wait(.045 if confirming else .10)
     if cancel.is_set():
         return
-    if click_sent:
+    if clicks:
         if distance is not None:
             raise RuntimeError(f"Clique enviado. Chegada não confirmada: diferença de {distance} px no minimapa.")
         raise RuntimeError("Clique enviado. A cruz do personagem ou o destino não foi reconhecido após o clique.")
