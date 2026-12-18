@@ -19,6 +19,7 @@ final class Route {
     final List<Step> steps = new ArrayList<>();
     final List<int[]> confirmedEdges = new ArrayList<>();
     boolean hasOrigin;
+    String visualReference;
     int originX, originY;
 
     Route(String target, int width, int height, int rotation) {
@@ -69,6 +70,7 @@ final class Route {
         JSONObject document = new JSONObject().put("version", 1).put("target", target)
                 .put("width", width).put("height", height).put("rotation", rotation)
                 .put("steps", data);
+        document.putOpt("visualReference", visualReference);
         if (hasOrigin) document.put("originSqm", new JSONArray().put(originX).put(originY));
         JSONArray edges = new JSONArray();
         for (int[] edge : confirmedEdges) {
@@ -83,6 +85,9 @@ final class Route {
         if (data.getInt("version") != 1) throw new JSONException("Formato de rota incompatível");
         Route result = new Route(data.getString("target"), data.getInt("width"),
                 data.getInt("height"), data.getInt("rotation"));
+        result.visualReference = data.optString("visualReference", null);
+        if (result.visualReference != null && result.visualReference.length() > 9_100_000)
+            throw new JSONException("Referência visual muito grande");
         JSONArray steps = data.getJSONArray("steps");
         if (steps.length() > LIMIT || result.width <= 0 || result.height <= 0 || result.target.isEmpty())
             throw new JSONException("Rota inválida");

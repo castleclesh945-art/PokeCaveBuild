@@ -71,6 +71,8 @@ public final class ScreenCaptureService extends Service {
     private long lastMinimapAt;
     private boolean sceneTracking;
     private String loadedSqmProfile;
+    private MinimapNavigationPipeline previousHuntPipeline;
+    private boolean previousHuntScene;
     private HandlerThread worker;
     private Handler handler;
     private MediaProjection projection;
@@ -432,6 +434,63 @@ public final class ScreenCaptureService extends Service {
         }
     }
 
+    private static final int HUNT_VISUAL_PIXEL_BUDGET = 6_500_000;
+
+    static String snapshotHuntReference() {
+        ScreenCaptureService service = activeService;
+        if (service == null) return null;
+        synchronized (service) {
+            try {
+                java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+                DataOutputStream out = new DataOutputStream(bytes);
+                out.writeBoolean(service.sceneTracking);
+                if (!service.navigationPipeline.writeVisualReference(out, HUNT_VISUAL_PIXEL_BUDGET))
+                    return null;
+                return android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP);
+            } catch (IOException error) {
+                Log.w("BielScreenCapture", "Falha ao guardar referência visual da hunt.", error);
+                return null;
+            }
+        }
+    }
+
+    static boolean openHuntReference(Route route) {
+        ScreenCaptureService service = activeService;
+        if (service == null || !route.target.equals(RecorderService.foregroundPackage)) return false;
+        synchronized (service) {
+            if (service.projection == null || !service.matchesMapAspect(route.width, route.height)) return false;
+            try (DataInputStream in = new DataInputStream(new java.io.ByteArrayInputStream(
+                    android.util.Base64.decode(route.visualReference, android.util.Base64.NO_WRAP)))) {
+                boolean scene = in.readBoolean();
+                MinimapNavigationPipeline restored = newNavigationPipeline();
+                restored.readVisualReference(in, HUNT_VISUAL_PIXEL_BUDGET);
+                service.previousHuntPipeline = service.navigationPipeline;
+                service.previousHuntScene = service.sceneTracking;
+                service.navigationPipeline = restored;
+                service.sceneTracking = scene;
+                service.loadedSqmProfile = service.sqmProfile(route.target);
+                latestMinimap = null;
+                return true;
+            } catch (IOException | IllegalArgumentException error) {
+                Log.w("BielScreenCapture", "Falha ao abrir referência visual da hunt.", error);
+                return false;
+            }
+        }
+    }
+
+    static void closeHuntReference() {
+        ScreenCaptureService service = activeService;
+        if (service == null) return;
+        synchronized (service) {
+            if (service.previousHuntPipeline == null) return;
+            service.navigationPipeline = service.previousHuntPipeline;
+            service.previousHuntPipeline = null;
+            service.sceneTracking = service.previousHuntScene;
+            service.navigationPipeline.interruptCapture();
+            latestMinimap = null;
+        }
+    }
+
     static boolean minimapCalibrated() {
         ScreenCaptureService service = activeService;
         if (service == null) return false;
@@ -639,6 +698,7 @@ public final class ScreenCaptureService extends Service {
     }
 
     private void invalidateFrames() {
+        previousHuntPipeline = null;
         clearRecordingFrames();
         calibrationQueued = false;
         if (handler != null) handler.removeCallbacks(calibrationTimeout);

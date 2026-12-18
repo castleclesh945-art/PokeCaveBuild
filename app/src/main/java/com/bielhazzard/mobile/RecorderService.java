@@ -864,6 +864,11 @@ public final class RecorderService extends AccessibilityService {
             label("Use a orientação e a resolução da gravação.");
             return;
         }
+        foregroundPackage = foreground();
+        if (route.visualReference != null && !ScreenCaptureService.openHuntReference(route)) {
+            label("Ative a captura na mesma orientação para abrir a referência visual da hunt.");
+            return;
+        }
         cursor = 0;
         awaitingPositionSince = 0L;
         recoveryIndex = -1;
@@ -1197,6 +1202,8 @@ public final class RecorderService extends AccessibilityService {
             ScreenCaptureService.clearRecordingFrames();
         }
         if (previous == Mode.DRIVING) ScreenCaptureService.stopDriving();
+        if (previous == Mode.PLAYING || previous == Mode.RECOVERING)
+            ScreenCaptureService.closeHuntReference();
         if (previous == Mode.CALIBRATING) ScreenCaptureService.cancelAutomaticCalibration();
         mode = Mode.IDLE;
         finger = sending = false;
@@ -1207,6 +1214,7 @@ public final class RecorderService extends AccessibilityService {
         }
         if (previous == Mode.RECORDING && draft != null && draft.hasGestures()) {
             try {
+                if (draft.hasOrigin) draft.visualReference = ScreenCaptureService.snapshotHuntReference();
                 String name = hunts.save(draft, draftName);
                 route = draft;
                 message += " \"" + name + "\" salva.";

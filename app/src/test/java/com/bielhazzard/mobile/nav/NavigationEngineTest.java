@@ -905,6 +905,24 @@ public final class NavigationEngineTest {
         long frame = 80_000_000L;
         pipeline.acceptFrame(origin, frame);
         pipeline.acceptFrame(origin, frame += 80_000_000L);
+        try {
+            java.io.ByteArrayOutputStream saved = new java.io.ByteArrayOutputStream();
+            check(pipeline.writeVisualReference(new java.io.DataOutputStream(saved), 1_000_000),
+                    "fixed destinations can save calibration before a trace is recorded");
+            MinimapNavigationPipeline reopened =
+                    new MinimapNavigationPipeline(new MinimapScaleCalibration(), 16, 16);
+            reopened.readVisualReference(new java.io.DataInputStream(
+                    new java.io.ByteArrayInputStream(saved.toByteArray())), 1_000_000);
+            check(reopened.mapScreenPoint(2, 0, frame) == null,
+                    "opening a reference does not assume that the player is at the old position");
+            reopened.acceptFrame(origin, frame);
+            reopened.acceptFrame(origin, frame + 80_000_000L);
+            check(reopened.acceptFrame(origin, frame + 160_000_000L).accepted
+                            && reopened.mapScreenPoint(2, 0, frame + 160_000_000L) != null,
+                    "the fixed map destination is available after relocalizing the reopened hunt");
+        } catch (java.io.IOException error) {
+            throw new AssertionError("Hunt visual reference round trip failed", error);
+        }
         float[] mapPoint = pipeline.mapScreenPoint(2, 0, frame);
         check(mapPoint != null && Arrays.equals(pipeline.mapCellAt(mapPoint[0], mapPoint[1], frame),
                         new int[]{2, 0}), "a map tap resolves to a fixed SQM");

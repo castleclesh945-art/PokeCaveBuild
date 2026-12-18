@@ -371,10 +371,25 @@ public final class MinimapNavigationPipeline {
 
     public synchronized boolean writeSavedRoute(java.io.DataOutput out) throws java.io.IOException {
         if (!calibration.isReady() || landmarks.isEmpty() || !rehearsal.writeTrace(out)) return false;
+        return writeVisualReference(out, Integer.MAX_VALUE);
+    }
+
+    public synchronized boolean writeVisualReference(java.io.DataOutput out, int pixelBudget)
+            throws java.io.IOException {
+        if (!calibration.isReady() || landmarks.isEmpty()) return false;
+        java.util.List<Map.Entry<AStarPlanner.Cell, Landmark>> saved = new java.util.ArrayList<>();
+        for (Map.Entry<AStarPlanner.Cell, Landmark> entry : landmarks.entrySet()) {
+            int size = entry.getValue().crop.grayscale.length;
+            if (size <= pixelBudget) {
+                saved.add(entry);
+                pixelBudget -= size;
+            }
+        }
+        if (saved.isEmpty()) return false;
         out.writeDouble(calibration.pixelsPerSqmX());
         out.writeDouble(calibration.pixelsPerSqmY());
-        out.writeInt(landmarks.size());
-        for (Map.Entry<AStarPlanner.Cell, Landmark> entry : landmarks.entrySet()) {
+        out.writeInt(saved.size());
+        for (Map.Entry<AStarPlanner.Cell, Landmark> entry : saved) {
             Landmark anchor = entry.getValue();
             MinimapRegion.Crop crop = anchor.crop;
             out.writeInt(entry.getKey().x);
@@ -395,30 +410,46 @@ public final class MinimapNavigationPipeline {
         resetCalibration();
         try {
             rehearsal.readTrace(in);
-            if (!calibration.restoreScale(in.readDouble(), in.readDouble()))
-                throw new java.io.IOException("Invalid saved SQM scale");
-            int count = in.readInt();
-            if (count < 1 || count > MAX_LANDMARKS) throw new java.io.IOException("Invalid landmark count");
-            for (int i = 0; i < count; i++) {
-                AStarPlanner.Cell cell = new AStarPlanner.Cell(in.readInt(), in.readInt());
-                double dx = in.readDouble(), dy = in.readDouble();
-                int width = in.readInt(), height = in.readInt();
-                int left = in.readInt(), top = in.readInt(), stride = in.readInt();
-                long pixels = (long) width * height;
-                if (width < 16 || height < 16 || pixels > 1_000_000 || left < 0 || top < 0
-                        || stride < 1 || !Double.isFinite(dx) || !Double.isFinite(dy)
-                        || Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5)
-                    throw new java.io.IOException("Invalid saved landmark");
-                byte[] image = new byte[(int) pixels];
-                in.readFully(image);
-                landmarks.put(cell, new Landmark(new MinimapRegion.Crop(
-                        image, width, height, left, top, stride), dx, dy));
-            }
-            position.requireLandmark();
+            readLandmarks(in, Long.MAX_VALUE);
         } catch (java.io.IOException error) {
             resetCalibration();
             throw error;
         }
+    }
+
+    public synchronized void readVisualReference(java.io.DataInput in, long pixelBudget) throws java.io.IOException {
+        resetCalibration();
+        try {
+            readLandmarks(in, pixelBudget);
+        } catch (java.io.IOException error) {
+            resetCalibration();
+            throw error;
+        }
+    }
+
+    private void readLandmarks(java.io.DataInput in, long pixelBudget) throws java.io.IOException {
+        if (!calibration.restoreScale(in.readDouble(), in.readDouble()))
+            throw new java.io.IOException("Invalid saved SQM scale");
+        int count = in.readInt();
+        if (count < 1 || count > MAX_LANDMARKS) throw new java.io.IOException("Invalid landmark count");
+        for (int i = 0; i < count; i++) {
+            AStarPlanner.Cell cell = new AStarPlanner.Cell(in.readInt(), in.readInt());
+            double dx = in.readDouble(), dy = in.readDouble();
+            int width = in.readInt(), height = in.readInt();
+            int left = in.readInt(), top = in.readInt(), stride = in.readInt();
+            long pixels = (long) width * height;
+            if (width < 16 || height < 16 || pixels > 1_000_000 || left < 0 || top < 0
+                    || stride < 1 || !Double.isFinite(dx) || !Double.isFinite(dy)
+                    || Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5)
+                throw new java.io.IOException("Invalid saved landmark");
+            pixelBudget -= pixels;
+            if (pixelBudget < 0) throw new java.io.IOException("Saved landmarks exceed capture budget");
+            byte[] image = new byte[(int) pixels];
+            in.readFully(image);
+            landmarks.put(cell, new Landmark(new MinimapRegion.Crop(
+                    image, width, height, left, top, stride), dx, dy));
+        }
+        position.requireLandmark();
     }
 
     public synchronized void invalidatePosition() {
