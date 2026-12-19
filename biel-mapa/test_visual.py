@@ -288,6 +288,20 @@ class VisualTest(unittest.TestCase):
                                landmarks(start, self.marker), point, self.marker)
         click.assert_called_once_with(point)
 
+    def test_lure_resumes_the_interrupted_destination_at_its_updated_location(self):
+        initial = self.crop(35, 40)
+        interrupted = self.crop(45, 44)
+        arrival = self.crop(53, 50)
+        point = (69, 104)
+        capture = Mock(side_effect=[initial, initial, interrupted, interrupted, arrival, arrival, arrival])
+        cancel, click, lure = Mock(), Mock(), Mock()
+        cancel.is_set.return_value = False
+        lure.wait_clear.side_effect = [False, False, True, False, False, False, False]
+        follow_destination(capture, click, cancel, landmarks(initial, self.marker),
+                           point, self.marker, lure=lure)
+        self.assertEqual([call.args[0] for call in click.call_args_list], [point, (59, 100)])
+        self.assertEqual([call.args[0] for call in lure.wait_clear.call_args_list[:4]], [False, False, True, False])
+
     def test_unrelated_map_never_returns_target(self):
         patches = landmarks(self.crop(0, 0), self.marker)
         self.assertIsNone(locate(self.crop(180, 150), patches, (40, 45), self.marker))

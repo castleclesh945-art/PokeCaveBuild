@@ -4,7 +4,7 @@ import queue
 import threading
 import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from pathlib import Path
 
 import cv2
@@ -14,7 +14,7 @@ from PIL import ImageGrab
 from pynput import keyboard, mouse
 
 from attacks import repeat_attacks
-from poke_tools import BattleSlot, cycle_pokemon
+from poke_tools import BattleSlot, LureGate, cycle_pokemon
 from hunt import load_hunt, save_hunt
 from visual import ArrivalDistanceError, follow_destination, landmarks, locate, locate_marker
 from window_capture import WindowMinimap, click_minimap, send_key
@@ -37,6 +37,7 @@ class App:
         self.attack_worker = None
         self.poke_config = None
         self.battle_config = None
+        self.lure_config = None
         self.extra_workers = {}
         self.extra_stops = {mode: threading.Event() for mode in ("Poké Bar", "Battle")}
         self.click_lock = threading.Lock()
@@ -53,6 +54,8 @@ class App:
         self.pause_at_destination = tk.BooleanVar(value=False)
         self.background_route = tk.BooleanVar(value=False)
         self.modern_capture = tk.BooleanVar(value=False)
+        self.use_lure = tk.BooleanVar(value=False)
+        self.lure_key = tk.StringVar(value="Esc")
         self.attack_status = tk.StringVar(value="Ataques parados.")
         self.status = tk.StringVar(value="Selecione a janela do jogo com o minimapa aberto.")
         root.title("Biel Hazzard — Mapa")
@@ -92,6 +95,14 @@ class App:
             ttk.Button(row, text=f"Calibrar {mode}", command=lambda fn=configure: self.run_command(fn)).pack(side="left")
             ttk.Button(row, text=f"Iniciar/parar {mode}",
                        command=lambda label=mode: self.run_command(lambda: self.toggle_extra(label))).pack(side="left")
+        lure_options = ttk.Frame(frame)
+        lure_options.pack(fill="x", pady=2)
+        ttk.Checkbutton(lure_options, text="Lure", variable=self.use_lure).pack(side="left")
+        ttk.Button(lure_options, text="Calibrar Lure",
+                   command=lambda: self.run_command(self.configure_lure)).pack(side="left", padx=4)
+        ttk.Label(lure_options, text="Parar com").pack(side="left", padx=(6, 2))
+        ttk.Combobox(lure_options, textvariable=self.lure_key, state="readonly", width=6,
+                     values=("Esc", "Espaço", "F1", "F2", "F3", "F4", "F5", "F11", "F12")).pack(side="left")
         ttk.Label(frame, textvariable=self.extra_status, wraplength=510).pack(fill="x", pady=4)
         route_panel = ttk.LabelFrame(frame, text="Destinos da Hunt", padding=6)
         route_panel.pack(fill="both", expand=True)
@@ -446,6 +457,18 @@ class App:
             self.root.deiconify()
 
     def configure_battle(self):
+        self.configure_battle_row()
+
+    def configure_lure(self):
+        if self.worker or self.attack_worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de calibrar.")
+        limit = simpledialog.askinteger(
+            "Limite do Lure", "Pausar a partir de quantos inimigos?", parent=self.root, minvalue=1, maxvalue=20
+        )
+        if limit is not None:
+            self.configure_battle_row(limit)
+
+    def configure_battle_row(self, lure_limit=None):
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de calibrar.")
         self.select()
@@ -453,14 +476,19 @@ class App:
         try:
             self.focus()
             frame = self.capture()
-            title = "Selecione o icone da 2a linha vazia do Battle e pressione Enter"
+            row = 2 if lure_limit is None else lure_limit + 1
+            title = f"Selecione o icone da linha {row} vazia do Battle e pressione Enter"
             cv2.namedWindow(title, cv2.WINDOW_NORMAL)
             x, y, w, h = map(int, cv2.selectROI(title, frame, False, False))
             if min(w, h) < 8:
                 return
-            self.battle_config = (self.target, frame.shape[::-1], (x, y, w, h),
-                                  frame[y:y+h, x:x+w].copy())
-            self.extra_status.set("Battle calibrado. Inicie para observar a segunda linha.")
+            config = (self.target, frame.shape[::-1], (x, y, w, h), frame[y:y+h, x:x+w].copy())
+            if lure_limit is None:
+                self.battle_config = config
+                self.extra_status.set("Battle calibrado. Inicie para observar a segunda linha.")
+            else:
+                self.lure_config = config
+                self.extra_status.set(f"Lure calibrado para {lure_limit} inimigo(s), usando a linha {row}.")
         finally:
             cv2.destroyAllWindows()
             self.busy = False
@@ -546,7 +574,7 @@ class App:
             finally:
                 self.commands.put(("extra_done", mode, result))
 
-    def navigate(self, patches, point, pointer, background_capture=None):
+    def navigate(self, patches, point, pointer, background_capture=None, lure=None):
         if background_capture is not None:
             x, y, _, _ = self.roi
 
@@ -557,7 +585,7 @@ class App:
 
             follow_destination(
                 background_capture.read, background_click, self.cancel, patches, point, self.marker,
-                marker_image=self.marker_image,
+                marker_image=self.marker_image, lure=lure,
                 on_capture_wait=lambda: self.commands.put(
                     ("progress", "Minimapa vazio. Aguardando a imagem para retomar o mesmo destino.")
                 ),
@@ -577,7 +605,7 @@ class App:
                     raise RuntimeError("O OTP perdeu o foco antes do clique.")
 
         follow_destination(lambda: self.capture(self.roi), click, self.cancel,
-                           patches, point, self.marker, marker_image=self.marker_image)
+                           patches, point, self.marker, marker_image=self.marker_image, lure=lure)
 
     def destination_indices(self):
         return [index for index, action in enumerate(self.actions) if action[0] == "map"]
@@ -630,17 +658,25 @@ class App:
             raise ValueError("Segundo plano aceita destinos e teclas. Desmarque para reproduzir ações do mouse gravadas.")
         if not background:
             self.focus()
+        lure_config = None
+        if test_number is None and self.use_lure.get():
+            if self.lure_config is None or self.lure_config[:2] != (self.target, self.client_bounds()[2:]):
+                self.root.deiconify()
+                raise ValueError("Calibre o Lure com a janela e tamanho atuais.")
+            key = self.lure_key.get()
+            vk = 27 if key == "Esc" else 32 if key == "Espaço" else 111 + int(key[1:])
+            lure_config = (*self.lure_config, vk)
         self.cancel.clear()
         self.worker = threading.Thread(
             target=self.replay,
             args=(actions, looping, test_number, background, self.modern_capture.get(),
-                  self.pause_at_destination.get()),
+                  self.pause_at_destination.get(), lure_config),
             daemon=True,
         )
         self.worker.start()
 
     def replay(self, actions, looping=False, test_number=None, background=False, modern_capture=False,
-               pause_at_destination=False):
+               pause_at_destination=False, lure_config=None):
         keys = set()
         buttons = set()
         kb, pointer = keyboard.Controller(), mouse.Controller()
@@ -654,12 +690,34 @@ class App:
         destination_number = 0
         skipped_destinations = 0
         status = f"Destino {test_number} alcançado." if test_number is not None else "Rota concluída."
-        background_capture = None
+        background_capture = lure_source = lure = None
         try:
             if background and total_destinations:
                 background_capture = WindowMinimap(
                     self.target, self.roi, self.map_client_size, modern=modern_capture
                 )
+            if lure_config is not None:
+                target, size, roi, empty, stop_vk = lure_config
+                x, y, w, h = roi
+                if background:
+                    lure_source = WindowMinimap(target, roi, size, modern=modern_capture, require_contrast=False)
+
+                def read_lure():
+                    if lure_source is not None:
+                        return lure_source.read()
+                    if not self.foreground():
+                        return None
+                    frame = self.capture()
+                    if frame.shape[::-1] != size:
+                        raise RuntimeError("O tamanho da janela mudou desde a calibração do Lure.")
+                    return frame[y:y+h, x:x+w]
+
+                def stop_walk():
+                    replay_key(stop_vk, True)
+                    replay_key(stop_vk, False)
+
+                lure = LureGate(empty, read_lure, self.cancel, stop_walk,
+                                lambda message: self.commands.put(("progress", message)))
             for lap in repeat(actions) if looping else (actions,):
                 if self.cancel.is_set():
                     break
@@ -673,7 +731,7 @@ class App:
                                     f"Destino {destination_number} de {total_destinations}")
                         self.commands.put(("progress", progress))
                         try:
-                            self.navigate(arg, value, pointer, background_capture)
+                            self.navigate(arg, value, pointer, background_capture, lure)
                         except ArrivalDistanceError as error:
                             if test_number is not None:
                                 raise RuntimeError(f"{progress}: {error}") from error
@@ -719,12 +777,13 @@ class App:
         except Exception as exc:
             status = str(exc)
         finally:
-            if background_capture is not None:
-                try:
-                    background_capture.close()
-                except RuntimeError as error:
-                    if status == "Rota concluída.":
-                        status = f"Falha ao encerrar a captura: {error}"
+            for source in (background_capture, lure_source):
+                if source is not None:
+                    try:
+                        source.close()
+                    except RuntimeError as error:
+                        if status == "Rota concluída.":
+                            status = f"Falha ao encerrar a captura: {error}"
             for key in keys:
                 replay_key(key, False)
             for button in buttons:

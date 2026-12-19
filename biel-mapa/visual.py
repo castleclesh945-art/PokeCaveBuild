@@ -80,7 +80,7 @@ class ArrivalDistanceError(RuntimeError):
     """The click was sent and the destination is still measurable."""
 
 
-def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None):
+def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None, lure=None):
     started = time.monotonic()
     deadline = started + timeout
     absolute_deadline = started + 2 * timeout
@@ -98,6 +98,17 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
     blank_since = None
     while not cancel.is_set():
         now = time.monotonic()
+        if lure is not None:
+            interrupted = lure.wait_clear(clicks > 0)
+            if cancel.is_set():
+                return
+            if interrupted:
+                clicks = arrivals = 0
+                best_distance = stationary_offset = previous_frame = previous_position = None
+            pause = time.monotonic() - now
+            deadline += pause
+            absolute_deadline += pause
+            now += pause
         if now >= deadline:
             break
         frame = capture()

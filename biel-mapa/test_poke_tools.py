@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import numpy as np
 
-from poke_tools import BattleSlot, cycle_pokemon
+from poke_tools import BattleSlot, LureGate, cycle_pokemon
 
 
 class PokeToolsTests(unittest.TestCase):
@@ -36,3 +36,15 @@ class PokeToolsTests(unittest.TestCase):
         self.assertFalse(battle.observe(empty))
         self.assertFalse(battle.observe(np.zeros_like(empty)))
         self.assertEqual([battle.observe(occupied) for _ in range(3)], [False, False, True])
+
+    def test_lure_stops_once_and_waits_for_empty_threshold_row(self):
+        empty = np.full((20, 40), 42, dtype=np.uint8)
+        occupied = empty.copy()
+        occupied[:, :10] = 140
+        stop, cancel, notice = Mock(), Mock(), Mock()
+        cancel.is_set.return_value = False
+        reader = Mock(side_effect=[occupied, occupied, occupied, occupied, empty, empty])
+        lure = LureGate(empty, reader, cancel, stop, notice)
+        self.assertTrue(lure.wait_clear(walking=True))
+        stop.assert_called_once_with()
+        self.assertEqual(reader.call_count, 6)
