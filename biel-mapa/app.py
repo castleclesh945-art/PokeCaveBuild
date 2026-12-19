@@ -14,6 +14,7 @@ from PIL import ImageGrab
 from pynput import keyboard, mouse
 
 from attacks import repeat_attacks
+from poke_tools import BattleSlot, cycle_pokemon
 from hunt import load_hunt, save_hunt
 from visual import ArrivalDistanceError, follow_destination, landmarks, locate, locate_marker
 from window_capture import WindowMinimap, click_minimap, send_key
@@ -34,6 +35,11 @@ class App:
         self.attack_actions = []
         self.attack_cancel = threading.Event()
         self.attack_worker = None
+        self.poke_config = None
+        self.battle_config = None
+        self.extra_workers = {}
+        self.extra_stops = {mode: threading.Event() for mode in ("Poké Bar", "Battle")}
+        self.click_lock = threading.Lock()
         self.recording = False
         self.last_event = 0
         self.keys = set()
@@ -49,7 +55,7 @@ class App:
         self.attack_status = tk.StringVar(value="Ataques parados.")
         self.status = tk.StringVar(value="Selecione a janela do jogo com o minimapa aberto.")
         root.title("Biel Hazzard — Mapa")
-        root.geometry("550x695")
+        root.geometry("550x750")
         frame = ttk.Frame(root, padding=18)
         frame.pack(fill="both", expand=True)
         self.windows = ttk.Combobox(frame, textvariable=self.window, state="readonly")
@@ -74,6 +80,14 @@ class App:
                         variable=self.modern_capture).pack(anchor="w", pady=3)
         ttk.Label(frame, textvariable=self.status, wraplength=510).pack(fill="x", pady=6)
         ttk.Label(frame, textvariable=self.attack_status, wraplength=510).pack(fill="x", pady=(0, 4))
+        self.extra_status = tk.StringVar(value="Poké Bar e Battle parados.")
+        for mode, configure in (("Poké Bar", self.configure_poke), ("Battle", self.configure_battle)):
+            row = ttk.Frame(frame)
+            row.pack(fill="x", pady=1)
+            ttk.Button(row, text=f"Calibrar {mode}", command=lambda fn=configure: self.run_command(fn)).pack(side="left")
+            ttk.Button(row, text=f"Iniciar/parar {mode}",
+                       command=lambda label=mode: self.run_command(lambda: self.toggle_extra(label))).pack(side="left")
+        ttk.Label(frame, textvariable=self.extra_status, wraplength=510).pack(fill="x", pady=4)
         route_panel = ttk.LabelFrame(frame, text="Destinos da Hunt", padding=6)
         route_panel.pack(fill="both", expand=True)
         rows = ttk.Frame(route_panel)
@@ -118,7 +132,7 @@ class App:
         if not target or not win32gui.IsWindow(target):
             raise ValueError("Selecione a janela do jogo.")
         if self.target != target:
-            if self.attack_worker or self.worker:
+            if self.attack_worker or self.worker or self.extra_workers:
                 raise ValueError("Pare a Hunt e os ataques antes de trocar de janela.")
             if self.target is not None and self.actions:
                 raise ValueError("Selecione a janela usada para gravar esta rota.")
@@ -271,7 +285,7 @@ class App:
             self.busy = False
 
     def load_route(self):
-        if self.worker or self.attack_worker or self.recording:
+        if self.worker or self.attack_worker or self.recording or self.extra_workers:
             return
         self.busy = True
         try:
@@ -386,13 +400,155 @@ class App:
             if vk:
                 self.store_input(("key", vk, False))
 
+    def configure_poke(self):
+        if self.worker or self.attack_worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de calibrar.")
+        self.select()
+        self.busy = True
+        title = "Pokemon em ordem | Enter para salvar | Esc para cancelar"
+        try:
+            self.focus()
+            frame = self.capture()
+            preview = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+            points = []
+            cv2.namedWindow(title, cv2.WINDOW_NORMAL)
+
+            def clicked(event, x, y, *_):
+                if event != cv2.EVENT_LBUTTONUP or not (0 <= x < frame.shape[1] and 0 <= y < frame.shape[0]):
+                    return
+                if any(max(abs(x-a), abs(y-b)) <= 5 for a, b in points):
+                    return
+                points.append((x, y))
+                cv2.circle(preview, (x, y), 8, (25, 210, 255), 2)
+                cv2.putText(preview, str(len(points)), (x+10, y), cv2.FONT_HERSHEY_SIMPLEX, .55, (25, 210, 255), 2)
+                cv2.imshow(title, preview)
+
+            cv2.imshow(title, preview)
+            cv2.setMouseCallback(title, clicked)
+            while cv2.getWindowProperty(title, cv2.WND_PROP_VISIBLE) >= 1:
+                key = cv2.waitKey(30)
+                if key == 27:
+                    return
+                if key in (10, 13):
+                    if len(points) < 2:
+                        raise ValueError("Marque pelo menos dois Pokémon.")
+                    self.poke_config = (self.target, frame.shape[::-1], tuple(points))
+                    self.extra_status.set(f"Poké Bar calibrada com {len(points)} Pokémon.")
+                    return
+        finally:
+            cv2.destroyAllWindows()
+            self.busy = False
+            self.root.deiconify()
+
+    def configure_battle(self):
+        if self.worker or self.attack_worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de calibrar.")
+        self.select()
+        self.busy = True
+        try:
+            self.focus()
+            frame = self.capture()
+            title = "Selecione o icone da 2a linha vazia do Battle e pressione Enter"
+            cv2.namedWindow(title, cv2.WINDOW_NORMAL)
+            x, y, w, h = map(int, cv2.selectROI(title, frame, False, False))
+            if min(w, h) < 8:
+                return
+            self.battle_config = (self.target, frame.shape[::-1], (x, y, w, h),
+                                  frame[y:y+h, x:x+w].copy())
+            self.extra_status.set("Battle calibrado. Inicie para observar a segunda linha.")
+        finally:
+            cv2.destroyAllWindows()
+            self.busy = False
+            self.root.deiconify()
+
+    def toggle_extra(self, mode):
+        stop = self.extra_stops[mode]
+        if mode in self.extra_workers:
+            stop.set()
+            return
+        if self.recording:
+            raise ValueError("Encerre a gravação antes de iniciar.")
+        config = self.poke_config if mode == "Poké Bar" else self.battle_config
+        self.select()
+        if config is None or config[0] != self.target or config[1] != self.client_bounds()[2:]:
+            raise ValueError(f"Calibre {mode} para a janela e o tamanho atuais.")
+        background = self.background_route.get()
+        if not background:
+            self.focus()
+        stop.clear()
+        worker = threading.Thread(target=self.play_extra,
+                                  args=(mode, config, stop, background, self.modern_capture.get()), daemon=True)
+        self.extra_workers[mode] = worker
+        self.extra_status.set(f"{mode} em execução.")
+        worker.start()
+
+    def play_extra(self, mode, config, stop, background, modern):
+        target, size, *data = config
+        source = None
+        result = f"{mode} parado."
+        try:
+            pointer = mouse.Controller()
+
+            def click(point):
+                with self.click_lock:
+                    if stop.is_set():
+                        return False
+                    if background:
+                        click_minimap(target, *point, size)
+                        return True
+                    if not self.foreground():
+                        return False
+                    left, top, width, height = self.client_bounds()
+                    if (width, height) != size:
+                        raise RuntimeError("Calibre novamente após redimensionar o jogo.")
+                    pointer.position = (left+point[0], top+point[1])
+                    if not self.foreground() or stop.is_set():
+                        return False
+                    pointer.click(mouse.Button.left)
+                    return True
+
+            if mode == "Poké Bar":
+                cycle_pokemon(data[0], stop, click)
+            else:
+                roi, baseline = data
+                x, y, w, h = roi
+                slot = BattleSlot(baseline)
+                if background:
+                    source = WindowMinimap(target, roi, size, modern=modern, require_contrast=False)
+                while not stop.is_set():
+                    frame = None
+                    if source is not None:
+                        frame = source.read()
+                    elif self.foreground():
+                        try:
+                            screen = self.capture()
+                        except RuntimeError:
+                            if self.foreground():
+                                raise
+                        else:
+                            if screen.shape[::-1] != size:
+                                raise RuntimeError("Calibre o Battle para o tamanho atual da janela.")
+                            frame = screen[y:y+h, x:x+w]
+                    if slot.observe(frame) and click((x+w//2, y+h//2)):
+                        slot.targeted = True
+                    stop.wait(.13)
+        except Exception as error:
+            result = f"{mode} parado: {error}"
+        finally:
+            try:
+                if source is not None:
+                    source.close()
+            finally:
+                self.commands.put(("extra_done", mode, result))
+
     def navigate(self, patches, point, pointer, background_capture=None):
         if background_capture is not None:
             x, y, _, _ = self.roi
 
             def background_click(destination):
-                if not self.cancel.is_set():
-                    click_minimap(self.target, x+destination[0], y+destination[1], self.map_client_size)
+                with self.click_lock:
+                    if not self.cancel.is_set():
+                        click_minimap(self.target, x+destination[0], y+destination[1], self.map_client_size)
 
             follow_destination(
                 background_capture.read, background_click, self.cancel, patches, point, self.marker,
@@ -404,15 +560,16 @@ class App:
             return
 
         def click(destination):
-            if not self.foreground():
-                raise RuntimeError("O OTP perdeu o foco antes do clique.")
-            left, top, _, _ = self.client_bounds()
-            x, y = destination
-            pointer.position = (left + self.roi[0] + x, top + self.roi[1] + y)
-            if self.foreground() and not self.cancel.is_set():
-                pointer.click(mouse.Button.left)
-            elif not self.cancel.is_set():
-                raise RuntimeError("O OTP perdeu o foco antes do clique.")
+            with self.click_lock:
+                if not self.foreground():
+                    raise RuntimeError("O OTP perdeu o foco antes do clique.")
+                left, top, _, _ = self.client_bounds()
+                x, y = destination
+                pointer.position = (left + self.roi[0] + x, top + self.roi[1] + y)
+                if self.foreground() and not self.cancel.is_set():
+                    pointer.click(mouse.Button.left)
+                elif not self.cancel.is_set():
+                    raise RuntimeError("O OTP perdeu o foco antes do clique.")
 
         follow_destination(lambda: self.capture(self.roi), click, self.cancel,
                            patches, point, self.marker, marker_image=self.marker_image)
@@ -566,15 +723,20 @@ class App:
         while not self.commands.empty():
             command = self.commands.get()
             if isinstance(command, tuple):
-                if command[0] == "attack_done":
+                if command[0] == "extra_done":
+                    self.extra_workers.pop(command[1], None)
+                    self.extra_status.set(command[2])
+                    if not self.worker and not self.attack_worker and not self.extra_workers:
+                        self.root.deiconify()
+                elif command[0] == "attack_done":
                     self.attack_worker = None
                     self.attack_status.set(command[1])
-                    if not self.worker:
+                    if not self.worker and not self.extra_workers:
                         self.root.deiconify()
                 else:
                     if command[0] == "done":
                         self.worker = None
-                        if not self.attack_worker:
+                        if not self.attack_worker and not self.extra_workers:
                             self.root.deiconify()
                     self.status.set(command[1])
             else:
@@ -589,7 +751,9 @@ class App:
     def close(self):
         self.cancel.set()
         self.attack_cancel.set()
-        if self.worker or self.attack_worker:
+        for stop in self.extra_stops.values():
+            stop.set()
+        if self.worker or self.attack_worker or self.extra_workers:
             self.root.after(80, self.close)
             return
         self.keyboard.stop()

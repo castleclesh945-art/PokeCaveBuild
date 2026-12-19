@@ -18,7 +18,7 @@ def client_size(hwnd):
     return width, height
 
 
-def capture_minimap(hwnd, roi, expected_size):
+def capture_minimap(hwnd, roi, expected_size, *, require_contrast=True):
     width, height = client_size(hwnd)
     if (width, height) != expected_size:
         raise RuntimeError("Use o mesmo tamanho de janela da Hunt.")
@@ -40,7 +40,7 @@ def capture_minimap(hwnd, roi, expected_size):
         pixels = np.frombuffer(bitmap.GetBitmapBits(True), dtype=np.uint8)
         frame = pixels.reshape(height, width, 4)[y:y+h, x:x+w]
         minimap = cv2.cvtColor(frame, cv2.COLOR_BGRA2GRAY)
-        return minimap if minimap.std() >= 5 else None
+        return minimap if not require_contrast or minimap.std() >= 5 else None
     finally:
         if previous is not None:
             memory.SelectObject(previous)
@@ -53,10 +53,11 @@ def capture_minimap(hwnd, roi, expected_size):
 
 class WindowMinimap:
     """Keep a Windows Graphics Capture session attached to one window."""
-    def __init__(self, hwnd, roi, expected_size, *, modern=False):
+    def __init__(self, hwnd, roi, expected_size, *, modern=False, require_contrast=True):
         self.hwnd = hwnd
         self.roi = roi
         self.expected_size = expected_size
+        self.require_contrast = require_contrast
         self.latest = None
         self.control = None
         self.next_fallback = 0
@@ -102,7 +103,7 @@ class WindowMinimap:
             y += client_y - top
             if 0 <= x <= width - w and 0 <= y <= height - h:
                 frame = cv2.cvtColor(pixels[y:y+h, x:x+w], cv2.COLOR_BGRA2GRAY)
-                return frame if frame.std() >= 5 else None
+                return frame if not self.require_contrast or frame.std() >= 5 else None
         return None
 
     def read(self):
@@ -114,7 +115,7 @@ class WindowMinimap:
             return latest[1]
         if now < self.next_fallback:
             return None
-        frame = capture_minimap(self.hwnd, self.roi, self.expected_size)
+        frame = capture_minimap(self.hwnd, self.roi, self.expected_size, require_contrast=self.require_contrast)
         self.next_fallback = now + .25 if frame is None else now
         return frame
 
