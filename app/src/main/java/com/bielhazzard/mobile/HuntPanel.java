@@ -22,6 +22,7 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import com.bielhazzard.mobile.nav.BattleSlot;
 import com.bielhazzard.mobile.nav.DestinationProgress;
 import com.bielhazzard.mobile.nav.VisualHunt;
 import org.json.JSONArray;
@@ -36,7 +37,7 @@ final class HuntPanel {
     static final class Region {
         final int x, y, w, h, screenW, screenH;
         Region(int x, int y, int w, int h, int screenW, int screenH) {
-            if (w < 40 || h < 40 || w > 420 || h > 420 || x < 0 || y < 0
+            if (w < 8 || h < 8 || w > 420 || h > 420 || x < 0 || y < 0
                     || x + w > screenW || y + h > screenH) throw new IllegalArgumentException("Área inválida.");
             this.x = x; this.y = y; this.w = w; this.h = h;
             this.screenW = screenW; this.screenH = screenH;
@@ -80,11 +81,23 @@ final class HuntPanel {
     private byte[] lastPixels;
     private DestinationProgress destinationProgress;
     private int markerCalibration;
+    private final List<Point> pokeSlots = new ArrayList<>();
+    private List<Point> pokeDraft;
+    private Point pokeSize;
+    private String pokeGame = "";
+    private int pokeIndex;
+    private boolean cyclingPoke, targetingBattle, calibratingBattle;
+    private long nextPoke, battleFrameAt;
+    private Region battleRegion;
+    private BattleSlot battleSlot;
+    private String battleGame = "";
+    private TextView extraStatus;
 
     HuntPanel(RecorderService service, WindowManager window) {
         this.service = service;
         this.window = window;
         files = service.getSharedPreferences("fixed_map_hunts", Context.MODE_PRIVATE);
+        loadPokeBar();
     }
 
     void show() {
@@ -98,10 +111,13 @@ final class HuntPanel {
                 action(repeating ? "Repetir ✓" : "Repetir ✕", this::toggleRepeat));
         row(action("Gravar ataques", this::record), action("Rodar/parar ataques", this::toggleAttacks));
         row(action("Salvar Hunt", this::save), action("Carregar Hunt", this::load));
+        row(action("Poké Bar", this::showPokeBar), action("Battle", this::showBattle));
         status = label("Abra o jogo, ative a captura e selecione o minimapa.");
         attackStatus = label("Ataques parados.");
+        extraStatus = label("Poké Bar e Battle parados.");
         addPanel();
         ScreenCaptureService.huntRegion = region;
+        ScreenCaptureService.battleRegion = battleRegion;
         main.post(tick);
     }
 
@@ -176,8 +192,8 @@ final class HuntPanel {
     }
 
     private boolean editable() {
-        if (driving || attacking || recording) {
-            status.setText("Pare a Hunt e os ataques para editar.");
+        if (driving || attacking || recording || cyclingPoke || targetingBattle || pokeDraft != null || calibratingBattle) {
+            status.setText("Pare os modos ativos para editar.");
             return false;
         }
         return true;
@@ -210,6 +226,7 @@ final class HuntPanel {
                 removePicker();
                 Point size = service.huntDisplay();
                 try {
+                    if (x2 - x1 < 40 || y2 - y1 < 40) throw new IllegalArgumentException();
                     region = new Region(x1, y1, x2 - x1, y2 - y1, size.x, size.y);
                     target = game;
                     ScreenCaptureService.huntRegion = region;
@@ -349,7 +366,7 @@ final class HuntPanel {
     private void start() { startAt(0, false); }
 
     private void startAt(int point, boolean single) {
-        if (driving || recording || markerMask == 0 || points.isEmpty() || !gameVisible()) {
+        if (driving || recording || pokeDraft != null || calibratingBattle || markerMask == 0 || points.isEmpty() || !gameVisible()) {
             status.setText("Abra o jogo e configure a Hunt antes de rodar.");
             return;
         }
@@ -381,8 +398,12 @@ final class HuntPanel {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (panel == null) return;
-            if (driving) drive();
-            if (attacking) attack();
+            if (dialog == null && touchLayer == null) {
+                if (driving) drive();
+                if (targetingBattle) targetBattle();
+                if (cyclingPoke) cyclePoke();
+                if (attacking) attack();
+            }
             main.postDelayed(this, 45);
         }
     };
@@ -491,7 +512,7 @@ final class HuntPanel {
 
     private void toggleAttacks() {
         if (attacking) { attacking = false; attackStatus.setText("Ataques parados."); return; }
-        if (recording || attacks.isEmpty() || !gameVisible()) { attackStatus.setText("Grave os ataques antes de iniciar."); return; }
+        if (recording || pokeDraft != null || calibratingBattle || attacks.isEmpty() || !gameVisible()) { attackStatus.setText("Grave os ataques antes de iniciar."); return; }
         removePicker();
         attacking = true; attackIndex = 0; nextAttack = SystemClock.uptimeMillis();
         attackStatus.setText("Ataques rodando.");
@@ -506,6 +527,190 @@ final class HuntPanel {
             attackIndex = (attackIndex + 1) % attacks.size();
             nextAttack = now + Math.max(attackIndex == 0 ? 100 : 45, attacks.get(attackIndex)[2]);
         }
+    }
+
+    private String selectedGame() {
+        String game = service.huntForeground();
+        String configured = service.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getString("capture_game", "");
+        if (game.isEmpty() || game.equals(service.getPackageName()) ||
+                (!configured.isEmpty() && !configured.equals(game))) return "";
+        RecorderService.foregroundPackage = game;
+        return game;
+    }
+
+    private void showPokeBar() {
+        if (pokeDraft != null) {
+            if (pokeDraft.size() < 2) { extraStatus.setText("Marque pelo menos dois Pokémon."); return; }
+            pokeSlots.clear();
+            pokeSlots.addAll(pokeDraft);
+            pokeDraft = null;
+            removePicker();
+            savePokeBar();
+            extraStatus.setText("Poké Bar calibrada. Abra a aba para iniciar.");
+            return;
+        }
+        if (recording || calibratingBattle) return;
+        showDialog(new AlertDialog.Builder(service).setTitle("Poké Bar")
+                .setMessage("Troca em ordem a cada 1 s. Pontos marcados: " + pokeSlots.size())
+                .setNeutralButton("Calibrar", (d, i) -> main.post(this::calibratePokeBar))
+                .setPositiveButton(cyclingPoke ? "Parar" : "Iniciar", (d, i) -> main.post(this::togglePokeBar))
+                .setNegativeButton("Fechar", null));
+    }
+
+    private void calibratePokeBar() {
+        if (!editable()) return;
+        String game = selectedGame();
+        if (game.isEmpty()) { extraStatus.setText("Abra o jogo escolhido para calibrar a Poké Bar."); return; }
+        pokeGame = game;
+        pokeSize = service.huntDisplay();
+        pokeDraft = new ArrayList<>();
+        extraStatus.setText("Toque em cada Pokémon na ordem. Use Poké Bar para salvar.");
+        pick((x, y) -> {
+            if (x < 0 || y < 0 || x >= pokeSize.x || y >= pokeSize.y) return;
+            for (Point slot : pokeDraft) if (Math.abs(slot.x-x) <= 5 && Math.abs(slot.y-y) <= 5) {
+                extraStatus.setText("Esse Pokémon já foi marcado.");
+                return;
+            }
+            pokeDraft.add(new Point(x, y));
+            extraStatus.setText(pokeDraft.size() + " Pokémon marcados. Toque em Poké Bar para salvar.");
+        });
+    }
+
+    private void savePokeBar() {
+        JSONArray values = new JSONArray();
+        for (Point slot : pokeSlots) values.put(numbers(slot.x, slot.y));
+        service.getSharedPreferences("poke_bar", Context.MODE_PRIVATE).edit()
+                .putString("game", pokeGame).putInt("width", pokeSize.x).putInt("height", pokeSize.y)
+                .putString("points", values.toString()).apply();
+    }
+
+    private void loadPokeBar() {
+        SharedPreferences config = service.getSharedPreferences("poke_bar", Context.MODE_PRIVATE);
+        pokeSlots.clear();
+        pokeGame = config.getString("game", "");
+        pokeSize = new Point(config.getInt("width", 0), config.getInt("height", 0));
+        try {
+            JSONArray values = new JSONArray(config.getString("points", "[]"));
+            for (int i = 0; i < values.length(); i++) {
+                JSONArray spot = values.getJSONArray(i);
+                pokeSlots.add(new Point(spot.getInt(0), spot.getInt(1)));
+            }
+        } catch (org.json.JSONException error) { pokeSlots.clear(); }
+    }
+
+    private void togglePokeBar() {
+        if (cyclingPoke) { cyclingPoke = false; extraStatus.setText("Poké Bar parada."); return; }
+        if (pokeSlots.size() < 2 || !pokeGame.equals(selectedGame()) || !pokeSize.equals(service.huntDisplay())) {
+            extraStatus.setText("Calibre a Poké Bar com o jogo aberto.");
+            return;
+        }
+        pokeIndex = 0;
+        nextPoke = SystemClock.uptimeMillis();
+        cyclingPoke = true;
+        extraStatus.setText("Poké Bar rodando.");
+    }
+
+    private void cyclePoke() {
+        if (!pokeGame.equals(RecorderService.foregroundPackage) || !pokeSize.equals(service.huntDisplay())) {
+            cyclingPoke = false;
+            extraStatus.setText("Poké Bar parada: jogo oculto ou orientação alterada.");
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (now < nextPoke) return;
+        Point slot = pokeSlots.get(pokeIndex);
+        if (tap(slot.x, slot.y)) {
+            pokeIndex = (pokeIndex + 1) % pokeSlots.size();
+            nextPoke = now + 1000;
+        }
+    }
+
+    private void showBattle() {
+        if (recording || pokeDraft != null) return;
+        if (calibratingBattle) {
+            calibratingBattle = false;
+            removePicker();
+            extraStatus.setText("Calibração do Battle cancelada.");
+            return;
+        }
+        showDialog(new AlertDialog.Builder(service).setTitle("Battle")
+                .setMessage("Marca o segundo Pokémon quando ele aparece na lista.")
+                .setNeutralButton("Calibrar", (d, i) -> main.post(this::calibrateBattle))
+                .setPositiveButton(targetingBattle ? "Parar" : "Iniciar", (d, i) -> main.post(this::toggleBattle))
+                .setNegativeButton("Fechar", null));
+    }
+
+    private void calibrateBattle() {
+        if (!editable()) return;
+        String game = selectedGame();
+        if (game.isEmpty()) { extraStatus.setText("Abra o jogo e ative a captura."); return; }
+        calibratingBattle = true;
+        extraStatus.setText("Com a 2ª linha vazia, toque no canto superior esquerdo da área do ícone.");
+        pick((left, top) -> {
+            extraStatus.setText("Toque no canto inferior direito da área do ícone da 2ª linha.");
+            pick((right, bottom) -> {
+                removePicker();
+                Point screen = service.huntDisplay();
+                try {
+                    battleRegion = new Region(left, top, right-left, bottom-top, screen.x, screen.y);
+                } catch (IllegalArgumentException error) {
+                    calibratingBattle = false;
+                    extraStatus.setText("Área inválida. Marque os dois cantos só da segunda linha.");
+                    return;
+                }
+                battleSlot = null;
+                ScreenCaptureService.battleRegion = battleRegion;
+                battleGame = game;
+                saveEmptyBattleFrame(SystemClock.uptimeMillis() + 2000);
+            });
+        });
+    }
+
+    private void saveEmptyBattleFrame(long deadline) {
+        if (!calibratingBattle || panel == null) return;
+        Frame frame = ScreenCaptureService.battleFrame;
+        if (frame != null && frame.region == battleRegion && System.nanoTime() - frame.timestamp < 900_000_000L) {
+            battleSlot = new BattleSlot(frame.pixels);
+            calibratingBattle = false;
+            extraStatus.setText("Battle calibrado. Abra a aba para iniciar.");
+        } else if (SystemClock.uptimeMillis() >= deadline) {
+            calibratingBattle = false;
+            extraStatus.setText("Captura indisponível. Ative a captura e calibre o Battle novamente.");
+        } else main.postDelayed(() -> saveEmptyBattleFrame(deadline), 100);
+    }
+
+    private void toggleBattle() {
+        if (targetingBattle) { targetingBattle = false; extraStatus.setText("Battle parado."); return; }
+        if (battleSlot == null || !battleGame.equals(selectedGame())) {
+            extraStatus.setText("Calibre o segundo espaço vazio antes de iniciar.");
+            return;
+        }
+        battleSlot.missing();
+        battleFrameAt = 0;
+        targetingBattle = true;
+        extraStatus.setText("Battle observando a segunda linha.");
+    }
+
+    private void targetBattle() {
+        Point size = service.huntDisplay();
+        if (!battleGame.equals(RecorderService.foregroundPackage) ||
+                size.x != battleRegion.screenW || size.y != battleRegion.screenH) {
+            targetingBattle = false;
+            extraStatus.setText("Battle parado: jogo oculto ou orientação alterada.");
+            return;
+        }
+        Frame frame = ScreenCaptureService.battleFrame;
+        if (frame == null || frame.region != battleRegion || System.nanoTime() - frame.timestamp > 900_000_000L) {
+            battleSlot.missing();
+            return;
+        }
+        if (frame.timestamp != battleFrameAt) {
+            battleFrameAt = frame.timestamp;
+            battleSlot.observe(frame.pixels);
+        }
+        if (battleSlot.shouldTarget() && tap(battleRegion.x + battleRegion.w / 2, battleRegion.y + battleRegion.h / 2))
+            battleSlot.targeted();
     }
 
     private void list() {
@@ -618,11 +823,14 @@ final class HuntPanel {
 
     void close() {
         if (panel == null) return;
-        driving = attacking = recording = false;
+        driving = attacking = recording = cyclingPoke = targetingBattle = calibratingBattle = false;
+        pokeDraft = null;
+        loadPokeBar();
         main.removeCallbacksAndMessages(null);
         if (dialog != null) dialog.dismiss();
         removePicker();
         window.removeViewImmediate(panel); panel = null;
         ScreenCaptureService.huntRegion = null; ScreenCaptureService.huntFrame = null;
+        ScreenCaptureService.battleRegion = null; ScreenCaptureService.battleFrame = null;
     }
 }

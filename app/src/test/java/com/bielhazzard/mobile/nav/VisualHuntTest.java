@@ -80,6 +80,24 @@ public final class VisualHuntTest {
         progress.missing();
         progress.observe(69, 0);
         if (progress.canTap(2000, 69, 0)) throw new AssertionError("No retry after blank frame");
-        System.out.println("Visual Hunt: 3 destinos, mapa deslocado, cruz móvel e mapa vazio.");
+        byte[] emptyRow = new byte[300], occupiedRow = new byte[300];
+        Arrays.fill(emptyRow, (byte) 42);
+        System.arraycopy(emptyRow, 0, occupiedRow, 0, emptyRow.length);
+        Arrays.fill(occupiedRow, 24, 132, (byte) 110);
+        BattleSlot battle = new BattleSlot(emptyRow);
+        for (int frame = 0; frame < 2; frame++) battle.observe(occupiedRow);
+        if (battle.shouldTarget()) throw new AssertionError("Wait for a stable second row");
+        battle.observe(occupiedRow);
+        if (!battle.shouldTarget()) throw new AssertionError("Target the new second row");
+        battle.targeted();
+        for (int frame = 0; frame < 5; frame++) battle.observe(occupiedRow);
+        if (battle.shouldTarget()) throw new AssertionError("Do not retarget the same second row");
+        battle.observe(emptyRow);
+        battle.observe(emptyRow);
+        for (int frame = 0; frame < 3; frame++) battle.observe(new byte[300]);
+        if (battle.shouldTarget()) throw new AssertionError("Do not target a black capture");
+        for (int frame = 0; frame < 3; frame++) battle.observe(occupiedRow);
+        if (!battle.shouldTarget()) throw new AssertionError("Target a new appearance after the row clears");
+        System.out.println("Visual Hunt: 3 destinos, mapa deslocado, cruz móvel e mapa vazio e ocupação da segunda linha no Battle.");
     }
 }

@@ -65,6 +65,8 @@ public final class ScreenCaptureService extends Service {
     public static volatile MinimapSnapshot latestMinimap;
     static volatile HuntPanel.Region huntRegion;
     static volatile HuntPanel.Frame huntFrame;
+    static volatile HuntPanel.Region battleRegion;
+    static volatile HuntPanel.Frame battleFrame;
     static volatile String rehearsalStatus = "";
     static volatile String calibrationStatus = "";
     public static volatile String captureStatus = "Captura desligada";
@@ -322,29 +324,33 @@ public final class ScreenCaptureService extends Service {
             int b = buffer.get(index + 2) & 255;
             return (77 * r + 150 * g + 29 * b) >> 8;
         };
+        HuntPanel.Region battle = battleRegion;
+        if (battle != null) battleFrame = readRegion(battle, width, height, sampledAt, pixels, false);
         HuntPanel.Region selected = huntRegion;
         if (selected != null) {
-            long aspectError = Math.abs((long) width * selected.screenH - (long) height * selected.screenW);
-            if (aspectError <= Math.max(width, height)) {
-                byte[] gray = new byte[selected.w * selected.h];
-                for (int y = 0; y < selected.h; y++) for (int x = 0; x < selected.w; x++)
-                    gray[y * selected.w + x] = (byte) pixels.grayscaleAt(
-                            (selected.x + x) * width / selected.screenW,
-                            (selected.y + y) * height / selected.screenH);
-                int low = 255, high = 0;
-                for (int i = 0; i < gray.length; i += 17) {
-                    int value = gray[i] & 255;
-                    low = Math.min(low, value);
-                    high = Math.max(high, value);
-                }
-                huntFrame = high - low >= 12 ? new HuntPanel.Frame(selected, gray, sampledAt) : null;
-            } else huntFrame = null;
+            huntFrame = readRegion(selected, width, height, sampledAt, pixels, true);
             // The fixed-destination mode reads its own rectangle.
             return new Frame(width, height, sampledAt, null, false);
         }
         MinimapRegion.Crop region = sceneTracking ? MinimapRegion.isolateScene(width, height, pixels)
                 : MinimapRegion.isolate(width, height, pixels);
         return new Frame(width, height, sampledAt, region, sceneTracking);
+    }
+
+    private static HuntPanel.Frame readRegion(HuntPanel.Region region, int width, int height,
+                                               long sampledAt, MinimapRegion.PixelReader pixels,
+                                               boolean requireContrast) {
+        long error = Math.abs((long) width * region.screenH - (long) height * region.screenW);
+        if (error > Math.max(width, height)) return null;
+        byte[] values = new byte[region.w * region.h];
+        int low = 255, high = 0;
+        for (int y = 0; y < region.h; y++) for (int x = 0; x < region.w; x++) {
+            int value = pixels.grayscaleAt((region.x+x)*width/region.screenW, (region.y+y)*height/region.screenH);
+            if (value < 0) return null;
+            values[y*region.w+x] = (byte) value;
+            low = Math.min(low, value); high = Math.max(high, value);
+        }
+        return !requireContrast || high - low >= 12 ? new HuntPanel.Frame(region, values, sampledAt) : null;
     }
 
     private void createChannel() {
@@ -729,6 +735,7 @@ public final class ScreenCaptureService extends Service {
         latestFrame = null;
         latestMinimap = null;
         huntFrame = null;
+        battleFrame = null;
         rehearsalStatus = "";
         latestFrameAtMillis = 0L;
         lastMinimapAt = 0L;
