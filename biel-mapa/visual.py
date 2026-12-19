@@ -80,7 +80,12 @@ class ArrivalDistanceError(RuntimeError):
     """The click was sent and the destination is still measurable."""
 
 
-def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None, lure=None):
+class DestinationNotVisible(RuntimeError):
+    """The minimap is readable, but this route point is outside its usable area."""
+
+
+def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None,
+                       on_capture_wait=None, lure=None, scan_for_visible=False):
     started = time.monotonic()
     deadline = started + timeout
     absolute_deadline = started + 2 * timeout
@@ -96,6 +101,8 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
     offscreen = False
     distance = None
     blank_since = None
+    unseen_since = None
+    readable = False
     while not cancel.is_set():
         now = time.monotonic()
         if lure is not None:
@@ -104,6 +111,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
                 return
             if interrupted:
                 clicks = arrivals = 0
+                unseen_since = None
                 best_distance = stationary_offset = previous_frame = previous_position = None
             pause = time.monotonic() - now
             deadline += pause
@@ -122,6 +130,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
                 raise RuntimeError("O minimapa ficou indisponível por 15 s. Deixe o OTP visível e tente novamente.")
             previous_frame = previous_position = stationary_offset = None
             arrivals = 0
+            unseen_since = None
             before_wait = time.monotonic()
             cancel.wait(.2)
             pause = time.monotonic() - before_wait
@@ -133,8 +142,20 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
             player = locate_marker(frame, marker_image) if marker_image is not None else marker
             current = locate(frame, patches, point, player or marker)
             previous_frame = frame
+            readable = scan_for_visible and player is not None and frame.std() >= 5
         offset = tuple(x-y for x, y in zip(current, player)) if current is not None and player is not None else None
         distance = max(map(abs, offset)) if offset is not None else None
+        if scan_for_visible and clicks == 0 and readable:
+            height, width = frame.shape[:2]
+            in_view = current is not None and 3 <= current[0] < width - 3 and 3 <= current[1] < height - 3
+            if in_view:
+                unseen_since = None
+            elif unseen_since is None:
+                unseen_since = now
+            elif now - unseen_since >= 1.0:
+                raise DestinationNotVisible("Destino fora do minimapa visível. Procurando o próximo.")
+        else:
+            unseen_since = None
         within_arrival_radius = distance is not None and distance <= 2
         arrivals = arrivals + 1 if clicks and within_arrival_radius else 0
         if arrivals == 3:

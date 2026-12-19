@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from hunt import load_hunt, save_hunt
-from visual import ArrivalDistanceError, follow_destination, landmarks, locate
+from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate
 from unittest.mock import Mock, patch
 
 
@@ -301,6 +301,23 @@ class VisualTest(unittest.TestCase):
                            point, self.marker, lure=lure)
         self.assertEqual([call.args[0] for call in click.call_args_list], [point, (59, 100)])
         self.assertEqual([call.args[0] for call in lure.wait_clear.call_args_list[:4]], [False, False, True, False])
+
+    def test_route_skips_offscreen_point_and_can_click_next_visible_destination(self):
+        source = self.crop(55, 50)
+        current = self.crop(35, 57)
+        hidden = (90, 104)
+        click, cancel = Mock(), Mock()
+        cancel.is_set.return_value = False
+        with patch("visual.time.monotonic", side_effect=[0, 0, .5, 1]):
+            with self.assertRaises(DestinationNotVisible):
+                follow_destination(lambda: current, click, cancel, landmarks(source, self.marker),
+                                   hidden, self.marker, scan_for_visible=True)
+        click.assert_not_called()
+        visible = (69, 104)
+        arrived = self.crop(53, 67)
+        follow_destination(Mock(side_effect=[current]*2 + [arrived]*3), click, cancel,
+                           landmarks(current, self.marker), visible, self.marker, scan_for_visible=True)
+        click.assert_called_once_with(visible)
 
     def test_unrelated_map_never_returns_target(self):
         patches = landmarks(self.crop(0, 0), self.marker)

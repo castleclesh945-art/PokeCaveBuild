@@ -16,7 +16,7 @@ from pynput import keyboard, mouse
 from attacks import repeat_attacks
 from poke_tools import BattleSlot, LureGate, SceneLure, cycle_pokemon
 from hunt import load_hunt, save_hunt
-from visual import ArrivalDistanceError, follow_destination, landmarks, locate, locate_marker
+from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker
 from window_capture import WindowMinimap, click_minimap, send_key
 
 
@@ -593,7 +593,7 @@ class App:
             finally:
                 self.commands.put(("extra_done", mode, result))
 
-    def navigate(self, patches, point, pointer, background_capture=None, lure=None):
+    def navigate(self, patches, point, pointer, background_capture=None, lure=None, scan_for_visible=False):
         if background_capture is not None:
             x, y, _, _ = self.roi
 
@@ -604,7 +604,7 @@ class App:
 
             follow_destination(
                 background_capture.read, background_click, self.cancel, patches, point, self.marker,
-                marker_image=self.marker_image, lure=lure,
+                marker_image=self.marker_image, lure=lure, scan_for_visible=scan_for_visible,
                 on_capture_wait=lambda: self.commands.put(
                     ("progress", "Minimapa vazio. Aguardando a imagem para retomar o mesmo destino.")
                 ),
@@ -624,7 +624,8 @@ class App:
                     raise RuntimeError("O OTP perdeu o foco antes do clique.")
 
         follow_destination(lambda: self.capture(self.roi), click, self.cancel,
-                           patches, point, self.marker, marker_image=self.marker_image, lure=lure)
+                           patches, point, self.marker, marker_image=self.marker_image, lure=lure,
+                           scan_for_visible=scan_for_visible)
 
     def destination_indices(self):
         return [index for index, action in enumerate(self.actions) if action[0] == "map"]
@@ -708,6 +709,7 @@ class App:
         total_destinations = sum(kind == "map" for kind, _, _ in actions)
         destination_number = 0
         skipped_destinations = 0
+        hidden_destinations = 0
         status = f"Destino {test_number} alcançado." if test_number is not None else "Rota concluída."
         background_capture = lure_source = lure = None
         try:
@@ -750,7 +752,11 @@ class App:
                                     f"Destino {destination_number} de {total_destinations}")
                         self.commands.put(("progress", progress))
                         try:
-                            self.navigate(arg, value, pointer, background_capture, lure)
+                            self.navigate(arg, value, pointer, background_capture, lure,
+                                          scan_for_visible=test_number is None)
+                        except DestinationNotVisible:
+                            hidden_destinations += 1
+                            self.commands.put(("progress", f"{progress} fora do minimapa. Procurando o próximo."))
                         except ArrivalDistanceError as error:
                             if test_number is not None:
                                 raise RuntimeError(f"{progress}: {error}") from error
@@ -792,7 +798,9 @@ class App:
                     pointer.release(button)
                 buttons.clear()
             if skipped_destinations:
-                status = f"Rota concluída. Destinos pulados por diferença de pixels: {skipped_destinations}."
+                status += f" Destinos pulados por diferença de pixels: {skipped_destinations}."
+            if hidden_destinations:
+                status += f" Destinos fora do minimapa: {hidden_destinations}."
         except Exception as exc:
             status = str(exc)
         finally:
