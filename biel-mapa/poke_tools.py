@@ -11,7 +11,7 @@ def cycle_pokemon(points, stop, click):
         while not click(point):
             if stop.wait(.1):
                 return
-        if stop.wait(1.0):
+        if stop.wait(2.0):
             return
 
 

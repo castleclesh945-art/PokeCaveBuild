@@ -7,14 +7,14 @@ from poke_tools import BattleSlot, cycle_pokemon
 
 
 class PokeToolsTests(unittest.TestCase):
-    def test_cycles_in_order_with_one_second_after_each_click(self):
+    def test_cycles_in_order_with_two_seconds_after_each_click(self):
         stop = Mock()
         stop.is_set.return_value = False
         stop.wait.side_effect = [False, False, True]
         click = Mock(return_value=True)
         cycle_pokemon([(5, 7), (9, 11)], stop, click)
         self.assertEqual([call.args[0] for call in click.call_args_list], [(5, 7), (9, 11), (5, 7)])
-        self.assertEqual([call.args[0] for call in stop.wait.call_args_list], [1.0] * 3)
+        self.assertEqual([call.args[0] for call in stop.wait.call_args_list], [2.0] * 3)
 
     def test_focus_pause_retries_same_pokemon(self):
         stop = Mock()
