@@ -50,6 +50,7 @@ class App:
         self.busy = False
         self.window = tk.StringVar()
         self.repeat_route = tk.BooleanVar(value=False)
+        self.pause_at_destination = tk.BooleanVar(value=False)
         self.background_route = tk.BooleanVar(value=False)
         self.modern_capture = tk.BooleanVar(value=False)
         self.attack_status = tk.StringVar(value="Ataques parados.")
@@ -73,7 +74,11 @@ class App:
             ("Parar · F10", self.stop),
         ):
             ttk.Button(frame, text=name, command=lambda fn=action: self.run_command(fn)).pack(fill="x", pady=2)
-        ttk.Checkbutton(frame, text="Repetir rota", variable=self.repeat_route).pack(anchor="w", pady=3)
+        route_options = ttk.Frame(frame)
+        route_options.pack(fill="x", pady=3)
+        ttk.Checkbutton(route_options, text="Repetir rota", variable=self.repeat_route).pack(side="left")
+        ttk.Checkbutton(route_options, text="Pausar 4 s ao chegar",
+                        variable=self.pause_at_destination).pack(side="left", padx=12)
         ttk.Checkbutton(frame, text="Segundo plano (destinos do mapa)",
                         variable=self.background_route).pack(anchor="w", pady=3)
         ttk.Checkbutton(frame, text="Captura moderna (opcional)",
@@ -627,11 +632,15 @@ class App:
             self.focus()
         self.cancel.clear()
         self.worker = threading.Thread(
-            target=self.replay, args=(actions, looping, test_number, background, self.modern_capture.get()), daemon=True
+            target=self.replay,
+            args=(actions, looping, test_number, background, self.modern_capture.get(),
+                  self.pause_at_destination.get()),
+            daemon=True,
         )
         self.worker.start()
 
-    def replay(self, actions, looping=False, test_number=None, background=False, modern_capture=False):
+    def replay(self, actions, looping=False, test_number=None, background=False, modern_capture=False,
+               pause_at_destination=False):
         keys = set()
         buttons = set()
         kb, pointer = keyboard.Controller(), mouse.Controller()
@@ -672,6 +681,12 @@ class App:
                             self.commands.put(("progress", f"{progress} pulado. {error}"))
                         except RuntimeError as error:
                             raise RuntimeError(f"{progress}: {error}") from error
+                        else:
+                            has_next = destination_number < total_destinations or looping
+                            if pause_at_destination and test_number is None and has_next and not self.cancel.is_set():
+                                self.commands.put(("progress", f"{progress} alcançado. Pausa de 4 s."))
+                                if self.cancel.wait(4):
+                                    break
                         continue
                     if self.cancel.wait(arg):
                         break
