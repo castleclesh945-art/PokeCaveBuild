@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from hunt import load_hunt, save_hunt
-from visual import follow_destination, landmarks, locate
+from visual import ArrivalDistanceError, follow_destination, landmarks, locate
 from unittest.mock import Mock, patch
 
 
@@ -104,7 +104,7 @@ class VisualTest(unittest.TestCase):
         cancel = Mock()
         cancel.is_set.return_value = False
         with patch("visual.time.monotonic", side_effect=[0, 0, 1, 2, 3, 4, 5]):
-            with self.assertRaisesRegex(RuntimeError, "diferença de 3 px"):
+            with self.assertRaisesRegex(ArrivalDistanceError, "diferença de 3 px"):
                 follow_destination(lambda: start, click, cancel, landmarks(start, self.marker),
                                    (54, 94), self.marker, timeout=5)
         self.assertEqual([call.args[0] for call in click.call_args_list], [(54, 94)] * 2)

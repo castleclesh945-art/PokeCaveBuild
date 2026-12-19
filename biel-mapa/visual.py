@@ -76,6 +76,10 @@ def match_marker_pattern(frame, template, minimum_score):
     return x + template.shape[1]//2, y + template.shape[0]//2
 
 
+class ArrivalDistanceError(RuntimeError):
+    """The click was sent and the destination is still measurable."""
+
+
 def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None):
     started = time.monotonic()
     deadline = started + timeout
@@ -151,7 +155,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         return
     if clicks:
         if distance is not None:
-            raise RuntimeError(f"Clique enviado. Chegada não confirmada: diferença de {distance} px no minimapa.")
+            raise ArrivalDistanceError(f"Clique enviado. Chegada não confirmada: diferença de {distance} px no minimapa.")
         raise RuntimeError("Clique enviado. A cruz do personagem ou o destino não foi reconhecido após o clique.")
     if offscreen:
         raise RuntimeError("O destino está fora da área visível do minimapa.")

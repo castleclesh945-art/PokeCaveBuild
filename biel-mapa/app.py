@@ -15,7 +15,7 @@ from pynput import keyboard, mouse
 
 from attacks import repeat_attacks
 from hunt import load_hunt, save_hunt
-from visual import follow_destination, landmarks, locate, locate_marker
+from visual import ArrivalDistanceError, follow_destination, landmarks, locate, locate_marker
 from window_capture import WindowMinimap, click_minimap, send_key
 
 
@@ -483,6 +483,7 @@ class App:
 
         total_destinations = sum(kind == "map" for kind, _, _ in actions)
         destination_number = 0
+        skipped_destinations = 0
         status = f"Destino {test_number} alcançado." if test_number is not None else "Rota concluída."
         background_capture = None
         try:
@@ -502,6 +503,11 @@ class App:
                         self.commands.put(("progress", progress))
                         try:
                             self.navigate(arg, value, pointer, background_capture)
+                        except ArrivalDistanceError as error:
+                            if test_number is not None:
+                                raise RuntimeError(f"{progress}: {error}") from error
+                            skipped_destinations += 1
+                            self.commands.put(("progress", f"{progress} pulado. {error}"))
                         except RuntimeError as error:
                             raise RuntimeError(f"{progress}: {error}") from error
                         continue
@@ -531,6 +537,8 @@ class App:
                 for button in buttons:
                     pointer.release(button)
                 buttons.clear()
+            if skipped_destinations:
+                status = f"Rota concluída. Destinos pulados por diferença de pixels: {skipped_destinations}."
         except Exception as exc:
             status = str(exc)
         finally:
