@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import numpy as np
 
-from poke_tools import BattleSlot, LureGate, cycle_pokemon
+from poke_tools import BattleSlot, LureGate, SceneLure, cycle_pokemon
 
 
 class PokeToolsTests(unittest.TestCase):
@@ -44,7 +44,23 @@ class PokeToolsTests(unittest.TestCase):
         stop, cancel, notice = Mock(), Mock(), Mock()
         cancel.is_set.return_value = False
         reader = Mock(side_effect=[occupied, occupied, occupied, occupied, empty, empty])
-        lure = LureGate(empty, reader, cancel, stop, notice)
+        lure = LureGate(BattleSlot(empty), reader, cancel, stop, notice)
         self.assertTrue(lure.wait_clear(walking=True))
         stop.assert_called_once_with()
         self.assertEqual(reader.call_count, 6)
+
+    def test_lure_counts_only_markers_inside_selected_scene(self):
+        random = np.random.default_rng(58)
+        template = random.integers(5, 250, (7, 13), dtype=np.uint8)
+        world = random.integers(30, 70, (110, 140), dtype=np.uint8)
+        world[3:10, 6:19] = template
+        world[32:39, 42:55] = template
+        crop = world[20:90, 20:120]
+        detector = SceneLure(template, 2)
+        detector.observe(crop)
+        detector.observe(crop)
+        self.assertEqual((detector.frames, detector.empty_frames), (0, 2))
+        world[56:63, 78:91] = template
+        for _ in range(3):
+            detector.observe(crop)
+        self.assertEqual((detector.frames, detector.empty_frames), (3, 0))

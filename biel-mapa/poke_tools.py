@@ -1,5 +1,8 @@
 """Visual detection for the second Battle row and ordered Poké Bar clicks."""
 from itertools import cycle
+import time
+
+import cv2
 
 import numpy as np
 
@@ -41,10 +44,38 @@ class BattleSlot:
         return self.frames >= 3 and not self.targeted
 
 
+class SceneLure:
+    """Count matches of the calibrated enemy marker inside the selected area."""
+    def __init__(self, template, limit):
+        self.template = template
+        self.limit = limit
+        self.frames = self.empty_frames = 0
+
+    def observe(self, frame):
+        if frame is None or frame.max() <= 5:
+            self.frames = self.empty_frames = 0
+            return
+        scores = cv2.matchTemplate(frame, self.template, cv2.TM_CCOEFF_NORMED)
+        h, w = self.template.shape
+        count = 0
+        while count < self.limit:
+            _, score, _, (x, y) = cv2.minMaxLoc(scores)
+            if score < .90:
+                break
+            count += 1
+            scores[max(0, y-h+1):y+h, max(0, x-w+1):x+w] = -1
+        if count >= self.limit:
+            self.frames = min(3, self.frames + 1)
+            self.empty_frames = 0
+        else:
+            self.frames = 0
+            self.empty_frames = min(2, self.empty_frames + 1)
+
+
 class LureGate:
-    """Pause route navigation while the calibrated enemy threshold row is occupied."""
-    def __init__(self, empty, capture, cancel, stop_walk, notify):
-        self.slot = BattleSlot(empty)
+    """Pause route navigation while the calibrated enemy threshold is met."""
+    def __init__(self, detector, capture, cancel, stop_walk, notify):
+        self.detector = detector
         self.capture = capture
         self.cancel = cancel
         self.stop_walk = stop_walk
@@ -52,31 +83,29 @@ class LureGate:
         self.next_sample = 0
 
     def wait_clear(self, walking):
-        import time
-
         if time.monotonic() < self.next_sample:
             return False
         interrupted = False
         missing_since = None
         while not self.cancel.is_set():
             frame = self.capture()
-            self.slot.observe(frame)
-            if self.slot.frames >= 3 and not interrupted:
+            self.detector.observe(frame)
+            if self.detector.frames >= 3 and not interrupted:
                 if walking:
                     self.stop_walk()
-                self.notify("Lure ativo. Aguardando o Battle baixar.")
+                self.notify("Lure ativo. Aguardando diminuir a quantidade de inimigos perto do personagem.")
                 interrupted = True
-            if self.slot.empty_frames >= 2:
+            if self.detector.empty_frames >= 2:
                 self.next_sample = time.monotonic() + .18
                 return interrupted
-            if self.slot.frames == 0 and self.slot.empty_frames == 0:
+            if self.detector.frames == 0 and self.detector.empty_frames == 0:
                 now = time.monotonic()
                 missing_since = now if missing_since is None else missing_since
                 if now - missing_since >= 15:
-                    raise RuntimeError("Lure indisponível: a área do Battle ficou sem imagem.")
+                    raise RuntimeError("Lure indisponível: a área selecionada ficou sem imagem.")
             else:
                 missing_since = None
-            if not interrupted and self.slot.frames and self.next_sample:
+            if not interrupted and self.detector.frames and self.next_sample:
                 self.next_sample = time.monotonic() + .18
                 return False
             self.cancel.wait(.18)

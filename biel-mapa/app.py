@@ -14,7 +14,7 @@ from PIL import ImageGrab
 from pynput import keyboard, mouse
 
 from attacks import repeat_attacks
-from poke_tools import BattleSlot, LureGate, cycle_pokemon
+from poke_tools import BattleSlot, LureGate, SceneLure, cycle_pokemon
 from hunt import load_hunt, save_hunt
 from visual import ArrivalDistanceError, follow_destination, landmarks, locate, locate_marker
 from window_capture import WindowMinimap, click_minimap, send_key
@@ -457,18 +457,6 @@ class App:
             self.root.deiconify()
 
     def configure_battle(self):
-        self.configure_battle_row()
-
-    def configure_lure(self):
-        if self.worker or self.attack_worker or self.recording or self.extra_workers:
-            raise ValueError("Pare os modos ativos antes de calibrar.")
-        limit = simpledialog.askinteger(
-            "Limite do Lure", "Pausar a partir de quantos inimigos?", parent=self.root, minvalue=1, maxvalue=20
-        )
-        if limit is not None:
-            self.configure_battle_row(limit)
-
-    def configure_battle_row(self, lure_limit=None):
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de calibrar.")
         self.select()
@@ -476,19 +464,50 @@ class App:
         try:
             self.focus()
             frame = self.capture()
-            row = 2 if lure_limit is None else lure_limit + 1
-            title = f"Selecione o icone da linha {row} vazia do Battle e pressione Enter"
+            title = "Selecione o icone da 2a linha vazia do Battle e pressione Enter"
             cv2.namedWindow(title, cv2.WINDOW_NORMAL)
             x, y, w, h = map(int, cv2.selectROI(title, frame, False, False))
             if min(w, h) < 8:
                 return
-            config = (self.target, frame.shape[::-1], (x, y, w, h), frame[y:y+h, x:x+w].copy())
-            if lure_limit is None:
-                self.battle_config = config
-                self.extra_status.set("Battle calibrado. Inicie para observar a segunda linha.")
-            else:
-                self.lure_config = config
-                self.extra_status.set(f"Lure calibrado para {lure_limit} inimigo(s), usando a linha {row}.")
+            self.battle_config = (self.target, frame.shape[::-1], (x, y, w, h),
+                                  frame[y:y+h, x:x+w].copy())
+            self.extra_status.set("Battle calibrado. Inicie para observar a segunda linha.")
+        finally:
+            cv2.destroyAllWindows()
+            self.busy = False
+            self.root.deiconify()
+
+    def configure_lure(self):
+        if self.worker or self.attack_worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de calibrar.")
+        limit = simpledialog.askinteger(
+            "Limite do Lure", "Pausar a partir de quantos inimigos próximos?", parent=self.root,
+            minvalue=1, maxvalue=20
+        )
+        if limit is None:
+            return
+        self.select()
+        self.busy = True
+        try:
+            self.focus()
+            frame = self.capture()
+            title = "Lure: marque a area ao redor do personagem e pressione Enter"
+            cv2.namedWindow(title, cv2.WINDOW_NORMAL)
+            x, y, w, h = map(int, cv2.selectROI(title, frame, False, False))
+            cv2.destroyWindow(title)
+            if min(w, h) < 16:
+                return
+            area = frame[y:y+h, x:x+w]
+            title = "Lure: marque um detalhe visual que se repete nos inimigos"
+            cv2.namedWindow(title, cv2.WINDOW_NORMAL)
+            sx, sy, sw, sh = map(int, cv2.selectROI(title, area, False, False))
+            if min(sw, sh) < 4:
+                return
+            template = area[sy:sy+sh, sx:sx+sw].copy()
+            if template.std() < 10:
+                raise ValueError("Marque um detalhe de inimigo com contraste, sem incluir muito chão.")
+            self.lure_config = (self.target, frame.shape[::-1], (x, y, w, h), template, limit)
+            self.extra_status.set(f"Lure calibrado para {limit} inimigo(s) na área selecionada.")
         finally:
             cv2.destroyAllWindows()
             self.busy = False
@@ -697,7 +716,7 @@ class App:
                     self.target, self.roi, self.map_client_size, modern=modern_capture
                 )
             if lure_config is not None:
-                target, size, roi, empty, stop_vk = lure_config
+                target, size, roi, template, limit, stop_vk = lure_config
                 x, y, w, h = roi
                 if background:
                     lure_source = WindowMinimap(target, roi, size, modern=modern_capture, require_contrast=False)
@@ -716,7 +735,7 @@ class App:
                     replay_key(stop_vk, True)
                     replay_key(stop_vk, False)
 
-                lure = LureGate(empty, read_lure, self.cancel, stop_walk,
+                lure = LureGate(SceneLure(template, limit), read_lure, self.cancel, stop_walk,
                                 lambda message: self.commands.put(("progress", message)))
             for lap in repeat(actions) if looping else (actions,):
                 if self.cancel.is_set():
