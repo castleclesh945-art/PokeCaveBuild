@@ -58,6 +58,28 @@ public final class VisualHuntTest {
         if (VisualHunt.locate(empty, W, H, reference, X, Y, null) != null ||
                 VisualHunt.findMarker(empty, W, H, mask, X, Y) != null)
             throw new AssertionError("A blank minimap must not produce a destination or a position.");
+        DestinationProgress progress = new DestinationProgress();
+        if (!progress.canTap(0, 69, 0)) throw new AssertionError("First tap must be allowed");
+        progress.sent(0, 69, 0);
+        progress.observe(69, 0);
+        if (progress.canTap(799, 69, 0) || !progress.canTap(800, 69, 0))
+            throw new AssertionError("Retry must wait 800 ms");
+        progress.sent(800, 69, 0);
+        if (progress.canTap(2000, 69, 0)) throw new AssertionError("Third tap must be blocked");
+        progress = new DestinationProgress();
+        progress.sent(0, 69, 0);
+        progress.observe(68, 0);
+        progress.observe(68, 0);
+        if (progress.canTap(2000, 68, 0)) throw new AssertionError("No retry after motion");
+        progress.observe(2, 0);
+        progress.observe(1, 0);
+        progress.observe(0, 0);
+        if (!progress.arrived()) throw new AssertionError("Three near frames must confirm arrival");
+        progress = new DestinationProgress();
+        progress.sent(0, 69, 0);
+        progress.missing();
+        progress.observe(69, 0);
+        if (progress.canTap(2000, 69, 0)) throw new AssertionError("No retry after blank frame");
         System.out.println("Visual Hunt: 3 destinos, mapa deslocado, cruz móvel e mapa vazio.");
     }
 }

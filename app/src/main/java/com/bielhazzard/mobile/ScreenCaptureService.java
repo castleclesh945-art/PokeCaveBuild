@@ -331,7 +331,13 @@ public final class ScreenCaptureService extends Service {
                     gray[y * selected.w + x] = (byte) pixels.grayscaleAt(
                             (selected.x + x) * width / selected.screenW,
                             (selected.y + y) * height / selected.screenH);
-                huntFrame = new HuntPanel.Frame(selected, gray, sampledAt);
+                int low = 255, high = 0;
+                for (int i = 0; i < gray.length; i += 17) {
+                    int value = gray[i] & 255;
+                    low = Math.min(low, value);
+                    high = Math.max(high, value);
+                }
+                huntFrame = high - low >= 12 ? new HuntPanel.Frame(selected, gray, sampledAt) : null;
             } else huntFrame = null;
             // The fixed-destination mode reads its own rectangle.
             return new Frame(width, height, sampledAt, null, false);

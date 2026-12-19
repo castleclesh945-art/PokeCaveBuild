@@ -22,6 +22,7 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import com.bielhazzard.mobile.nav.DestinationProgress;
 import com.bielhazzard.mobile.nav.VisualHunt;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -73,11 +74,11 @@ final class HuntPanel {
     private String target = "";
     private int markerX, markerY, markerMask;
     private boolean recording, attacking, gestureBusy, repeating = true, driving, testing;
-    private int index, attackIndex, arrivalFrames;
-    private long started, nextClick, nextAttack, lastAttack, frameAt, unavailableSince;
-    private int[] lastTarget, motionAnchor;
+    private int index, attackIndex, skipped;
+    private long started, nextAttack, lastAttack, frameAt, unavailableSince;
+    private int[] lastTarget;
     private byte[] lastPixels;
-    private boolean clicked;
+    private DestinationProgress destinationProgress;
     private int markerCalibration;
 
     HuntPanel(RecorderService service, WindowManager window) {
@@ -353,18 +354,17 @@ final class HuntPanel {
             return;
         }
         removePicker();
-        index = point; testing = single; driving = true;
+        index = point; testing = single; driving = true; skipped = 0;
         resetLeg();
     }
 
     private void resetLeg() {
         started = SystemClock.uptimeMillis();
-        nextClick = frameAt = unavailableSince = 0;
-        clicked = false;
-        arrivalFrames = 0;
-        lastTarget = motionAnchor = null;
+        frameAt = unavailableSince = 0;
+        destinationProgress = new DestinationProgress();
+        lastTarget = null;
         lastPixels = null;
-        status.setText("Destino " + (index + 1) + " de " + points.size());
+        status.setText("Destino " + (index + 1) + " de " + points.size() + skippedStatus());
     }
 
     private void stop(String message) { driving = false; status.setText(message); }
@@ -393,8 +393,8 @@ final class HuntPanel {
         Frame frame = freshFrame();
         if (frame == null) {
             if (unavailableSince == 0) unavailableSince = now;
-            arrivalFrames = 0;
-            lastTarget = motionAnchor = null;
+            destinationProgress.missing();
+            lastTarget = null;
             status.setText("Aguardando imagem do minimapa.");
             if (now - unavailableSince >= 15000) stop("A captura do minimapa ficou indisponível.");
             return;
@@ -402,9 +402,8 @@ final class HuntPanel {
         if (unavailableSince != 0) {
             started += now - unavailableSince;
             unavailableSince = 0;
-            status.setText("Destino " + (index + 1) + " de " + points.size());
+            status.setText("Destino " + (index + 1) + " de " + points.size() + skippedStatus());
         }
-        if (now - started >= 45000) { stop("Destino " + (index + 1) + ": sem chegada confirmada."); return; }
         if (frame.timestamp == frameAt) return;
         frameAt = frame.timestamp;
         Destination point = points.get(index);
@@ -417,24 +416,44 @@ final class HuntPanel {
             cachedPlayer = player; cachedTarget = found;
         }
         if (found == null || player == null) {
-            arrivalFrames = 0; lastTarget = motionAnchor = null;
+            destinationProgress.missing();
+            lastTarget = null;
+            if (now - started >= 45000) stop("Destino " + (index + 1) + ": posição indisponível no minimapa.");
             return;
         }
-        int[] offset = {found[0] - player[0], found[1] - player[1]};
-        boolean near = Math.max(Math.abs(offset[0]), Math.abs(offset[1])) <= 2;
-        arrivalFrames = clicked && near ? arrivalFrames + 1 : 0;
-        if (arrivalFrames >= 3) {
-            if (testing || (index + 1 == points.size() && !repeating)) { stop("Destino alcançado. Hunt concluída."); return; }
-            index = (index + 1) % points.size(); resetLeg(); return;
+        int dx = found[0] - player[0], dy = found[1] - player[1];
+        destinationProgress.observe(dx, dy);
+        if (destinationProgress.arrived()) {
+            advance();
+            return;
         }
-        if (motionAnchor == null || Math.abs(motionAnchor[0] - offset[0]) >= 2 || Math.abs(motionAnchor[1] - offset[1]) >= 2) {
-            motionAnchor = offset; nextClick = now + 800;
+        if (now - started >= 45000) {
+            int distance = Math.max(Math.abs(dx), Math.abs(dy));
+            if (!testing && destinationProgress.tapped() && distance > 2) {
+                skipped++;
+                advance();
+            } else stop("Destino " + (index + 1) + ": chegada não confirmada. Diferença de " + distance + " px.");
+            return;
         }
         boolean inside = found[0] >= 3 && found[1] >= 3 && found[0] < region.w - 3 && found[1] < region.h - 3;
-        if (inside && Arrays.equals(lastTarget, found) && (!clicked || (!near && now >= nextClick))) {
-            if (tap(region.x + found[0], region.y + found[1])) { clicked = true; nextClick = now + 800; }
-        }
+        if (inside && Arrays.equals(lastTarget, found) && destinationProgress.canTap(now, dx, dy)
+                && tap(region.x + found[0], region.y + found[1])) destinationProgress.sent(now, dx, dy);
         lastTarget = found;
+    }
+
+    private String skippedStatus() {
+        return skipped == 0 ? "" : " · Pulados por diferença de pixels: " + skipped;
+    }
+
+    private void advance() {
+        if (testing) {
+            stop("Destino alcançado.");
+        } else if (index + 1 == points.size() && !repeating) {
+            stop("Hunt concluída." + skippedStatus());
+        } else {
+            index = (index + 1) % points.size();
+            resetLeg();
+        }
     }
 
     private int[] cachedPlayer, cachedTarget;
