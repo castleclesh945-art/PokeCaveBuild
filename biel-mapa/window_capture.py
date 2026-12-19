@@ -53,13 +53,15 @@ def capture_minimap(hwnd, roi, expected_size):
 
 class WindowMinimap:
     """Keep a Windows Graphics Capture session attached to one window."""
-    def __init__(self, hwnd, roi, expected_size):
+    def __init__(self, hwnd, roi, expected_size, *, modern=False):
         self.hwnd = hwnd
         self.roi = roi
         self.expected_size = expected_size
         self.latest = None
         self.control = None
         self.next_fallback = 0
+        if not modern:
+            return
         try:
             from windows_capture import WindowsCapture
             capture = WindowsCapture(window_hwnd=hwnd, cursor_capture=False)

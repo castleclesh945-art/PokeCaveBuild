@@ -45,10 +45,11 @@ class App:
         self.window = tk.StringVar()
         self.repeat_route = tk.BooleanVar(value=False)
         self.background_route = tk.BooleanVar(value=False)
+        self.modern_capture = tk.BooleanVar(value=False)
         self.attack_status = tk.StringVar(value="Ataques parados.")
         self.status = tk.StringVar(value="Selecione a janela do jogo com o minimapa aberto.")
         root.title("Biel Hazzard — Mapa")
-        root.geometry("550x665")
+        root.geometry("550x695")
         frame = ttk.Frame(root, padding=18)
         frame.pack(fill="both", expand=True)
         self.windows = ttk.Combobox(frame, textvariable=self.window, state="readonly")
@@ -69,6 +70,8 @@ class App:
         ttk.Checkbutton(frame, text="Repetir rota", variable=self.repeat_route).pack(anchor="w", pady=3)
         ttk.Checkbutton(frame, text="Segundo plano (destinos do mapa)",
                         variable=self.background_route).pack(anchor="w", pady=3)
+        ttk.Checkbutton(frame, text="Captura moderna (opcional)",
+                        variable=self.modern_capture).pack(anchor="w", pady=3)
         ttk.Label(frame, textvariable=self.status, wraplength=510).pack(fill="x", pady=6)
         ttk.Label(frame, textvariable=self.attack_status, wraplength=510).pack(fill="x", pady=(0, 4))
         route_panel = ttk.LabelFrame(frame, text="Destinos da Hunt", padding=6)
@@ -467,11 +470,11 @@ class App:
             self.focus()
         self.cancel.clear()
         self.worker = threading.Thread(
-            target=self.replay, args=(actions, looping, test_number, background), daemon=True
+            target=self.replay, args=(actions, looping, test_number, background, self.modern_capture.get()), daemon=True
         )
         self.worker.start()
 
-    def replay(self, actions, looping=False, test_number=None, background=False):
+    def replay(self, actions, looping=False, test_number=None, background=False, modern_capture=False):
         keys = set()
         buttons = set()
         kb, pointer = keyboard.Controller(), mouse.Controller()
@@ -488,7 +491,9 @@ class App:
         background_capture = None
         try:
             if background and total_destinations:
-                background_capture = WindowMinimap(self.target, self.roi, self.map_client_size)
+                background_capture = WindowMinimap(
+                    self.target, self.roi, self.map_client_size, modern=modern_capture
+                )
             for lap in repeat(actions) if looping else (actions,):
                 if self.cancel.is_set():
                     break
