@@ -1,6 +1,7 @@
 """Read and click the selected Win32 client without taking foreground focus."""
 import ctypes
 from ctypes import wintypes
+import time
 
 import cv2
 import numpy as np
@@ -35,7 +36,7 @@ def capture_minimap(hwnd, roi, expected_size):
         render.restype = wintypes.BOOL
         # PW_CLIENTONLY | PW_RENDERFULLCONTENT
         if not render(hwnd, memory.GetSafeHdc(), 3):
-            raise RuntimeError("O OTP recusou a captura em segundo plano.")
+            return None
         pixels = np.frombuffer(bitmap.GetBitmapBits(True), dtype=np.uint8)
         frame = pixels.reshape(height, width, 4)[y:y+h, x:x+w]
         minimap = cv2.cvtColor(frame, cv2.COLOR_BGRA2GRAY)
@@ -48,6 +49,76 @@ def capture_minimap(hwnd, roi, expected_size):
         if bitmap is not None:
             win32gui.DeleteObject(bitmap.GetHandle())
         win32gui.ReleaseDC(hwnd, dc)
+
+
+class WindowMinimap:
+    """Keep a Windows Graphics Capture session attached to one window."""
+    def __init__(self, hwnd, roi, expected_size):
+        self.hwnd = hwnd
+        self.roi = roi
+        self.expected_size = expected_size
+        self.latest = None
+        self.control = None
+        self.next_fallback = 0
+        try:
+            from windows_capture import WindowsCapture
+            capture = WindowsCapture(window_hwnd=hwnd, cursor_capture=False)
+
+            @capture.event
+            def on_frame_arrived(frame, capture_control):
+                image = self.crop_client(frame.frame_buffer)
+                self.latest = (time.monotonic(), image) if image is not None else None
+
+            @capture.event
+            def on_closed():
+                self.latest = None
+
+            self.control = capture.start_free_threaded()
+            self.next_fallback = time.monotonic() + .3
+        except (ImportError, OSError, RuntimeError):
+            self.control = None
+
+    def crop_client(self, pixels):
+        height, width = pixels.shape[:2]
+        client_x, client_y = win32gui.ClientToScreen(self.hwnd, (0, 0))
+        window_bounds = win32gui.GetWindowRect(self.hwnd)
+        extended = wintypes.RECT()
+        dwm = ctypes.windll.dwmapi.DwmGetWindowAttribute
+        dwm.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        dwm.restype = ctypes.c_long
+        # DWMWA_EXTENDED_FRAME_BOUNDS
+        result = dwm(self.hwnd, 9, ctypes.byref(extended), ctypes.sizeof(extended))
+        bounds = [(extended.left, extended.top, extended.right, extended.bottom)] if result == 0 else []
+        bounds.append(window_bounds)
+        client_w, client_h = self.expected_size
+        bounds.append((client_x, client_y, client_x + client_w, client_y + client_h))
+        for left, top, right, bottom in bounds:
+            if (right - left, bottom - top) != (width, height):
+                continue
+            x, y, w, h = self.roi
+            x += client_x - left
+            y += client_y - top
+            if 0 <= x <= width - w and 0 <= y <= height - h:
+                frame = cv2.cvtColor(pixels[y:y+h, x:x+w], cv2.COLOR_BGRA2GRAY)
+                return frame if frame.std() >= 5 else None
+        return None
+
+    def read(self):
+        if client_size(self.hwnd) != self.expected_size:
+            raise RuntimeError("Use o mesmo tamanho de janela da Hunt.")
+        now = time.monotonic()
+        latest = self.latest
+        if latest is not None and now - latest[0] < 1.2:
+            return latest[1]
+        if now < self.next_fallback:
+            return None
+        frame = capture_minimap(self.hwnd, self.roi, self.expected_size)
+        self.next_fallback = now + .25 if frame is None else now
+        return frame
+
+    def close(self):
+        if self.control is not None and not self.control.is_finished():
+            self.control.stop()
 
 
 def click_minimap(hwnd, x, y, expected_size):

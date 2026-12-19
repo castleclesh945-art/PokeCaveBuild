@@ -16,7 +16,7 @@ from pynput import keyboard, mouse
 from attacks import repeat_attacks
 from hunt import load_hunt, save_hunt
 from visual import follow_destination, landmarks, locate, locate_marker
-from window_capture import capture_minimap, click_minimap, send_key
+from window_capture import WindowMinimap, click_minimap, send_key
 
 
 HOTKEYS = {keyboard.Key.f6: "toggle_attacks", keyboard.Key.f7: "mark", keyboard.Key.f8: "record", keyboard.Key.f9: "play", keyboard.Key.f10: "stop"}
@@ -383,21 +383,16 @@ class App:
             if vk:
                 self.store_input(("key", vk, False))
 
-    def navigate(self, patches, point, pointer, background=False):
-        if background:
+    def navigate(self, patches, point, pointer, background_capture=None):
+        if background_capture is not None:
             x, y, _, _ = self.roi
 
             def background_click(destination):
                 if not self.cancel.is_set():
                     click_minimap(self.target, x+destination[0], y+destination[1], self.map_client_size)
 
-            def capture_background():
-                if self.foreground():
-                    return self.capture(self.roi)
-                return capture_minimap(self.target, self.roi, self.map_client_size)
-
             follow_destination(
-                capture_background, background_click, self.cancel, patches, point, self.marker,
+                background_capture.read, background_click, self.cancel, patches, point, self.marker,
                 marker_image=self.marker_image,
                 on_capture_wait=lambda: self.commands.put(
                     ("progress", "Minimapa vazio. Aguardando a imagem para retomar o mesmo destino.")
@@ -489,7 +484,10 @@ class App:
         total_destinations = sum(kind == "map" for kind, _, _ in actions)
         destination_number = 0
         status = f"Destino {test_number} alcançado." if test_number is not None else "Rota concluída."
+        background_capture = None
         try:
+            if background and total_destinations:
+                background_capture = WindowMinimap(self.target, self.roi, self.map_client_size)
             for lap in repeat(actions) if looping else (actions,):
                 if self.cancel.is_set():
                     break
@@ -503,7 +501,7 @@ class App:
                                     f"Destino {destination_number} de {total_destinations}")
                         self.commands.put(("progress", progress))
                         try:
-                            self.navigate(arg, value, pointer, background)
+                            self.navigate(arg, value, pointer, background_capture)
                         except RuntimeError as error:
                             raise RuntimeError(f"{progress}: {error}") from error
                         continue
@@ -536,6 +534,12 @@ class App:
         except Exception as exc:
             status = str(exc)
         finally:
+            if background_capture is not None:
+                try:
+                    background_capture.close()
+                except RuntimeError as error:
+                    if status == "Rota concluída.":
+                        status = f"Falha ao encerrar a captura: {error}"
             for key in keys:
                 replay_key(key, False)
             for button in buttons:
