@@ -59,9 +59,20 @@ class App:
         self.attack_status = tk.StringVar(value="Ataques parados.")
         self.status = tk.StringVar(value="Selecione a janela do jogo com o minimapa aberto.")
         root.title("Biel Hazzard — Mapa")
-        root.geometry("550x750")
-        frame = ttk.Frame(root, padding=18)
-        frame.pack(fill="both", expand=True)
+        width = min(550, max(320, root.winfo_screenwidth() - 50))
+        height = min(750, max(240, root.winfo_screenheight() - 120))
+        root.geometry(f"{width}x{height}")
+        outer = ttk.Frame(root)
+        outer.pack(fill="both", expand=True)
+        canvas = tk.Canvas(outer, highlightthickness=0)
+        page_scroll = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=page_scroll.set)
+        page_scroll.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        frame = ttk.Frame(canvas, padding=18)
+        page = canvas.create_window((0, 0), window=frame, anchor="nw")
+        canvas.bind("<Configure>", lambda event: canvas.itemconfigure(page, width=event.width))
+        frame.bind("<Configure>", lambda event: canvas.configure(scrollregion=canvas.bbox("all")))
         self.windows = ttk.Combobox(frame, textvariable=self.window, state="readonly")
         self.windows.pack(fill="x")
         for name, action in (
@@ -115,6 +126,11 @@ class App:
         self.destinations.pack(side="left", fill="both", expand=True)
         ttk.Button(route_panel, text="Apagar destino selecionado",
                    command=lambda: self.run_command(self.remove_destination)).pack(anchor="w", pady=(6, 0))
+        def scroll_page(event):
+            if event.widget is not self.destinations and event.delta:
+                canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+
+        root.bind("<MouseWheel>", scroll_page, add="+")
         self.keyboard = keyboard.Listener(on_press=self.key_down, on_release=self.key_up)
         self.keyboard.start()
         self.refresh()
