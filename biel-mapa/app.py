@@ -15,6 +15,7 @@ from pynput import keyboard, mouse
 
 from attacks import repeat_attacks
 from poke_tools import BattlePresence, LureGate, SceneLure, cycle_pokemon
+from loot import collect_loot, crop, slots_in_row
 from hunt import load_hunt, save_hunt
 from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker
 from window_capture import WindowMinimap, click_minimap, send_key
@@ -38,6 +39,9 @@ class App:
         self.battle_config = None
         self.battle_presence = None
         self.poke_config = None
+        self.loot_bodies = None
+        self.loot_panel = None
+        self.looting = threading.Event()
         self.lure_config = None
         self.extra_workers = {}
         self.extra_stops = {"Poké Bar": threading.Event()}
@@ -121,6 +125,14 @@ class App:
         ttk.Combobox(lure_options, textvariable=self.lure_key, state="readonly", width=6,
                      values=("Esc", "Espaço", "F1", "F2", "F3", "F4", "F5", "F11", "F12")).pack(side="left")
         ttk.Label(frame, textvariable=self.extra_status, wraplength=510).pack(fill="x", pady=4)
+        loot_options = ttk.Frame(frame)
+        loot_options.pack(fill="x", pady=2)
+        self.use_loot = tk.BooleanVar(value=False)
+        ttk.Checkbutton(loot_options, text="Auto Loot", variable=self.use_loot).pack(side="left")
+        ttk.Button(loot_options, text="Adicionar corpo",
+                   command=lambda: self.run_command(self.configure_loot_body)).pack(side="left")
+        ttk.Button(loot_options, text="Calibrar janela de loot",
+                   command=lambda: self.run_command(self.configure_loot_panel)).pack(side="left")
         route_panel = ttk.LabelFrame(frame, text="Destinos da Hunt", padding=6)
         route_panel.pack(fill="both", expand=True)
         rows = ttk.Frame(route_panel)
@@ -441,7 +453,8 @@ class App:
             def ready():
                 if not win32gui.IsWindow(target):
                     raise RuntimeError("A janela do OTP foi fechada.")
-                return (background or self.foreground()) and (battle is None or battle.ready())
+                return (not self.looting.is_set() and (background or self.foreground())
+                        and (battle is None or battle.ready()))
 
             def send(vk, pressed):
                 if background or not self.foreground():
@@ -504,6 +517,69 @@ class App:
                     self.poke_config = (self.target, frame.shape[::-1], tuple(points))
                     self.extra_status.set(f"Poké Bar calibrada com {len(points)} Pokémon.")
                     return
+        finally:
+            cv2.destroyAllWindows()
+            self.busy = False
+            self.root.deiconify()
+
+    def configure_loot_body(self):
+        self.configure_loot(panel=False)
+
+    def configure_loot_panel(self):
+        self.configure_loot(panel=True)
+
+    def configure_loot(self, *, panel):
+        if self.worker or self.attack_worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de calibrar.")
+        count = simpledialog.askinteger("Auto Loot", "Quantos espaços cabem na linha de loot? Deixe o último vazio.",
+                                        initialvalue=5, minvalue=2, maxvalue=16) if panel else None
+        if panel and count is None:
+            return
+        self.select()
+        self.busy = True
+        try:
+            self.focus()
+            frame = self.capture()
+            key = self.target, frame.shape[::-1]
+
+            def region(title, image):
+                rect = tuple(map(int, cv2.selectROI(title, image, False, False)))
+                cv2.destroyWindow(title)
+                return rect if min(rect[2:]) >= 8 else None
+
+            if panel:
+                header = region("Loot: selecione apenas o texto Fainted do painel aberto", frame)
+                if header is None:
+                    return
+                if crop(frame, header).std() < 8:
+                    raise ValueError("Selecione o texto visível Fainted no cabeçalho.")
+                grid = region("Loot: selecione a linha inteira de espacos, com o ultimo vazio", frame)
+                if grid is None:
+                    return
+                slots = slots_in_row(grid, count)
+                if min(slot[2] for slot in slots) < 8:
+                    raise ValueError("A área selecionada é pequena para a quantidade de espaços.")
+                close = self.choose_point(frame, "Loot: clique no X que fecha a janela do corpo")
+                if not close:
+                    return
+                self.loot_panel = key, (header, crop(frame, header).copy(), slots,
+                                        crop(frame, slots[-1]).copy(), close)
+                self.extra_status.set("Janela de loot calibrada. Feche o corpo antes de rodar a Hunt.")
+            else:
+                existing = self.loot_bodies if self.loot_bodies and self.loot_bodies[0] == key else None
+                area = existing[1] if existing else region("Loot: selecione a area de busca ao redor do personagem", frame)
+                if area is None:
+                    return
+                scene = crop(frame, area)
+                body = region("Loot: selecione um corpo isolado", scene)
+                if body is None:
+                    return
+                sample = crop(scene, body).copy()
+                if sample.std() < 8:
+                    raise ValueError("Selecione um corpo com detalhes visíveis.")
+                bodies = existing[2] if existing else ()
+                self.loot_bodies = key, area, (*bodies, sample)
+                self.extra_status.set(f"Auto Loot: {len(bodies)+1} aparência(s) de corpo calibrada(s).")
         finally:
             cv2.destroyAllWindows()
             self.busy = False
@@ -695,17 +771,24 @@ class App:
             key = self.lure_key.get()
             vk = 27 if key == "Esc" else 32 if key == "Espaço" else 111 + int(key[1:])
             lure_config = (*self.lure_config, vk)
+        loot_config = None
+        if test_number is None and self.use_loot.get():
+            key = self.target, self.client_bounds()[2:]
+            if not self.loot_bodies or not self.loot_panel or self.loot_bodies[0] != key or self.loot_panel[0] != key:
+                self.root.deiconify()
+                raise ValueError("Calibre um corpo e a janela de loot para o tamanho atual.")
+            loot_config = key, (*self.loot_bodies[1:], *self.loot_panel[1])
         self.cancel.clear()
         self.worker = threading.Thread(
             target=self.replay,
             args=(actions, looping, test_number, background, self.modern_capture.get(),
-                  self.pause_at_destination.get(), lure_config),
+                  self.pause_at_destination.get(), lure_config, loot_config),
             daemon=True,
         )
         self.worker.start()
 
     def replay(self, actions, looping=False, test_number=None, background=False, modern_capture=False,
-               pause_at_destination=False, lure_config=None):
+               pause_at_destination=False, lure_config=None, loot_config=None):
         keys = set()
         buttons = set()
         kb, pointer = keyboard.Controller(), mouse.Controller()
@@ -720,6 +803,25 @@ class App:
         skipped_destinations = 0
         status = f"Destino {test_number} alcançado." if test_number is not None else "Rota concluída."
         background_capture = lure_source = lure = None
+        if loot_config is not None:
+            (loot_target, loot_size), loot_options = loot_config
+            loot_source = WindowMinimap(loot_target, (0, 0, *loot_size), loot_size, require_contrast=False)
+
+            def loot_click(point, right):
+                if self.cancel.is_set():
+                    return False
+                if background:
+                    click_minimap(loot_target, *point, loot_size, right=right)
+                else:
+                    if not self.foreground() or self.client_bounds()[2:] != loot_size:
+                        return False
+                    x, y, _, _ = self.client_bounds()
+                    pointer.position = x+point[0], y+point[1]
+                    if not self.foreground():
+                        return False
+                    pointer.click(mouse.Button.right if right else mouse.Button.left)
+                return True
+
         try:
             if background and total_destinations:
                 background_capture = WindowMinimap(
@@ -774,6 +876,13 @@ class App:
                         except RuntimeError as error:
                             raise RuntimeError(f"{progress}: {error}") from error
                         else:
+                            if loot_config is not None and not self.cancel.is_set():
+                                self.looting.set()
+                                try:
+                                    with self.click_lock:
+                                        collect_loot(loot_source.read, loot_click, self.cancel, loot_options)
+                                finally:
+                                    self.looting.clear()
                             has_next = destination_number < total_destinations or looping
                             if pause_at_destination and test_number is None and has_next and not self.cancel.is_set():
                                 self.commands.put(("progress", f"{progress} alcançado. Pausa de 4 s."))

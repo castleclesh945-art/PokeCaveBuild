@@ -176,14 +176,16 @@ class WindowMinimap:
             self.control.stop()
 
 
-def click_minimap(hwnd, x, y, expected_size):
+def click_minimap(hwnd, x, y, expected_size, *, right=False):
     width, height = client_size(hwnd)
     if (width, height) != expected_size or not (0 <= x < width and 0 <= y < height):
         raise RuntimeError("A janela mudou antes do clique.")
     coords = x | (y << 16)
     win32gui.PostMessage(hwnd, win32con.WM_MOUSEMOVE, 0, coords)
-    win32gui.PostMessage(hwnd, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, coords)
-    win32gui.PostMessage(hwnd, win32con.WM_LBUTTONUP, 0, coords)
+    down, up, flag = ((win32con.WM_RBUTTONDOWN, win32con.WM_RBUTTONUP, win32con.MK_RBUTTON)
+                      if right else (win32con.WM_LBUTTONDOWN, win32con.WM_LBUTTONUP, win32con.MK_LBUTTON))
+    win32gui.PostMessage(hwnd, down, flag, coords)
+    win32gui.PostMessage(hwnd, up, 0, coords)
 
 
 def send_key(hwnd, vk, pressed):
