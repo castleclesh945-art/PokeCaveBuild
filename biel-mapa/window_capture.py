@@ -1,6 +1,7 @@
 """Read and click the selected Win32 client without taking foreground focus."""
 import ctypes
 from ctypes import wintypes
+from threading import Lock
 import time
 
 import cv2
@@ -9,6 +10,8 @@ import win32api
 import win32con
 import win32gui
 import win32ui
+from pywintypes import error as Win32Error
+from PIL import ImageGrab
 
 
 def client_size(hwnd):
@@ -18,41 +21,79 @@ def client_size(hwnd):
     return width, height
 
 
-def capture_minimap(hwnd, roi, expected_size, *, require_contrast=True):
-    width, height = client_size(hwnd)
-    if (width, height) != expected_size:
-        raise RuntimeError("Use o mesmo tamanho de janela da Hunt.")
-    x, y, w, h = roi
-    dc = win32gui.GetDC(hwnd)
-    source = memory = bitmap = previous = None
+_capture_lock = Lock()
+_capture_key = None
+_capture_frame = None
+_capture_until = 0.0
+
+
+def bitblt_client(hwnd, size):
+    width, height = size
+    dc = source = memory = bitmap = previous = None
     try:
+        dc = win32gui.GetDC(hwnd)
+        if not dc:
+            return None
         source = win32ui.CreateDCFromHandle(dc)
         memory = source.CreateCompatibleDC()
         bitmap = win32ui.CreateBitmap()
         bitmap.CreateCompatibleBitmap(source, width, height)
         previous = memory.SelectObject(bitmap)
-        render = ctypes.windll.user32.PrintWindow
-        render.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
-        render.restype = wintypes.BOOL
-        # PW_CLIENTONLY | PW_RENDERFULLCONTENT
-        if not render(hwnd, memory.GetSafeHdc(), 3):
-            return None
+        memory.BitBlt((0, 0), size, source, (0, 0), win32con.SRCCOPY)
         pixels = np.frombuffer(bitmap.GetBitmapBits(True), dtype=np.uint8)
-        frame = pixels.reshape(height, width, 4)[y:y+h, x:x+w]
-        minimap = cv2.cvtColor(frame, cv2.COLOR_BGRA2GRAY)
-        return minimap if not require_contrast or minimap.std() >= 5 else None
+        if pixels.size != width * height * 4:
+            return None
+        frame = cv2.cvtColor(pixels.reshape(height, width, 4), cv2.COLOR_BGRA2GRAY)
+        return frame if frame.min() != frame.max() else None
+    except (Win32Error, win32ui.error):
+        return None
     finally:
         if previous is not None:
             memory.SelectObject(previous)
         if memory is not None:
             memory.DeleteDC()
-        if bitmap is not None:
+        if bitmap is not None and bitmap.GetHandle():
             win32gui.DeleteObject(bitmap.GetHandle())
-        win32gui.ReleaseDC(hwnd, dc)
+        if dc:
+            win32gui.ReleaseDC(hwnd, dc)
+
+
+def shared_client_frame(hwnd, size):
+    global _capture_key, _capture_frame, _capture_until
+    key = hwnd, size
+    with _capture_lock:
+        if key != _capture_key or time.monotonic() >= _capture_until:
+            _capture_frame = bitblt_client(hwnd, size)
+            _capture_key = key
+            _capture_until = time.monotonic() + .08
+        return _capture_frame
+
+
+def visible_bounds(hwnd, roi):
+    x, y, width, height = roi
+    left, top = win32gui.ClientToScreen(hwnd, (x, y))
+    right, bottom = left + width, top + height
+    bounds = left, top, right, bottom
+    monitor = win32api.MonitorFromRect(bounds, win32con.MONITOR_DEFAULTTONULL)
+    if not monitor:
+        return None
+    ml, mt, mr, mb = win32api.GetMonitorInfo(monitor)["Monitor"]
+    if not (ml <= left < right <= mr and mt <= top < bottom <= mb):
+        return None
+
+    # Reject overlapping windows above the target before reading desktop pixels.
+    above = win32gui.GetWindow(hwnd, win32con.GW_HWNDPREV)
+    while above:
+        if win32gui.IsWindowVisible(above) and not win32gui.IsIconic(above):
+            wl, wt, wr, wb = win32gui.GetWindowRect(above)
+            if wl < right and wr > left and wt < bottom and wb > top:
+                return None
+        above = win32gui.GetWindow(above, win32con.GW_HWNDPREV)
+    return bounds
 
 
 class WindowMinimap:
-    """Keep a Windows Graphics Capture session attached to one window."""
+    """Read a Win32 client via BitBlt or optional Windows Graphics Capture."""
     def __init__(self, hwnd, roi, expected_size, *, modern=False, require_contrast=True):
         self.hwnd = hwnd
         self.roi = roi
@@ -60,7 +101,6 @@ class WindowMinimap:
         self.require_contrast = require_contrast
         self.latest = None
         self.control = None
-        self.next_fallback = 0
         if not modern:
             return
         try:
@@ -77,7 +117,6 @@ class WindowMinimap:
                 self.latest = None
 
             self.control = capture.start_free_threaded()
-            self.next_fallback = time.monotonic() + .3
         except (ImportError, OSError, RuntimeError):
             self.control = None
 
@@ -103,24 +142,34 @@ class WindowMinimap:
             y += client_y - top
             if 0 <= x <= width - w and 0 <= y <= height - h:
                 frame = cv2.cvtColor(pixels[y:y+h, x:x+w], cv2.COLOR_BGRA2GRAY)
-                return frame if not self.require_contrast or frame.std() >= 5 else None
+                return frame if self.usable(frame) else None
         return None
 
     def read(self):
         if client_size(self.hwnd) != self.expected_size:
             raise RuntimeError("Use o mesmo tamanho de janela da Hunt.")
-        now = time.monotonic()
         latest = self.latest
-        if latest is not None and now - latest[0] < 1.2:
+        if latest is not None and time.monotonic() - latest[0] < .35:
             return latest[1]
-        if now < self.next_fallback:
-            time.sleep(self.next_fallback - now)
-            latest = self.latest
-            if latest is not None and time.monotonic() - latest[0] < 1.2:
-                return latest[1]
-        frame = capture_minimap(self.hwnd, self.roi, self.expected_size, require_contrast=self.require_contrast)
-        self.next_fallback = time.monotonic() + (.55 if frame is None else .18)
-        return frame
+
+        client = shared_client_frame(self.hwnd, self.expected_size)
+        if client is not None:
+            x, y, w, h = self.roi
+            frame = client[y:y+h, x:x+w]
+            if frame.shape == (h, w) and self.usable(frame):
+                return frame
+
+        bounds = visible_bounds(self.hwnd, self.roi)
+        if bounds is None:
+            return None
+        image = ImageGrab.grab(bbox=bounds, all_screens=True)
+        if visible_bounds(self.hwnd, self.roi) != bounds:
+            return None
+        frame = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2GRAY)
+        return frame if self.usable(frame) else None
+
+    def usable(self, frame):
+        return frame.min() != frame.max() and (not self.require_contrast or frame.std() >= 5)
 
     def close(self):
         if self.control is not None and not self.control.is_finished():

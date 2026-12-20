@@ -14,7 +14,7 @@ from PIL import ImageGrab
 from pynput import keyboard, mouse
 
 from attacks import repeat_attacks
-from poke_tools import BattleSlot, LureGate, SceneLure, cycle_pokemon
+from poke_tools import LureGate, SceneLure, cycle_pokemon
 from hunt import load_hunt, save_hunt
 from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker, visible_in_frame
 from window_capture import WindowMinimap, click_minimap, send_key
@@ -36,10 +36,9 @@ class App:
         self.attack_cancel = threading.Event()
         self.attack_worker = None
         self.poke_config = None
-        self.battle_config = None
         self.lure_config = None
         self.extra_workers = {}
-        self.extra_stops = {mode: threading.Event() for mode in ("Poké Bar", "Battle")}
+        self.extra_stops = {"Poké Bar": threading.Event()}
         self.click_lock = threading.Lock()
         self.recording = False
         self.last_event = 0
@@ -99,13 +98,13 @@ class App:
                         variable=self.modern_capture).pack(anchor="w", pady=3)
         ttk.Label(frame, textvariable=self.status, wraplength=510).pack(fill="x", pady=6)
         ttk.Label(frame, textvariable=self.attack_status, wraplength=510).pack(fill="x", pady=(0, 4))
-        self.extra_status = tk.StringVar(value="Poké Bar e Battle parados.")
-        for mode, configure in (("Poké Bar", self.configure_poke), ("Battle", self.configure_battle)):
-            row = ttk.Frame(frame)
-            row.pack(fill="x", pady=1)
-            ttk.Button(row, text=f"Calibrar {mode}", command=lambda fn=configure: self.run_command(fn)).pack(side="left")
-            ttk.Button(row, text=f"Iniciar/parar {mode}",
-                       command=lambda label=mode: self.run_command(lambda: self.toggle_extra(label))).pack(side="left")
+        self.extra_status = tk.StringVar(value="Poké Bar parada.")
+        poke_options = ttk.Frame(frame)
+        poke_options.pack(fill="x", pady=1)
+        ttk.Button(poke_options, text="Calibrar Poké Bar",
+                   command=lambda: self.run_command(self.configure_poke)).pack(side="left")
+        ttk.Button(poke_options, text="Iniciar/parar Poké Bar",
+                   command=lambda: self.run_command(self.toggle_extra)).pack(side="left")
         lure_options = ttk.Frame(frame)
         lure_options.pack(fill="x", pady=2)
         ttk.Checkbutton(lure_options, text="Lure", variable=self.use_lure).pack(side="left")
@@ -472,27 +471,6 @@ class App:
             self.busy = False
             self.root.deiconify()
 
-    def configure_battle(self):
-        if self.worker or self.attack_worker or self.recording or self.extra_workers:
-            raise ValueError("Pare os modos ativos antes de calibrar.")
-        self.select()
-        self.busy = True
-        try:
-            self.focus()
-            frame = self.capture()
-            title = "Selecione o icone da 2a linha vazia do Battle e pressione Enter"
-            cv2.namedWindow(title, cv2.WINDOW_NORMAL)
-            x, y, w, h = map(int, cv2.selectROI(title, frame, False, False))
-            if min(w, h) < 8:
-                return
-            self.battle_config = (self.target, frame.shape[::-1], (x, y, w, h),
-                                  frame[y:y+h, x:x+w].copy())
-            self.extra_status.set("Battle calibrado. Inicie para observar a segunda linha.")
-        finally:
-            cv2.destroyAllWindows()
-            self.busy = False
-            self.root.deiconify()
-
     def configure_lure(self):
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de calibrar.")
@@ -529,14 +507,15 @@ class App:
             self.busy = False
             self.root.deiconify()
 
-    def toggle_extra(self, mode):
+    def toggle_extra(self):
+        mode = "Poké Bar"
         stop = self.extra_stops[mode]
         if mode in self.extra_workers:
             stop.set()
             return
         if self.recording:
             raise ValueError("Encerre a gravação antes de iniciar.")
-        config = self.poke_config if mode == "Poké Bar" else self.battle_config
+        config = self.poke_config
         self.select()
         if config is None or config[0] != self.target or config[1] != self.client_bounds()[2:]:
             raise ValueError(f"Calibre {mode} para a janela e o tamanho atuais.")
@@ -545,14 +524,13 @@ class App:
             self.focus()
         stop.clear()
         worker = threading.Thread(target=self.play_extra,
-                                  args=(mode, config, stop, background, self.modern_capture.get()), daemon=True)
+                                  args=(mode, config, stop, background), daemon=True)
         self.extra_workers[mode] = worker
         self.extra_status.set(f"{mode} em execução.")
         worker.start()
 
-    def play_extra(self, mode, config, stop, background, modern):
-        target, size, *data = config
-        source = None
+    def play_extra(self, mode, config, stop, background):
+        target, size, points = config
         result = f"{mode} parado."
         try:
             pointer = mouse.Controller()
@@ -575,39 +553,11 @@ class App:
                     pointer.click(mouse.Button.left)
                     return True
 
-            if mode == "Poké Bar":
-                cycle_pokemon(data[0], stop, click)
-            else:
-                roi, baseline = data
-                x, y, w, h = roi
-                slot = BattleSlot(baseline)
-                if background:
-                    source = WindowMinimap(target, roi, size, modern=modern, require_contrast=False)
-                while not stop.is_set():
-                    frame = None
-                    if source is not None:
-                        frame = source.read()
-                    elif self.foreground():
-                        try:
-                            screen = self.capture()
-                        except RuntimeError:
-                            if self.foreground():
-                                raise
-                        else:
-                            if screen.shape[::-1] != size:
-                                raise RuntimeError("Calibre o Battle para o tamanho atual da janela.")
-                            frame = screen[y:y+h, x:x+w]
-                    if slot.observe(frame) and click((x+w//2, y+h//2)):
-                        slot.targeted = True
-                    stop.wait(.13)
+            cycle_pokemon(points, stop, click)
         except Exception as error:
             result = f"{mode} parado: {error}"
         finally:
-            try:
-                if source is not None:
-                    source.close()
-            finally:
-                self.commands.put(("extra_done", mode, result))
+            self.commands.put(("extra_done", mode, result))
 
     def navigate(self, patches, point, pointer, background_capture=None, lure=None, scan_for_visible=False):
         if background_capture is not None:
@@ -618,22 +568,11 @@ class App:
                     if not self.cancel.is_set():
                         click_minimap(self.target, x+destination[0], y+destination[1], self.map_client_size)
 
-            def read_map():
-                if self.foreground():
-                    try:
-                        frame = self.capture(self.roi)
-                    except RuntimeError:
-                        if self.foreground():
-                            raise
-                    else:
-                        return frame if frame.std() >= 5 else None
-                return background_capture.read()
-
             follow_destination(
-                read_map, background_click, self.cancel, patches, point, self.marker,
+                background_capture.read, background_click, self.cancel, patches, point, self.marker,
                 marker_image=self.marker_image, lure=lure, scan_for_visible=scan_for_visible,
                 on_capture_wait=lambda: self.commands.put(
-                    ("progress", "Minimapa vazio. Aguardando a imagem para retomar o mesmo destino.")
+                    ("progress", "Minimapa indisponível. Deixe-o visível para retomar o mesmo destino.")
                 ),
             )
             return
