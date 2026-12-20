@@ -15,7 +15,7 @@ from pynput import keyboard, mouse
 
 from attacks import repeat_attacks
 from poke_tools import BattlePresence, LureGate, SceneLure, cycle_pokemon
-from loot import collect_loot, crop, find_body, loot_panel_open, slots_in_row
+from loot import LootHistory, collect_loot, crop, find_body, loot_panel_open, slots_in_row
 from hunt import load_hunt, save_hunt
 from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker
 from window_capture import WindowMinimap, click_minimap, send_key
@@ -39,6 +39,7 @@ class App:
         self.battle_config = None
         self.battle_presence = None
         self.poke_config = None
+        self.loot_history = None
         self.loot_bodies = None
         self.loot_panel = None
         self.looting = threading.Event()
@@ -581,6 +582,7 @@ class App:
                     raise ValueError("Selecione um corpo com detalhes visíveis.")
                 bodies = existing[2] if existing else ()
                 self.loot_bodies = key, area, (*bodies, sample)
+                self.loot_history = LootHistory(area)
                 self.extra_status.set(f"Auto Loot: {len(bodies)+1} aparência(s) de corpo calibrada(s).")
         finally:
             cv2.destroyAllWindows()
@@ -854,6 +856,7 @@ class App:
                 return loot_source.read() if background else None
 
             area, bodies, header, header_sample, *_ = loot_options
+            history = self.loot_history
             next_scan = ignore_until = next_status = 0.0
             last_body = None
 
@@ -871,7 +874,9 @@ class App:
                     return False
                 if loot_panel_open(frame, header, header_sample):
                     return False
-                excluded = last_body if now < ignore_until else None
+                excluded = list(history.update(frame))
+                if last_body is not None and now < ignore_until:
+                    excluded.append(last_body)
                 body = find_body(frame, area, bodies, excluded)
                 if body is None:
                     if now >= next_status:
@@ -889,10 +894,15 @@ class App:
                             return moving
                         frame = read_loot()
                         if frame is not None and not loot_panel_open(frame, header, header_sample):
+                            excluded = list(history.update(frame))
+                            if last_body is not None and now < ignore_until:
+                                excluded.append(last_body)
                             current_body = find_body(frame, area, bodies, excluded)
                             if current_body is not None:
                                 body = current_body
                                 result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
+                                if result == "loot recolhido":
+                                    history.remember(body)
                                 self.commands.put(("progress", f"Auto Loot: {result}. Retomando o destino."))
                 finally:
                     self.looting.clear()
@@ -908,7 +918,7 @@ class App:
                     raise RuntimeError("Auto Loot: imagem do jogo indisponível.")
                 if loot_panel_open(frame, header, header_sample):
                     raise RuntimeError("Auto Loot: feche a janela do corpo antes do teste.")
-                body = find_body(frame, area, bodies)
+                body = find_body(frame, area, bodies, history.update(frame))
                 if body is None:
                     raise RuntimeError("Auto Loot: nenhum corpo calibrado encontrado na área.")
                 self.commands.put(("progress", "Auto Loot: corpo encontrado. Tentando abrir."))
@@ -919,14 +929,16 @@ class App:
                         if loot_panel_open(frame, header, header_sample):
                             status = "Auto Loot: o corpo abriu após o tempo de espera."
                             return
-                        body = find_body(frame, area, bodies) if frame is not None else None
+                        body = find_body(frame, area, bodies, history.update(frame)) if frame is not None else None
                         if body is not None and loot_click(body, False):
                             self.commands.put(("progress", "Auto Loot: tentando se aproximar do corpo."))
                             if not self.cancel.wait(1.5):
                                 frame = read_loot()
-                                body = find_body(frame, area, bodies) if frame is not None else None
+                                body = find_body(frame, area, bodies, history.update(frame)) if frame is not None else None
                                 if body is not None and not loot_panel_open(frame, header, header_sample):
                                     result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
+                if result == "loot recolhido":
+                    history.remember(body)
                 status = f"Auto Loot: {result}."
                 return
             if background and total_destinations:

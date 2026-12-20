@@ -14,7 +14,7 @@ def slots_in_row(rect, count):
     return [(left, y, right-left, h) for left, right in zip(edges, edges[1:])]
 
 
-def find_body(frame, area, bodies, excluded=None):
+def find_body(frame, area, bodies, excluded=()):
     scene = crop(frame, area)
     matches = []
     for body in bodies:
@@ -27,14 +27,40 @@ def find_body(frame, area, bodies, excluded=None):
                 continue
             middle_x, middle_y = sample.shape[1] // 2, sample.shape[0] // 2
             scores = cv2.matchTemplate(scene, sample, cv2.TM_CCOEFF_NORMED)
-            if excluded is not None:
-                x = excluded[0] - area[0] - middle_x
-                y = excluded[1] - area[1] - middle_y
+            for point in excluded:
+                x = point[0] - area[0] - middle_x
+                y = point[1] - area[1] - middle_y
                 scores[max(0, y-8):max(0, y+9), max(0, x-8):max(0, x+9)] = -1
             _, confidence, _, (x, y) = cv2.minMaxLoc(scores)
             if confidence >= threshold:
                 matches.append((confidence, (area[0]+x+middle_x, area[1]+y+middle_y)))
     return max(matches)[1] if matches else None
+
+
+class LootHistory:
+    """Track emptied bodies across visible camera movement."""
+
+    def __init__(self, area):
+        self.area = area
+        self.previous = None
+        self.points = []
+
+    def update(self, frame):
+        scene = crop(frame, self.area).astype(np.float32)
+        if self.points and self.previous is not None and not np.array_equal(scene, self.previous):
+            (dx, dy), confidence = cv2.phaseCorrelate(self.previous, scene)
+            if confidence >= .35 and abs(dx) < scene.shape[1]/2 and abs(dy) < scene.shape[0]/2:
+                self.points = [(x+round(dx), y+round(dy)) for x, y in self.points]
+            elif confidence < .12:
+                self.points.clear()
+        self.previous = scene
+        sx, sy, width, height = self.area
+        self.points = [(x, y) for x, y in self.points
+                       if sx <= x < sx+width and sy <= y < sy+height]
+        return self.points
+
+    def remember(self, point):
+        self.points.append(point)
 
 
 def loot_panel_open(frame, header, sample):
