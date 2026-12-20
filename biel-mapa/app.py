@@ -914,6 +914,19 @@ class App:
                 self.commands.put(("progress", "Auto Loot: corpo encontrado. Tentando abrir."))
                 with self.click_lock:
                     result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
+                    if result == "o painel do corpo não abriu" and not self.cancel.is_set():
+                        frame = read_loot()
+                        if loot_panel_open(frame, header, header_sample):
+                            status = "Auto Loot: o corpo abriu após o tempo de espera."
+                            return
+                        body = find_body(frame, area, bodies) if frame is not None else None
+                        if body is not None and loot_click(body, False):
+                            self.commands.put(("progress", "Auto Loot: tentando se aproximar do corpo."))
+                            if not self.cancel.wait(1.5):
+                                frame = read_loot()
+                                body = find_body(frame, area, bodies) if frame is not None else None
+                                if body is not None and not loot_panel_open(frame, header, header_sample):
+                                    result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
                 status = f"Auto Loot: {result}."
                 return
             if background and total_destinations:
