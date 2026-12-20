@@ -96,7 +96,7 @@ def visible_in_frame(frame, patches, point, marker, marker_image):
     return current is not None and 3 <= current[0] < width-3 and 3 <= current[1] < height-3
 
 
-def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None, lure=None, scan_for_visible=False):
+def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None, lure=None, scan_for_visible=False, *, retry_click=True):
     started = time.monotonic()
     deadline = started + timeout
     absolute_deadline = started + 2 * timeout
@@ -178,7 +178,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         if clicks and distance is not None and distance + 2 <= best_distance:
             best_distance = distance
             deadline = max(deadline, min(now + 10, absolute_deadline))
-        retry = (clicks == 1 and stationary_offset is not None
+        retry = (retry_click and clicks == 1 and stationary_offset is not None
                  and not within_arrival_radius and now >= retry_at)
         if (clicks == 0 or retry) and distance is not None:
             x, y = current

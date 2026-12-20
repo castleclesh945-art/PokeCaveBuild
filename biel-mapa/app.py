@@ -559,7 +559,8 @@ class App:
         finally:
             self.commands.put(("extra_done", mode, result))
 
-    def navigate(self, patches, point, pointer, background_capture=None, lure=None, scan_for_visible=False):
+    def navigate(self, patches, point, pointer, background_capture=None, lure=None, scan_for_visible=False,
+                 *, retry_click=True):
         if background_capture is not None:
             x, y, _, _ = self.roi
 
@@ -571,6 +572,7 @@ class App:
             follow_destination(
                 background_capture.read, background_click, self.cancel, patches, point, self.marker,
                 marker_image=self.marker_image, lure=lure, scan_for_visible=scan_for_visible,
+                retry_click=retry_click,
                 on_capture_wait=lambda: self.commands.put(
                     ("progress", "Minimapa indisponível. Deixe-o visível para retomar o mesmo destino.")
                 ),
@@ -591,7 +593,7 @@ class App:
 
         follow_destination(lambda: self.capture(self.roi), click, self.cancel,
                            patches, point, self.marker, marker_image=self.marker_image, lure=lure,
-                           scan_for_visible=scan_for_visible)
+                           scan_for_visible=scan_for_visible, retry_click=retry_click)
 
     def destination_indices(self):
         return [index for index, action in enumerate(self.actions) if action[0] == "map"]
@@ -726,7 +728,7 @@ class App:
                         recovery_frame = None
                         try:
                             self.navigate(arg, value, pointer, background_capture, lure,
-                                          scan_for_visible=test_number is None)
+                                          scan_for_visible=test_number is None, retry_click=test_number is None)
                         except DestinationNotVisible as error:
                             unavailable_in_lap += 1
                             recovery_frame = error.frame

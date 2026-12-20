@@ -238,6 +238,19 @@ class VisualTest(unittest.TestCase):
                                landmarks(initial, self.marker), point, self.marker)
         self.assertEqual([call.args[0] for call in click.call_args_list], [point, point])
 
+    def test_destination_preview_clicks_once_when_movement_is_delayed(self):
+        initial = self.crop(35, 40)
+        moving = self.crop(45, 44)
+        final = self.crop(53, 50)
+        point = (69, 104)
+        frames = [initial, initial, initial, moving, moving, final, final, final]
+        click, cancel = Mock(), Mock()
+        cancel.is_set.return_value = False
+        with patch("visual.time.monotonic", side_effect=[0, 0, .1, 1, 1.1, 1.2, 1.3, 1.4, 1.5]):
+            follow_destination(Mock(side_effect=frames), click, cancel,
+                               landmarks(initial, self.marker), point, self.marker, retry_click=False)
+        click.assert_called_once_with(point)
+
     def test_no_second_click_after_movement_stalls(self):
         initial = self.crop(35, 40)
         stalled = self.crop(45, 44)
