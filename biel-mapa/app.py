@@ -10,7 +10,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import win32gui
-from PIL import ImageGrab
+from PIL import Image, ImageGrab, ImageTk
 from pynput import keyboard, mouse
 
 from attacks import repeat_attacks
@@ -136,6 +136,8 @@ class App:
                    command=lambda: self.run_command(self.configure_loot_panel)).pack(side="left")
         ttk.Button(loot_options, text="Testar Auto Loot",
                    command=lambda: self.run_command(self.test_loot)).pack(side="left")
+        ttk.Button(loot_options, text="Corpos cadastrados",
+                   command=lambda: self.run_command(self.manage_loot_bodies)).pack(side="left")
         route_panel = ttk.LabelFrame(frame, text="Destinos da Hunt", padding=6)
         route_panel.pack(fill="both", expand=True)
         rows = ttk.Frame(route_panel)
@@ -525,6 +527,59 @@ class App:
             self.busy = False
             self.root.deiconify()
 
+    def manage_loot_bodies(self):
+        if self.worker or self.attack_worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de editar os corpos.")
+        if not self.loot_bodies or not self.loot_bodies[2]:
+            self.extra_status.set("Nenhum corpo cadastrado.")
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Corpos cadastrados")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        entries = tk.Listbox(dialog, height=8, exportselection=False)
+        entries.pack(fill="both", expand=True, padx=8, pady=8)
+        preview = ttk.Label(dialog)
+        preview.pack(padx=8, pady=4)
+
+        def update_preview(_event=None):
+            selected = entries.curselection()
+            if selected:
+                image = Image.fromarray(self.loot_bodies[2][selected[0]])
+                image.thumbnail((140, 90))
+                preview.image = ImageTk.PhotoImage(image)
+                preview.configure(image=preview.image)
+            else:
+                preview.configure(image="")
+                preview.image = None
+
+        def remove_selected():
+            selected = entries.curselection()
+            if not selected:
+                return
+            index = selected[0]
+            key, area, bodies = self.loot_bodies
+            self.loot_bodies = key, area, bodies[:index] + bodies[index+1:]
+            self.loot_history = LootHistory(area)
+            self.extra_status.set(f"Auto Loot: {len(bodies)-1} corpo(s) cadastrado(s).")
+            if len(bodies) == 1:
+                self.use_loot.set(False)
+                dialog.destroy()
+            else:
+                fill_list(min(index, len(bodies)-2))
+
+        def fill_list(index):
+            entries.delete(0, tk.END)
+            for number, _ in enumerate(self.loot_bodies[2], 1):
+                entries.insert(tk.END, f"Corpo {number}")
+            entries.selection_set(index)
+            entries.see(index)
+            update_preview()
+
+        entries.bind("<<ListboxSelect>>", update_preview)
+        ttk.Button(dialog, text="Remover selecionado", command=remove_selected).pack(pady=8)
+        fill_list(0)
+
     def configure_loot_body(self):
         self.configure_loot(panel=False)
 
@@ -789,7 +844,7 @@ class App:
 
     def loot_configuration(self):
         key = self.target, self.client_bounds()[2:]
-        if not self.loot_bodies or not self.loot_panel or self.loot_bodies[0] != key or self.loot_panel[0] != key:
+        if not self.loot_bodies or not self.loot_bodies[2] or not self.loot_panel or self.loot_bodies[0] != key or self.loot_panel[0] != key:
             raise ValueError("Calibre um corpo e a janela de loot para o tamanho atual.")
         name = self.lure_key.get()
         stop_vk = 27 if name == "Esc" else 32 if name == "Espaço" else 111 + int(name[1:])
