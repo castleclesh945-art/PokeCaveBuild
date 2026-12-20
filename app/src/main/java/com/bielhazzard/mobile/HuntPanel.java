@@ -100,6 +100,7 @@ final class HuntPanel {
     private Region featureRegion, lootHeader, lootSlot;
     private String featureGame = "";
     private final List<SceneTemplate> corpses = new ArrayList<>();
+    private final List<Bitmap> corpsePreviews = new ArrayList<>();
     private SceneTemplate lureTemplate;
     private Point walkStop, lootClose;
     private byte[] openHeader, emptyLootSlot;
@@ -688,7 +689,7 @@ final class HuntPanel {
                         "Lure: " + (lureEnabled ? "ligado" : "desligado"), "Adicionar corpo",
                         "Calibrar painel e primeiro espaço vazios", "Auto Loot: " + (lootEnabled ? "ligado" : "desligado"),
                         "Abrir corpo: " + (lootLongPress ? "toque longo" : "toque curto"), "Testar Auto Loot",
-                        "Recolher item: " + (itemLongPress ? "toque longo" : "toque curto")},
+                        "Recolher item: " + (itemLongPress ? "toque longo" : "toque curto"), "Corpos cadastrados"},
                         (d, i) -> main.post(() -> featureAction(i))));
     }
 
@@ -717,6 +718,7 @@ final class HuntPanel {
 
     private void featureAction(int action) {
         if (!editable()) return;
+        if (action == 10) { showLootBodies(); return; }
         String game = selectedGame();
         if (game.isEmpty() || !game.equals(RecorderService.foregroundPackage)) {
             extraStatus.setText("Abra o jogo e ative a captura.");
@@ -728,6 +730,7 @@ final class HuntPanel {
                 featureGame = game;
                 ScreenCaptureService.sceneFeatureRegion = selected;
                 corpses.clear();
+                corpsePreviews.clear();
                 collected.clear();
                 previousLootScene = null;
                 failedBody = null;
@@ -765,6 +768,12 @@ final class HuntPanel {
                                 }).setNegativeButton("Cancelar", null));
                     } else {
                         corpses.add(sample);
+                        int[] pixels = new int[selected.w * selected.h];
+                        for (int row = 0; row < selected.h; row++) for (int col = 0; col < selected.w; col++) {
+                            int gray = frame.pixels[(y+row)*featureRegion.w+x+col] & 255;
+                            pixels[row*selected.w+col] = 0xff000000 | gray * 0x010101;
+                        }
+                        corpsePreviews.add(Bitmap.createBitmap(pixels, selected.w, selected.h, Bitmap.Config.ARGB_8888));
                         extraStatus.setText(corpses.size() + " corpo(s) calibrado(s).");
                     }
                 });
@@ -826,6 +835,32 @@ final class HuntPanel {
             default:
                 break;
         }
+    }
+
+    private void showLootBodies() {
+        if (corpses.isEmpty()) {
+            extraStatus.setText("Nenhum corpo cadastrado.");
+            return;
+        }
+        String[] names = new String[corpses.size()];
+        for (int i = 0; i < names.length; i++) names[i] = "Corpo " + (i + 1);
+        showDialog(new AlertDialog.Builder(service).setTitle("Corpos cadastrados")
+                .setItems(names, (d, i) -> main.post(() -> {
+                    ImageView preview = new ImageView(service);
+                    preview.setAdjustViewBounds(true);
+                    preview.setImageBitmap(corpsePreviews.get(i));
+                    showDialog(new AlertDialog.Builder(service).setTitle(names[i]).setView(preview)
+                            .setNegativeButton("Voltar", (back, which) -> main.post(this::showLootBodies))
+                            .setPositiveButton("Remover", (remove, which) -> {
+                                corpses.remove(i);
+                                corpsePreviews.remove(i);
+                                collected.clear();
+                                previousLootScene = null;
+                                if (corpses.isEmpty()) lootEnabled = false;
+                                extraStatus.setText(corpses.size() + " corpo(s) cadastrado(s).");
+                                main.post(this::showLootBodies);
+                            }));
+                })).setNegativeButton("Fechar", null));
     }
 
     private void saveLootSamples(long deadline) {
