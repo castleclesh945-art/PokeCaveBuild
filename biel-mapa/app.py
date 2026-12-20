@@ -16,7 +16,7 @@ from pynput import keyboard, mouse
 from attacks import repeat_attacks
 from poke_tools import BattleSlot, LureGate, SceneLure, cycle_pokemon
 from hunt import load_hunt, save_hunt
-from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker
+from visual import ArrivalDistanceError, DestinationNotVisible, check_visible, follow_destination, landmarks, locate, locate_marker
 from window_capture import WindowMinimap, click_minimap, send_key
 
 
@@ -593,7 +593,9 @@ class App:
             finally:
                 self.commands.put(("extra_done", mode, result))
 
-    def navigate(self, patches, point, pointer, background_capture=None, lure=None, scan_for_visible=False):
+    def navigate(self, patches, point, pointer, background_capture=None, lure=None, scan_for_visible=False, scan_capture=None):
+        if scan_for_visible and scan_capture is not None:
+            check_visible(scan_capture(), patches, point, self.marker, self.marker_image)
         if background_capture is not None:
             x, y, _, _ = self.roi
 
@@ -602,11 +604,14 @@ class App:
                     if not self.cancel.is_set():
                         click_minimap(self.target, x+destination[0], y+destination[1], self.map_client_size)
 
+            def read_map():
+                return self.read_route_map(background_capture)
+
             follow_destination(
-                background_capture.read, background_click, self.cancel, patches, point, self.marker,
+                read_map, background_click, self.cancel, patches, point, self.marker,
                 marker_image=self.marker_image, lure=lure, scan_for_visible=scan_for_visible,
                 on_capture_wait=lambda: self.commands.put(
-                    ("progress", "Minimapa vazio. Aguardando a imagem para retomar o mesmo destino.")
+                    ("progress", "Sem imagem do minimapa. Deixe o OTP visível para continuar a busca.")
                 ),
             )
             return
@@ -626,6 +631,19 @@ class App:
         follow_destination(lambda: self.capture(self.roi), click, self.cancel,
                            patches, point, self.marker, marker_image=self.marker_image, lure=lure,
                            scan_for_visible=scan_for_visible)
+
+    def read_route_map(self, source):
+        if source is None:
+            return self.capture(self.roi)
+        frame = source.read()
+        if frame is not None or not self.foreground():
+            return frame
+        try:
+            return self.capture(self.roi)
+        except RuntimeError:
+            if self.foreground():
+                raise
+            return None
 
     def destination_indices(self):
         return [index for index, action in enumerate(self.actions) if action[0] == "map"]
@@ -739,6 +757,17 @@ class App:
 
                 lure = LureGate(SceneLure(template, limit), read_lure, self.cancel, stop_walk,
                                 lambda message: self.commands.put(("progress", message)))
+            cached_scan = None
+            scan_until = 0.0
+
+            def read_scan():
+                nonlocal cached_scan, scan_until
+                now = time.monotonic()
+                if cached_scan is None or now >= scan_until:
+                    cached_scan = self.read_route_map(background_capture)
+                    scan_until = time.monotonic() + .30
+                return cached_scan
+
             for lap in repeat(actions) if looping else (actions,):
                 if self.cancel.is_set():
                     break
@@ -753,11 +782,12 @@ class App:
                         self.commands.put(("progress", progress))
                         try:
                             self.navigate(arg, value, pointer, background_capture, lure,
-                                          scan_for_visible=test_number is None)
+                                          scan_for_visible=test_number is None, scan_capture=read_scan)
                         except DestinationNotVisible:
                             hidden_destinations += 1
                             self.commands.put(("progress", f"{progress} fora do minimapa. Procurando o próximo."))
                         except ArrivalDistanceError as error:
+                            cached_scan = None
                             if test_number is not None:
                                 raise RuntimeError(f"{progress}: {error}") from error
                             skipped_destinations += 1
@@ -765,6 +795,7 @@ class App:
                         except RuntimeError as error:
                             raise RuntimeError(f"{progress}: {error}") from error
                         else:
+                            cached_scan = None
                             has_next = destination_number < total_destinations or looping
                             if pause_at_destination and test_number is None and has_next and not self.cancel.is_set():
                                 self.commands.put(("progress", f"{progress} alcançado. Pausa de 4 s."))
