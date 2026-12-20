@@ -133,6 +133,8 @@ class App:
                    command=lambda: self.run_command(self.configure_loot_body)).pack(side="left")
         ttk.Button(loot_options, text="Calibrar janela de loot",
                    command=lambda: self.run_command(self.configure_loot_panel)).pack(side="left")
+        ttk.Button(loot_options, text="Testar Auto Loot",
+                   command=lambda: self.run_command(self.test_loot)).pack(side="left")
         route_panel = ttk.LabelFrame(frame, text="Destinos da Hunt", padding=6)
         route_panel.pack(fill="both", expand=True)
         rows = ttk.Frame(route_panel)
@@ -773,13 +775,7 @@ class App:
             lure_config = (*self.lure_config, vk)
         loot_config = None
         if test_number is None and self.use_loot.get():
-            key = self.target, self.client_bounds()[2:]
-            if not self.loot_bodies or not self.loot_panel or self.loot_bodies[0] != key or self.loot_panel[0] != key:
-                self.root.deiconify()
-                raise ValueError("Calibre um corpo e a janela de loot para o tamanho atual.")
-            key_name = self.lure_key.get()
-            stop_vk = 27 if key_name == "Esc" else 32 if key_name == "Espaço" else 111 + int(key_name[1:])
-            loot_config = key, (*self.loot_bodies[1:], *self.loot_panel[1]), stop_vk
+            loot_config = self.loot_configuration()
         self.cancel.clear()
         self.worker = threading.Thread(
             target=self.replay,
@@ -789,8 +785,31 @@ class App:
         )
         self.worker.start()
 
+    def loot_configuration(self):
+        key = self.target, self.client_bounds()[2:]
+        if not self.loot_bodies or not self.loot_panel or self.loot_bodies[0] != key or self.loot_panel[0] != key:
+            raise ValueError("Calibre um corpo e a janela de loot para o tamanho atual.")
+        name = self.lure_key.get()
+        stop_vk = 27 if name == "Esc" else 32 if name == "Espaço" else 111 + int(name[1:])
+        return key, (*self.loot_bodies[1:], *self.loot_panel[1]), stop_vk
+
+    def test_loot(self):
+        if self.worker or self.attack_worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de testar o Auto Loot.")
+        self.select()
+        config = self.loot_configuration()
+        background = self.background_route.get()
+        if not background:
+            self.focus()
+        self.cancel.clear()
+        self.status.set("Auto Loot: procurando um corpo calibrado.")
+        self.worker = threading.Thread(target=self.replay, args=((),),
+                                       kwargs={"background": background, "loot_config": config,
+                                               "loot_test": True}, daemon=True)
+        self.worker.start()
+
     def replay(self, actions, looping=False, test_number=None, background=False, modern_capture=False,
-               pause_at_destination=False, lure_config=None, loot_config=None):
+               pause_at_destination=False, lure_config=None, loot_config=None, *, loot_test=False):
         keys = set()
         buttons = set()
         kb, pointer = keyboard.Controller(), mouse.Controller()
@@ -883,6 +902,20 @@ class App:
                 return moving
 
         try:
+            if loot_test:
+                frame = read_loot()
+                if frame is None:
+                    raise RuntimeError("Auto Loot: imagem do jogo indisponível.")
+                if loot_panel_open(frame, header, header_sample):
+                    raise RuntimeError("Auto Loot: feche a janela do corpo antes do teste.")
+                body = find_body(frame, area, bodies)
+                if body is None:
+                    raise RuntimeError("Auto Loot: nenhum corpo calibrado encontrado na área.")
+                self.commands.put(("progress", "Auto Loot: corpo encontrado. Tentando abrir."))
+                with self.click_lock:
+                    result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
+                status = f"Auto Loot: {result}."
+                return
             if background and total_destinations:
                 background_capture = WindowMinimap(
                     self.target, self.roi, self.map_client_size, modern=modern_capture
