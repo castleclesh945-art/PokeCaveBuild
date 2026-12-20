@@ -332,6 +332,17 @@ class VisualTest(unittest.TestCase):
                            landmarks(current, self.marker), visible, self.marker, scan_for_visible=True)
         click.assert_called_once_with(visible)
 
+    def test_route_waits_for_destination_after_one_frame_without_a_match(self):
+        current = self.crop(35, 57)
+        arrived = self.crop(53, 67)
+        point = (69, 104)
+        click, cancel = Mock(), Mock()
+        cancel.is_set.return_value = False
+        frames = [self.crop(180, 150), current, current, arrived, arrived, arrived]
+        follow_destination(Mock(side_effect=frames), click, cancel,
+                           landmarks(current, self.marker), point, self.marker, scan_for_visible=True)
+        click.assert_called_once_with(point)
+
     def test_stall_reuses_the_last_frame_for_recovery_after_at_most_two_clicks(self):
         frame = self.crop(35, 40)
         point = (76, 104)

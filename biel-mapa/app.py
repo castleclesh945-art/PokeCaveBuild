@@ -16,7 +16,7 @@ from pynput import keyboard, mouse
 from attacks import repeat_attacks
 from poke_tools import LureGate, SceneLure, cycle_pokemon
 from hunt import load_hunt, save_hunt
-from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker, visible_in_frame
+from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker
 from window_capture import WindowMinimap, click_minimap, send_key
 
 
@@ -706,8 +706,6 @@ class App:
 
                 lure = LureGate(SceneLure(template, limit), read_lure, self.cancel, stop_walk,
                                 lambda message: self.commands.put(("progress", message)))
-            recovery_frame = None
-            recovery_until = 0
             for lap in repeat(actions) if looping else (actions,):
                 if self.cancel.is_set():
                     break
@@ -721,18 +719,11 @@ class App:
                         progress = (f"Teste do destino {test_number}" if test_number is not None else
                                     f"Destino {destination_number} de {total_destinations}")
                         self.commands.put(("progress", progress))
-                        if recovery_frame is not None and time.monotonic() < recovery_until:
-                            if not visible_in_frame(recovery_frame, arg, value, self.marker, self.marker_image):
-                                unavailable_in_lap += 1
-                                continue
-                        recovery_frame = None
                         try:
                             self.navigate(arg, value, pointer, background_capture, lure,
                                           scan_for_visible=test_number is None, retry_click=test_number is None)
                         except DestinationNotVisible as error:
                             unavailable_in_lap += 1
-                            recovery_frame = error.frame
-                            recovery_until = time.monotonic() + 1
                             self.commands.put(("progress", f"{progress}: {error} Procurando o próximo."))
                         except ArrivalDistanceError as error:
                             if test_number is not None:
@@ -775,9 +766,13 @@ class App:
                     pointer.release(button)
                 buttons.clear()
                 if total_destinations and unavailable_in_lap == total_destinations:
-                    recovery_frame = None
-                    if looping and self.cancel.wait(.35):
-                        break
+                    message = "Nenhum destino da rota foi localizado a partir da posição atual."
+                    if looping:
+                        self.commands.put(("progress", message))
+                        if self.cancel.wait(.5):
+                            break
+                    else:
+                        status = message
             if skipped_destinations:
                 status = f"Rota concluída. Destinos pulados por diferença de pixels: {skipped_destinations}."
         except Exception as exc:

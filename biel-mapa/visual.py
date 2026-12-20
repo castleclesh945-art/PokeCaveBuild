@@ -115,6 +115,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
     readable = False
     last_offset = None
     stationary_since = None
+    invisible_since = None
     while not cancel.is_set():
         now = time.monotonic()
         if lure is not None:
@@ -133,6 +134,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
             break
         frame = capture()
         if frame is None:
+            invisible_since = None
             now = time.monotonic()
             if blank_since is None:
                 blank_since = now
@@ -155,10 +157,15 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
             current = locate(frame, patches, point, player or marker)
             previous_frame = frame
             readable = scan_for_visible and player is not None and frame.std() >= 5
-        if scan_for_visible and clicks == 0 and readable:
-            height, width = frame.shape[:2]
-            if current is None or not (3 <= current[0] < width-3 and 3 <= current[1] < height-3):
+        height, width = frame.shape[:2]
+        destination_visible = current is not None and (3 <= current[0] < width-3 and 3 <= current[1] < height-3)
+        if scan_for_visible and clicks == 0 and readable and not destination_visible:
+            if invisible_since is None:
+                invisible_since = now
+            elif now - invisible_since >= .5:
                 raise DestinationNotVisible("Destino fora do minimapa visível.", frame)
+        else:
+            invisible_since = None
         offset = tuple(x-y for x, y in zip(current, player)) if current is not None and player is not None else None
         distance = max(map(abs, offset)) if offset is not None else None
         within_arrival_radius = distance is not None and distance <= 2
