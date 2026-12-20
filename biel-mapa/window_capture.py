@@ -114,9 +114,12 @@ class WindowMinimap:
         if latest is not None and now - latest[0] < 1.2:
             return latest[1]
         if now < self.next_fallback:
-            return None
+            time.sleep(self.next_fallback - now)
+            latest = self.latest
+            if latest is not None and time.monotonic() - latest[0] < 1.2:
+                return latest[1]
         frame = capture_minimap(self.hwnd, self.roi, self.expected_size, require_contrast=self.require_contrast)
-        self.next_fallback = now + .25 if frame is None else now
+        self.next_fallback = time.monotonic() + (.55 if frame is None else .18)
         return frame
 
     def close(self):
