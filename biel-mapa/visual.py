@@ -81,24 +81,10 @@ class ArrivalDistanceError(RuntimeError):
 
 
 class DestinationNotVisible(RuntimeError):
-    """The minimap is readable, but this route point is outside its usable area."""
+    """The current minimap is readable, but this destination is not visible."""
 
 
-def point_inside(frame, point):
-    height, width = frame.shape[:2]
-    return point is not None and 3 <= point[0] < width - 3 and 3 <= point[1] < height - 3
-
-
-def check_visible(frame, patches, point, marker, marker_image):
-    if frame is None or frame.std() < 5:
-        return
-    player = locate_marker(frame, marker_image) if marker_image is not None else marker
-    if player is not None and not point_inside(frame, locate(frame, patches, point, player)):
-        raise DestinationNotVisible("Destino fora do minimapa visível. Procurando o próximo.")
-
-
-def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None,
-                       on_capture_wait=None, lure=None, scan_for_visible=False, initial_frame=None):
+def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None, lure=None, scan_for_visible=False):
     started = time.monotonic()
     deadline = started + timeout
     absolute_deadline = started + 2 * timeout
@@ -130,8 +116,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
             now += pause
         if now >= deadline:
             break
-        frame = initial_frame if initial_frame is not None else capture()
-        initial_frame = None
+        frame = capture()
         if frame is None:
             now = time.monotonic()
             if blank_since is None:
@@ -154,10 +139,12 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
             current = locate(frame, patches, point, player or marker)
             previous_frame = frame
             readable = scan_for_visible and player is not None and frame.std() >= 5
+        if scan_for_visible and clicks == 0 and readable:
+            height, width = frame.shape[:2]
+            if current is None or not (3 <= current[0] < width-3 and 3 <= current[1] < height-3):
+                raise DestinationNotVisible("Destino fora do minimapa visível.")
         offset = tuple(x-y for x, y in zip(current, player)) if current is not None and player is not None else None
         distance = max(map(abs, offset)) if offset is not None else None
-        if scan_for_visible and clicks == 0 and readable and not point_inside(frame, current):
-            raise DestinationNotVisible("Destino fora do minimapa visível. Procurando o próximo.")
         within_arrival_radius = distance is not None and distance <= 2
         arrivals = arrivals + 1 if clicks and within_arrival_radius else 0
         if arrivals == 3:
