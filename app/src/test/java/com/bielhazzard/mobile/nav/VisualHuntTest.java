@@ -80,24 +80,24 @@ public final class VisualHuntTest {
         progress.missing();
         progress.observe(69, 0);
         if (progress.canTap(2000, 69, 0)) throw new AssertionError("No retry after blank frame");
-        byte[] emptyRow = new byte[300], occupiedRow = new byte[300];
+        byte[] emptyRow = new byte[32 * 64];
         Arrays.fill(emptyRow, (byte) 42);
-        System.arraycopy(emptyRow, 0, occupiedRow, 0, emptyRow.length);
-        Arrays.fill(occupiedRow, 24, 132, (byte) 110);
-        BattleSlot battle = new BattleSlot(emptyRow);
-        for (int frame = 0; frame < 2; frame++) battle.observe(occupiedRow);
-        if (battle.shouldTarget()) throw new AssertionError("Wait for a stable second row");
+        byte[] occupiedRow = emptyRow.clone();
+        for (int y = 44; y < 56; y++) Arrays.fill(occupiedRow, y * 32 + 8, y * 32 + 20, (byte) 110);
+        BattleSlot battle = new BattleSlot(emptyRow, 32);
         battle.observe(occupiedRow);
-        if (!battle.shouldTarget()) throw new AssertionError("Target the new second row");
-        battle.targeted();
-        for (int frame = 0; frame < 5; frame++) battle.observe(occupiedRow);
-        if (battle.shouldTarget()) throw new AssertionError("Do not retarget the same second row");
+        if (battle.occupied()) throw new AssertionError("Wait for stable occupancy");
+        battle.observe(occupiedRow);
+        if (!battle.occupied()) throw new AssertionError("Recognize a lower row in a larger Battle area");
         battle.observe(emptyRow);
+        if (!battle.occupied()) throw new AssertionError("Ignore a single empty frame");
         battle.observe(emptyRow);
-        for (int frame = 0; frame < 3; frame++) battle.observe(new byte[300]);
-        if (battle.shouldTarget()) throw new AssertionError("Do not target a black capture");
-        for (int frame = 0; frame < 3; frame++) battle.observe(occupiedRow);
-        if (!battle.shouldTarget()) throw new AssertionError("Target a new appearance after the row clears");
+        if (battle.occupied()) throw new AssertionError("Pause combat when the Battle clears");
+        battle.observe(occupiedRow);
+        battle.observe(occupiedRow);
+        if (!battle.occupied()) throw new AssertionError("Resume combat on a new appearance");
+        battle.observe(new byte[emptyRow.length]);
+        if (battle.occupied()) throw new AssertionError("Pause combat on a black capture");
         System.out.println("Visual Hunt: 3 destinos, mapa deslocado, cruz móvel e mapa vazio e ocupação da segunda linha no Battle.");
     }
 }

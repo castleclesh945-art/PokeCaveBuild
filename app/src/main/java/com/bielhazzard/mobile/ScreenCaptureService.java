@@ -65,6 +65,8 @@ public final class ScreenCaptureService extends Service {
     public static volatile MinimapSnapshot latestMinimap;
     static volatile HuntPanel.Region huntRegion;
     static volatile HuntPanel.Frame huntFrame;
+    static volatile HuntPanel.Region sceneFeatureRegion, lootHeaderRegion, lootSlotRegion;
+    static volatile HuntPanel.Frame sceneFeatureFrame, lootHeaderFrame, lootSlotFrame;
     static volatile HuntPanel.Region battleRegion;
     static volatile HuntPanel.Frame battleFrame;
     static volatile String rehearsalStatus = "";
@@ -324,6 +326,10 @@ public final class ScreenCaptureService extends Service {
             int b = buffer.get(index + 2) & 255;
             return (77 * r + 150 * g + 29 * b) >> 8;
         };
+        HuntPanel.Region feature = sceneFeatureRegion, header = lootHeaderRegion, slot = lootSlotRegion;
+        if (feature != null) sceneFeatureFrame = readRegion(feature, width, height, sampledAt, pixels, false);
+        if (header != null) lootHeaderFrame = readRegion(header, width, height, sampledAt, pixels, false);
+        if (slot != null) lootSlotFrame = readRegion(slot, width, height, sampledAt, pixels, false);
         HuntPanel.Region battle = battleRegion;
         if (battle != null) battleFrame = readRegion(battle, width, height, sampledAt, pixels, false);
         HuntPanel.Region selected = huntRegion;
@@ -736,6 +742,7 @@ public final class ScreenCaptureService extends Service {
         latestMinimap = null;
         huntFrame = null;
         battleFrame = null;
+        sceneFeatureFrame = lootHeaderFrame = lootSlotFrame = null;
         rehearsalStatus = "";
         latestFrameAtMillis = 0L;
         lastMinimapAt = 0L;

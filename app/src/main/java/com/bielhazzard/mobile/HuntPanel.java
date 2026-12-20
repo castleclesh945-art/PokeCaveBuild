@@ -23,6 +23,8 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.bielhazzard.mobile.nav.BattleSlot;
+import com.bielhazzard.mobile.nav.BlockMotionEstimator;
+import com.bielhazzard.mobile.nav.SceneTemplate;
 import com.bielhazzard.mobile.nav.DestinationProgress;
 import com.bielhazzard.mobile.nav.VisualHunt;
 import org.json.JSONArray;
@@ -76,6 +78,8 @@ final class HuntPanel {
     private int markerX, markerY, markerMask;
     private boolean recording, attacking, gestureBusy, repeating = true, driving, testing;
     private int index, attackIndex, skipped;
+    private boolean battleOccupied, pauseAtDestination;
+    private long unrecognizedSince, resumeAt;
     private long started, nextAttack, lastAttack, frameAt, unavailableSince;
     private int[] lastTarget;
     private byte[] lastPixels;
@@ -86,12 +90,26 @@ final class HuntPanel {
     private Point pokeSize;
     private String pokeGame = "";
     private int pokeIndex;
-    private boolean cyclingPoke, targetingBattle, calibratingBattle;
+    private boolean cyclingPoke, watchingBattle, calibratingBattle;
     private long nextPoke, battleFrameAt;
     private Region battleRegion;
     private BattleSlot battleSlot;
     private String battleGame = "";
     private TextView extraStatus;
+
+    private Region featureRegion, lootHeader, lootSlot;
+    private String featureGame = "";
+    private final List<SceneTemplate> corpses = new ArrayList<>();
+    private SceneTemplate lureTemplate;
+    private Point walkStop, lootClose;
+    private byte[] openHeader, emptyLootSlot;
+    private final List<Point> collected = new ArrayList<>();
+    private Point pendingBody, failedBody;
+    private byte[] previousLootScene;
+    private long retryBodyAt;
+    private boolean lureEnabled, lootEnabled, lootTest, lurePaused, lootLongPress, itemLongPress;
+    private int lureCount = 3, lootStage, emptyLootFrames;
+    private long nextFeatureScan, lootDeadline, featureFrameAt;
 
     HuntPanel(RecorderService service, WindowManager window) {
         this.service = service;
@@ -115,9 +133,14 @@ final class HuntPanel {
         status = label("Abra o jogo, ative a captura e selecione o minimapa.");
         attackStatus = label("Ataques parados.");
         extraStatus = label("Poké Bar e Battle parados.");
+        row(action("Pausa no destino: 4 s", this::toggleArrivalPause),
+                action("Lure / Loot", this::showFeatures));
         addPanel();
         ScreenCaptureService.huntRegion = region;
         ScreenCaptureService.battleRegion = battleRegion;
+        ScreenCaptureService.sceneFeatureRegion = featureRegion;
+        ScreenCaptureService.lootHeaderRegion = lootHeader;
+        ScreenCaptureService.lootSlotRegion = lootSlot;
         main.post(tick);
     }
 
@@ -192,7 +215,7 @@ final class HuntPanel {
     }
 
     private boolean editable() {
-        if (driving || attacking || recording || cyclingPoke || targetingBattle || pokeDraft != null || calibratingBattle) {
+        if (driving || lootTest || attacking || recording || cyclingPoke || pokeDraft != null || calibratingBattle) {
             status.setText("Pare os modos ativos para editar.");
             return false;
         }
@@ -372,19 +395,29 @@ final class HuntPanel {
         }
         removePicker();
         index = point; testing = single; driving = true; skipped = 0;
+        resumeAt = 0;
         resetLeg();
+    }
+
+    private void toggleArrivalPause() {
+        pauseAtDestination = !pauseAtDestination;
+        status.setText(pauseAtDestination ? "Pausa de 4 s ao chegar ativada." : "Pausa ao chegar desativada.");
     }
 
     private void resetLeg() {
         started = SystemClock.uptimeMillis();
-        frameAt = unavailableSince = 0;
+        frameAt = unavailableSince = unrecognizedSince = 0;
         destinationProgress = new DestinationProgress();
         lastTarget = null;
         lastPixels = null;
         status.setText("Destino " + (index + 1) + " de " + points.size() + skippedStatus());
     }
 
-    private void stop(String message) { driving = false; status.setText(message); }
+    private void stop(String message) {
+        driving = lootTest = lurePaused = false;
+        lootStage = 0;
+        status.setText(message);
+    }
 
     private boolean gameVisible() {
         return region != null && target.equals(RecorderService.foregroundPackage) && geometryMatches();
@@ -399,10 +432,13 @@ final class HuntPanel {
         @Override public void run() {
             if (panel == null) return;
             if (dialog == null && touchLayer == null) {
-                if (driving) drive();
-                if (targetingBattle) targetBattle();
-                if (cyclingPoke) cyclePoke();
-                if (attacking) attack();
+                boolean paused = (lootTest || driving && !testing) && processFeatures();
+                if (driving && !paused) drive();
+                if (watchingBattle) observeBattle();
+                if (lootStage == 0 && (!watchingBattle || battleOccupied)) {
+                    if (cyclingPoke) cyclePoke();
+                    if (attacking) attack();
+                }
             }
             main.postDelayed(this, 45);
         }
@@ -411,8 +447,10 @@ final class HuntPanel {
     private void drive() {
         long now = SystemClock.uptimeMillis();
         if (!gameVisible()) { stop("Hunt parada: jogo oculto ou orientação alterada."); return; }
+        if (now < resumeAt) return;
         Frame frame = freshFrame();
         if (frame == null) {
+            unrecognizedSince = 0;
             if (unavailableSince == 0) unavailableSince = now;
             destinationProgress.missing();
             lastTarget = null;
@@ -439,25 +477,36 @@ final class HuntPanel {
         if (found == null || player == null) {
             destinationProgress.missing();
             lastTarget = null;
-            if (now - started >= 45000) stop("Destino " + (index + 1) + ": posição indisponível no minimapa.");
+            if (!testing && player != null && !destinationProgress.tapped()) {
+                if (unrecognizedSince == 0) unrecognizedSince = now;
+                else if (now - unrecognizedSince >= 500) {
+                    skipped++;
+                    advance(false);
+                }
+            } else {
+                unrecognizedSince = 0;
+                if (now - started >= 45000) stop("Destino " + (index + 1) + ": posição indisponível no minimapa.");
+            }
             return;
         }
+        unrecognizedSince = 0;
         int dx = found[0] - player[0], dy = found[1] - player[1];
         destinationProgress.observe(dx, dy);
         if (destinationProgress.arrived()) {
-            advance();
+            advance(true);
             return;
         }
         if (now - started >= 45000) {
             int distance = Math.max(Math.abs(dx), Math.abs(dy));
             if (!testing && destinationProgress.tapped() && distance > 2) {
                 skipped++;
-                advance();
+                advance(false);
             } else stop("Destino " + (index + 1) + ": chegada não confirmada. Diferença de " + distance + " px.");
             return;
         }
         boolean inside = found[0] >= 3 && found[1] >= 3 && found[0] < region.w - 3 && found[1] < region.h - 3;
-        if (inside && Arrays.equals(lastTarget, found) && destinationProgress.canTap(now, dx, dy)
+        if (inside && Arrays.equals(lastTarget, found) && (!testing || !destinationProgress.tapped())
+                && destinationProgress.canTap(now, dx, dy)
                 && tap(region.x + found[0], region.y + found[1])) destinationProgress.sent(now, dx, dy);
         lastTarget = found;
     }
@@ -466,7 +515,7 @@ final class HuntPanel {
         return skipped == 0 ? "" : " · Pulados por diferença de pixels: " + skipped;
     }
 
-    private void advance() {
+    private void advance(boolean arrived) {
         if (testing) {
             stop("Destino alcançado.");
         } else if (index + 1 == points.size() && !repeating) {
@@ -474,17 +523,24 @@ final class HuntPanel {
         } else {
             index = (index + 1) % points.size();
             resetLeg();
+            if (arrived && pauseAtDestination) {
+                resumeAt = started + 4000;
+                started = resumeAt;
+                status.setText("Destino alcançado. Pausa de 4 s.");
+            }
         }
     }
 
     private int[] cachedPlayer, cachedTarget;
 
-    private boolean tap(int x, int y) {
+    private boolean tap(int x, int y) { return gesture(x, y, 42); }
+
+    private boolean gesture(int x, int y, int duration) {
         if (gestureBusy) return false;
         Path path = new Path();
         path.moveTo(x, y);
         GestureDescription gesture = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, 42)).build();
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, duration)).build();
         gestureBusy = service.dispatchGesture(gesture, new AccessibilityService.GestureResultCallback() {
             @Override public void onCompleted(GestureDescription ignored) { gestureBusy = false; }
             @Override public void onCancelled(GestureDescription ignored) { gestureBusy = false; }
@@ -552,7 +608,7 @@ final class HuntPanel {
         }
         if (recording || calibratingBattle) return;
         showDialog(new AlertDialog.Builder(service).setTitle("Poké Bar")
-                .setMessage("Troca em ordem a cada 1 s. Pontos marcados: " + pokeSlots.size())
+                .setMessage("Troca em ordem a cada 2 s. Pontos marcados: " + pokeSlots.size())
                 .setNeutralButton("Calibrar", (d, i) -> main.post(this::calibratePokeBar))
                 .setPositiveButton(cyclingPoke ? "Parar" : "Iniciar", (d, i) -> main.post(this::togglePokeBar))
                 .setNegativeButton("Fechar", null));
@@ -622,7 +678,302 @@ final class HuntPanel {
         Point slot = pokeSlots.get(pokeIndex);
         if (tap(slot.x, slot.y)) {
             pokeIndex = (pokeIndex + 1) % pokeSlots.size();
-            nextPoke = now + 1000;
+            nextPoke = now + 2000;
+        }
+    }
+
+    private void showFeatures() {
+        showDialog(new AlertDialog.Builder(service).setTitle("Lure e Auto Loot")
+                .setItems(new String[]{"Área de busca", "Exemplo de inimigo", "Toque que para a caminhada",
+                        "Lure: " + (lureEnabled ? "ligado" : "desligado"), "Adicionar corpo",
+                        "Calibrar painel e primeiro espaço vazios", "Auto Loot: " + (lootEnabled ? "ligado" : "desligado"),
+                        "Abrir corpo: " + (lootLongPress ? "toque longo" : "toque curto"), "Testar Auto Loot",
+                        "Recolher item: " + (itemLongPress ? "toque longo" : "toque curto")},
+                        (d, i) -> main.post(() -> featureAction(i))));
+    }
+
+    private interface RegionSelection { void selected(Region selection); }
+
+    private void selectRegion(String instruction, RegionSelection selection) {
+        extraStatus.setText(instruction + " Toque no canto superior esquerdo.");
+        pick((x, y) -> {
+            extraStatus.setText("Toque no canto inferior direito.");
+            pick((right, bottom) -> {
+                removePicker();
+                Point size = service.huntDisplay();
+                try {
+                    selection.selected(new Region(x, y, right-x, bottom-y, size.x, size.y));
+                } catch (IllegalArgumentException error) {
+                    extraStatus.setText(error.getMessage());
+                }
+            });
+        });
+    }
+
+    private Frame freshFeature(Frame frame, Region expected) {
+        return frame != null && frame.region == expected &&
+                System.nanoTime() - frame.timestamp < 900_000_000L ? frame : null;
+    }
+
+    private void featureAction(int action) {
+        if (!editable()) return;
+        String game = selectedGame();
+        if (game.isEmpty() || !game.equals(RecorderService.foregroundPackage)) {
+            extraStatus.setText("Abra o jogo e ative a captura.");
+            return;
+        }
+        if (action == 0) {
+            selectRegion("Marque a área ao redor do personagem (até 420 × 420 px).", selected -> {
+                featureRegion = selected;
+                featureGame = game;
+                ScreenCaptureService.sceneFeatureRegion = selected;
+                corpses.clear();
+                collected.clear();
+                previousLootScene = null;
+                failedBody = null;
+                lureTemplate = null;
+                lureEnabled = lootEnabled = false;
+                extraStatus.setText("Área salva. Marque um corpo ou exemplo de inimigo dentro dela.");
+            });
+            return;
+        }
+        if (featureRegion == null || !game.equals(featureGame) || !featureGeometry()) {
+            extraStatus.setText("Calibre a área de busca para o jogo e a orientação atuais.");
+            return;
+        }
+        switch (action) {
+            case 1:
+            case 4:
+                selectRegion(action == 1 ? "Marque um detalhe de um inimigo vivo." : "Marque um detalhe do corpo sem chão.", selected -> {
+                    Frame frame = freshFeature(ScreenCaptureService.sceneFeatureFrame, featureRegion);
+                    int x = selected.x-featureRegion.x, y = selected.y-featureRegion.y;
+                    if (frame == null || x < 0 || y < 0 || x+selected.w > featureRegion.w ||
+                            y+selected.h > featureRegion.h) {
+                        extraStatus.setText("O recorte deve ficar dentro da área de busca com captura ativa.");
+                        return;
+                    }
+                    SceneTemplate sample = new SceneTemplate(frame.pixels, featureRegion.w, x, y, selected.w, selected.h);
+                    if (action == 1) {
+                        lureTemplate = sample;
+                        EditText field = new EditText(service);
+                        field.setInputType(2);
+                        field.setText(String.valueOf(lureCount));
+                        showDialog(new AlertDialog.Builder(service).setTitle("Quantos inimigos para pausar?")
+                                .setView(field).setPositiveButton("Salvar", (d, i) -> {
+                                    try { lureCount = Math.max(1, Math.min(20, Integer.parseInt(field.getText().toString()))); }
+                                    catch (NumberFormatException error) { extraStatus.setText("Use um número de 1 a 20."); }
+                                }).setNegativeButton("Cancelar", null));
+                    } else {
+                        corpses.add(sample);
+                        extraStatus.setText(corpses.size() + " corpo(s) calibrado(s).");
+                    }
+                });
+                break;
+            case 2:
+                extraStatus.setText("Marque um controle do jogo que interrompa a caminhada.");
+                pick((x, y) -> { removePicker(); walkStop = new Point(x, y); extraStatus.setText("Toque de parada salvo."); });
+                break;
+            case 3:
+                if (lureTemplate == null || walkStop == null) {
+                    extraStatus.setText("Calibre o inimigo e o controle que interrompe a caminhada.");
+                } else {
+                    lureEnabled = !lureEnabled;
+                    extraStatus.setText(lureEnabled ? "Lure ligado." : "Lure desligado.");
+                }
+                break;
+            case 5:
+                selectRegion("Com o corpo aberto e vazio, marque só o texto fixo do título.", title -> {
+                    lootHeader = title;
+                    openHeader = emptyLootSlot = null;
+                    ScreenCaptureService.lootHeaderRegion = title;
+                    selectRegion("Marque o primeiro quadradinho vazio.", slot -> {
+                        lootSlot = slot;
+                        ScreenCaptureService.lootSlotRegion = slot;
+                        extraStatus.setText("Marque o X do painel de loot.");
+                        pick((x, y) -> {
+                            removePicker();
+                            lootClose = new Point(x, y);
+                            saveLootSamples(SystemClock.uptimeMillis() + 2000);
+                        });
+                    });
+                });
+                break;
+            case 6:
+            case 8:
+                if (corpses.isEmpty() || openHeader == null || emptyLootSlot == null) {
+                    extraStatus.setText("Adicione um corpo e calibre o painel vazio.");
+                } else if (action == 6) {
+                    if (!lootEnabled && walkStop == null) {
+                        extraStatus.setText("Calibre o controle que interrompe a caminhada para usar com a Hunt.");
+                    } else {
+                        lootEnabled = !lootEnabled;
+                        extraStatus.setText(lootEnabled ? "Auto Loot ligado." : "Auto Loot desligado.");
+                    }
+                } else {
+                    lootTest = true;
+                    nextFeatureScan = 0;
+                    extraStatus.setText("Procurando um corpo calibrado.");
+                }
+                break;
+            case 7:
+                lootLongPress = !lootLongPress;
+                extraStatus.setText(lootLongPress ? "Loot por toque longo." : "Loot por toque curto.");
+                break;
+            case 9:
+                itemLongPress = !itemLongPress;
+                extraStatus.setText(itemLongPress ? "Recolher com toque longo." : "Recolher com toque curto.");
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void saveLootSamples(long deadline) {
+        Frame header = freshFeature(ScreenCaptureService.lootHeaderFrame, lootHeader);
+        Frame slot = freshFeature(ScreenCaptureService.lootSlotFrame, lootSlot);
+        if (header != null && slot != null) {
+            openHeader = header.pixels.clone();
+            emptyLootSlot = slot.pixels.clone();
+            extraStatus.setText("Janela calibrada. Feche o painel antes de testar.");
+        } else if (SystemClock.uptimeMillis() < deadline) {
+            main.postDelayed(() -> saveLootSamples(deadline), 100);
+        } else extraStatus.setText("Captura do painel indisponível.");
+    }
+
+    private boolean featureGeometry() {
+        Point size = service.huntDisplay();
+        return featureRegion != null && size.x == featureRegion.screenW && size.y == featureRegion.screenH;
+    }
+
+    private static boolean resembles(byte[] first, byte[] second, int tolerance) {
+        if (first.length != second.length) return false;
+        int different = 0;
+        for (int i = 0; i < first.length; i++) {
+            if (Math.abs((first[i] & 255) - (second[i] & 255)) >= tolerance) different++;
+        }
+        return different * 100 < first.length * 12;
+    }
+
+    private boolean processFeatures() {
+        if (!lootTest && !lootEnabled && !lureEnabled && lootStage == 0) return false;
+        if (!featureGame.equals(RecorderService.foregroundPackage) || !featureGeometry()) {
+            lootTest = lurePaused = false;
+            lootStage = 0;
+            return false;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (now < nextFeatureScan) return lootStage != 0 || lurePaused || lootTest;
+        nextFeatureScan = now + 180;
+        if (lootStage != 0) return processLootPanel(now);
+        Frame scene = freshFeature(ScreenCaptureService.sceneFeatureFrame, featureRegion);
+        if (scene == null) {
+            if (lootTest) stop("Auto Loot: imagem indisponível.");
+            return lurePaused;
+        }
+        if (scene.timestamp == featureFrameAt && !lootTest) return lurePaused;
+        featureFrameAt = scene.timestamp;
+        if (lureEnabled && !lootTest) {
+            boolean crowded = lureTemplate.locate(scene.pixels, featureRegion.w, featureRegion.h, lureCount).size() >= lureCount;
+            if (crowded && !lurePaused) {
+                if (gestureBusy || !tap(walkStop.x, walkStop.y)) return true;
+                lurePaused = true;
+                extraStatus.setText("Lure: Hunt pausada.");
+            } else if (!crowded && lurePaused) {
+                lurePaused = false;
+                resetLeg();
+                extraStatus.setText("Lure: retomando o destino.");
+            }
+            if (lurePaused) return true;
+        }
+        if (!lootEnabled && !lootTest) return false;
+        Frame header = freshFeature(ScreenCaptureService.lootHeaderFrame, lootHeader);
+        if (header == null || resembles(header.pixels, openHeader, 24)) {
+            if (lootTest) stop("Auto Loot: feche o painel de loot e confira a captura.");
+            return false;
+        }
+        trackLootHistory(scene);
+        List<Point> visible = new ArrayList<>();
+        for (SceneTemplate corpse : corpses) {
+            for (int[] point : corpse.locate(scene.pixels, featureRegion.w, featureRegion.h, 12))
+                visible.add(new Point(featureRegion.x+point[0], featureRegion.y+point[1]));
+        }
+        collected.removeIf(point -> visible.stream().noneMatch(candidate -> nearby(point, candidate)));
+        for (Point point : visible) {
+            if ((failedBody != null && now < retryBodyAt && nearby(failedBody, point))
+                    || collected.stream().anyMatch(done -> nearby(done, point))) continue;
+            if (gestureBusy) return true;
+            if (driving && destinationProgress.tapped() && walkStop != null) {
+                if (!tap(walkStop.x, walkStop.y)) return true;
+                resetLeg();
+                nextFeatureScan = now + 250;
+                return true;
+            }
+            if (gesture(point.x, point.y, lootLongPress ? 550 : 42)) {
+                pendingBody = point;
+                lootStage = 1;
+                lootDeadline = now + 2800;
+                emptyLootFrames = 0;
+                extraStatus.setText("Auto Loot: tentando abrir o corpo.");
+                return true;
+            }
+        }
+        if (lootTest) stop("Auto Loot: nenhum corpo novo encontrado na área.");
+        return false;
+    }
+
+    private void trackLootHistory(Frame frame) {
+        int width = featureRegion.w / 3, height = featureRegion.h / 3;
+        if (width < 32 || height < 32) return;
+        byte[] current = new byte[width * height];
+        for (int y = 0; y < height; y++) for (int x = 0; x < width; x++)
+            current[y*width+x] = frame.pixels[(y*featureRegion.w+x)*3];
+        if (previousLootScene != null && !collected.isEmpty() && !Arrays.equals(previousLootScene, current)) {
+            BlockMotionEstimator.Estimate offset = BlockMotionEstimator.estimate(
+                    previousLootScene, current, width, height, 6, 8);
+            if (offset.valid) for (Point point : collected) point.offset(3*offset.dx, 3*offset.dy);
+        }
+        previousLootScene = current;
+    }
+
+    private static boolean nearby(Point first, Point second) {
+        return Math.abs(first.x-second.x) <= 9 && Math.abs(first.y-second.y) <= 9;
+    }
+
+    private boolean processLootPanel(long now) {
+        Frame header = freshFeature(ScreenCaptureService.lootHeaderFrame, lootHeader);
+        boolean opened = header != null && resembles(header.pixels, openHeader, 24);
+        if (now >= lootDeadline || (lootStage == 2 && !opened)) {
+            failedBody = pendingBody;
+            retryBodyAt = now + 5000;
+            finishLoot("Auto Loot: painel não confirmado ou tempo esgotado.");
+            return false;
+        }
+        if (!opened) return true;
+        if (lootStage == 1) {
+            lootStage = 2;
+            lootDeadline = now + 10000;
+            extraStatus.setText("Auto Loot: recolhendo pelo primeiro espaço.");
+        }
+        Frame slot = freshFeature(ScreenCaptureService.lootSlotFrame, lootSlot);
+        if (slot == null || gestureBusy) return true;
+        if (resembles(slot.pixels, emptyLootSlot, 28)) {
+            if (++emptyLootFrames >= 2 && tap(lootClose.x, lootClose.y)) {
+                collected.add(pendingBody);
+                finishLoot("Auto Loot: corpo recolhido.");
+            }
+        } else {
+            emptyLootFrames = 0;
+            gesture(lootSlot.x+lootSlot.w/2, lootSlot.y+lootSlot.h/2, itemLongPress ? 550 : 42);
+        }
+        return true;
+    }
+
+    private void finishLoot(String message) {
+        lootStage = 0;
+        if (lootTest) stop(message);
+        else {
+            extraStatus.setText(message);
+            resetLeg();
         }
     }
 
@@ -635,9 +986,9 @@ final class HuntPanel {
             return;
         }
         showDialog(new AlertDialog.Builder(service).setTitle("Battle")
-                .setMessage("Marca o segundo Pokémon quando ele aparece na lista.")
+                .setMessage("Com o Battle vazio, selecione da segunda linha para baixo. O sensor libera a Poké Bar e os ataques.")
                 .setNeutralButton("Calibrar", (d, i) -> main.post(this::calibrateBattle))
-                .setPositiveButton(targetingBattle ? "Parar" : "Iniciar", (d, i) -> main.post(this::toggleBattle))
+                .setPositiveButton(watchingBattle ? "Parar" : "Iniciar", (d, i) -> main.post(this::toggleBattle))
                 .setNegativeButton("Fechar", null));
     }
 
@@ -646,9 +997,9 @@ final class HuntPanel {
         String game = selectedGame();
         if (game.isEmpty()) { extraStatus.setText("Abra o jogo e ative a captura."); return; }
         calibratingBattle = true;
-        extraStatus.setText("Com a 2ª linha vazia, toque no canto superior esquerdo da área do ícone.");
+        extraStatus.setText("Com o Battle vazio, toque no canto superior esquerdo da segunda linha.");
         pick((left, top) -> {
-            extraStatus.setText("Toque no canto inferior direito da área do ícone da 2ª linha.");
+            extraStatus.setText("Toque no canto inferior direito da área que deseja observar.");
             pick((right, bottom) -> {
                 removePicker();
                 Point screen = service.huntDisplay();
@@ -656,7 +1007,7 @@ final class HuntPanel {
                     battleRegion = new Region(left, top, right-left, bottom-top, screen.x, screen.y);
                 } catch (IllegalArgumentException error) {
                     calibratingBattle = false;
-                    extraStatus.setText("Área inválida. Marque os dois cantos só da segunda linha.");
+                    extraStatus.setText("Área inválida. Marque uma área da segunda linha para baixo.");
                     return;
                 }
                 battleSlot = null;
@@ -671,7 +1022,7 @@ final class HuntPanel {
         if (!calibratingBattle || panel == null) return;
         Frame frame = ScreenCaptureService.battleFrame;
         if (frame != null && frame.region == battleRegion && System.nanoTime() - frame.timestamp < 900_000_000L) {
-            battleSlot = new BattleSlot(frame.pixels);
+            battleSlot = new BattleSlot(frame.pixels, battleRegion.w);
             calibratingBattle = false;
             extraStatus.setText("Battle calibrado. Abra a aba para iniciar.");
         } else if (SystemClock.uptimeMillis() >= deadline) {
@@ -681,36 +1032,38 @@ final class HuntPanel {
     }
 
     private void toggleBattle() {
-        if (targetingBattle) { targetingBattle = false; extraStatus.setText("Battle parado."); return; }
+        if (watchingBattle) { watchingBattle = false; extraStatus.setText("Battle parado."); return; }
         if (battleSlot == null || !battleGame.equals(selectedGame())) {
             extraStatus.setText("Calibre o segundo espaço vazio antes de iniciar.");
             return;
         }
         battleSlot.missing();
         battleFrameAt = 0;
-        targetingBattle = true;
-        extraStatus.setText("Battle observando a segunda linha.");
+        battleOccupied = false;
+        watchingBattle = true;
+        extraStatus.setText("Battle ativo: aguardando um alvo da segunda linha para baixo.");
     }
 
-    private void targetBattle() {
+    private void observeBattle() {
         Point size = service.huntDisplay();
         if (!battleGame.equals(RecorderService.foregroundPackage) ||
                 size.x != battleRegion.screenW || size.y != battleRegion.screenH) {
-            targetingBattle = false;
-            extraStatus.setText("Battle parado: jogo oculto ou orientação alterada.");
+            battleOccupied = false;
+            battleSlot.missing();
+            extraStatus.setText("Battle em espera: jogo oculto ou orientação alterada.");
             return;
         }
         Frame frame = ScreenCaptureService.battleFrame;
         if (frame == null || frame.region != battleRegion || System.nanoTime() - frame.timestamp > 900_000_000L) {
             battleSlot.missing();
+            battleOccupied = false;
             return;
         }
         if (frame.timestamp != battleFrameAt) {
             battleFrameAt = frame.timestamp;
             battleSlot.observe(frame.pixels);
         }
-        if (battleSlot.shouldTarget() && tap(battleRegion.x + battleRegion.w / 2, battleRegion.y + battleRegion.h / 2))
-            battleSlot.targeted();
+        battleOccupied = battleSlot.occupied();
     }
 
     private void list() {
@@ -823,8 +1176,10 @@ final class HuntPanel {
 
     void close() {
         if (panel == null) return;
-        driving = attacking = recording = cyclingPoke = targetingBattle = calibratingBattle = false;
+        driving = attacking = recording = cyclingPoke = watchingBattle = calibratingBattle = false;
         pokeDraft = null;
+        lootTest = lurePaused = false;
+        lootStage = 0;
         loadPokeBar();
         main.removeCallbacksAndMessages(null);
         if (dialog != null) dialog.dismiss();
@@ -832,5 +1187,7 @@ final class HuntPanel {
         window.removeViewImmediate(panel); panel = null;
         ScreenCaptureService.huntRegion = null; ScreenCaptureService.huntFrame = null;
         ScreenCaptureService.battleRegion = null; ScreenCaptureService.battleFrame = null;
+        ScreenCaptureService.sceneFeatureRegion = ScreenCaptureService.lootHeaderRegion = ScreenCaptureService.lootSlotRegion = null;
+        ScreenCaptureService.sceneFeatureFrame = ScreenCaptureService.lootHeaderFrame = ScreenCaptureService.lootSlotFrame = null;
     }
 }

@@ -1,32 +1,43 @@
 package com.bielhazzard.mobile.nav;
 
-/** Confirms occupancy of a user-selected battle row against its empty appearance. */
+/** Confirms that a local part of the calibrated empty Battle area changed. */
 public final class BattleSlot {
     private final byte[] empty;
-    private int frames, emptyFrames;
-    private boolean targeted;
+    private final int width;
+    private int changedFrames, emptyFrames;
+    private boolean occupied;
 
-    public BattleSlot(byte[] empty) { this.empty = empty.clone(); }
+    public BattleSlot(byte[] empty, int width) {
+        this.empty = empty.clone();
+        this.width = width;
+    }
 
     public void observe(byte[] frame) {
-        int changed = 0, samples = 0, brightest = 0;
-        for (int i = 0; i < empty.length; i += 3) {
-            int value = frame[i] & 255;
-            brightest = Math.max(brightest, value);
-            if (Math.abs(value - (empty[i] & 255)) >= 26) changed++;
-            samples++;
+        if (frame.length != empty.length) { missing(); return; }
+        boolean lit = false;
+        for (byte pixel : frame) if ((pixel & 255) > 5) { lit = true; break; }
+        if (!lit) { missing(); return; }
+        boolean changed = false;
+        int height = frame.length / width;
+        for (int y = 0; y + 8 <= height && !changed; y += 4) {
+            for (int x = 0; x + 8 <= width && !changed; x += 4) {
+                int count = 0;
+                for (int row = 0; row < 8; row++) for (int col = 0; col < 8; col++) {
+                    int i = (y + row) * width + x + col;
+                    if (Math.abs((frame[i] & 255) - (empty[i] & 255)) >= 26) count++;
+                }
+                changed = count >= 29;
+            }
         }
-        if (brightest <= 5) { missing(); return; }
-        if (changed * 100 >= samples * 12) {
-            frames = Math.min(3, frames + 1);
+        if (changed) {
             emptyFrames = 0;
+            if (++changedFrames >= 2) occupied = true;
         } else {
-            frames = 0;
-            if (++emptyFrames >= 2) targeted = false;
+            changedFrames = 0;
+            if (++emptyFrames >= 2) occupied = false;
         }
     }
 
-    public void missing() { frames = 0; emptyFrames = 0; }
-    public boolean shouldTarget() { return frames >= 3 && !targeted; }
-    public void targeted() { targeted = true; }
+    public void missing() { changedFrames = emptyFrames = 0; occupied = false; }
+    public boolean occupied() { return occupied; }
 }
