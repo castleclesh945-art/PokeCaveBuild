@@ -1,4 +1,4 @@
-"""Collect visible loot at Hunt stops using calibrated screen regions."""
+"""Collect visible loot during the Hunt using calibrated screen regions."""
 import cv2
 import numpy as np
 
@@ -14,72 +14,69 @@ def slots_in_row(rect, count):
     return [(left, y, right-left, h) for left, right in zip(edges, edges[1:])]
 
 
-def collect_loot(read, click, cancel, config):
-    area, bodies, header, header_sample, slots, empty_slot, close = config
-    attempted = []
+def find_body(frame, area, bodies, excluded=None):
+    scene = crop(frame, area)
+    matches = []
+    for body in bodies:
+        scores = cv2.matchTemplate(scene, body, cv2.TM_CCOEFF_NORMED)
+        if excluded is not None:
+            x = excluded[0] - area[0] - body.shape[1]//2
+            y = excluded[1] - area[1] - body.shape[0]//2
+            scores[max(0, y-8):max(0, y+9), max(0, x-8):max(0, x+9)] = -1
+        _, confidence, _, (x, y) = cv2.minMaxLoc(scores)
+        if confidence >= .83:
+            matches.append((confidence, (area[0]+x+body.shape[1]//2, area[1]+y+body.shape[0]//2)))
+    return max(matches)[1] if matches else None
 
-    def open_panel(frame):
-        return frame is not None and cv2.matchTemplate(
-            crop(frame, header), header_sample, cv2.TM_CCOEFF_NORMED
-        )[0, 0] >= .85
 
-    def wait_for(predicate):
-        for _ in range(10):
-            if cancel.wait(.1):
-                return None
-            frame = read()
-            if frame is not None and predicate(frame):
-                return frame
-        return None
+def loot_panel_open(frame, header, sample):
+    return frame is not None and cv2.matchTemplate(
+        crop(frame, header), sample, cv2.TM_CCOEFF_NORMED
+    )[0, 0] >= .85
 
-    def occupied(frame):
-        found = []
-        for x, y, w, h in slots:
-            slot = crop(frame, (x, y, w, h))
-            sample = cv2.resize(slot, (empty_slot.shape[1], empty_slot.shape[0]))
-            if np.mean(cv2.absdiff(sample, empty_slot) >= 28) >= .12:
-                found.append((x, y, w, h))
-        return found
 
-    for _ in range(5):
-        if cancel.is_set():
-            return
+def collect_loot(read, click, cancel, config, body):
+    _, _, header, header_sample, slots, empty_slot, close = config
+    first = slots[0]
+    x, y, w, h = first
+    point = x+w//2, y+h//2
+
+    def panel_open(frame):
+        return loot_panel_open(frame, header, header_sample)
+
+    if cancel.is_set() or not click(body, True):
+        return "clique cancelado"
+    for _ in range(12):
+        if cancel.wait(.1):
+            return "coleta cancelada"
         frame = read()
-        if frame is None or open_panel(frame):
-            return
-        scene = crop(frame, area)
-        matches = []
-        for body in bodies:
-            scores = cv2.matchTemplate(scene, body, cv2.TM_CCOEFF_NORMED)
-            for x, y in attempted:
-                bx = x - area[0] - body.shape[1]//2
-                by = y - area[1] - body.shape[0]//2
-                scores[max(0, by-8):max(0, by+9), max(0, bx-8):max(0, bx+9)] = -1
-            _, confidence, _, (x, y) = cv2.minMaxLoc(scores)
-            if confidence >= .83:
-                matches.append((confidence, (area[0]+x+body.shape[1]//2, area[1]+y+body.shape[0]//2)))
-        if not matches:
-            return
-        _, point = max(matches)
-        attempted.append(point)
-        if not click(point, True):
-            return
-        frame = wait_for(open_panel)
-        if frame is None:
-            continue
-        for _ in slots:
-            items = occupied(frame)
-            if not items:
-                break
-            x, y, w, h = items[0]
-            if not click((x+w//2, y+h//2), True):
-                break
-            before = crop(frame, (x, y, w, h))
-            frame = wait_for(lambda image: open_panel(image) and
-                             np.mean(cv2.absdiff(crop(image, (x, y, w, h)), before) >= 20) >= .08)
-            if frame is None:
-                break
+        if panel_open(frame):
+            break
+    else:
+        return "o painel do corpo não abriu"
+
+    empty_reads = 0
+    result = "tempo limite de coleta"
+    for _ in range(60):
+        if not panel_open(frame):
+            result = "painel indisponível"
+            if frame is not None:
+                return result
+        else:
+            slot = cv2.resize(crop(frame, first), empty_slot.shape[::-1])
+            if np.mean(cv2.absdiff(slot, empty_slot) >= 28) < .12:
+                empty_reads += 1
+                if empty_reads >= 2:
+                    result = "loot recolhido"
+                    break
+            else:
+                empty_reads = 0
+                if not click(point, True):
+                    return "coleta cancelada"
+        if cancel.wait(.16):
+            return "coleta cancelada"
         frame = read()
-        if frame is None or (open_panel(frame) and
-                             (not click(close, False) or wait_for(lambda image: not open_panel(image)) is None)):
-            return
+    if panel_open(frame):
+        click(close, False)
+        cancel.wait(.16)
+    return result

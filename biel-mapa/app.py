@@ -15,7 +15,7 @@ from pynput import keyboard, mouse
 
 from attacks import repeat_attacks
 from poke_tools import BattlePresence, LureGate, SceneLure, cycle_pokemon
-from loot import collect_loot, crop, slots_in_row
+from loot import collect_loot, crop, find_body, loot_panel_open, slots_in_row
 from hunt import load_hunt, save_hunt
 from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker
 from window_capture import WindowMinimap, click_minimap, send_key
@@ -677,7 +677,7 @@ class App:
             self.commands.put(("extra_done", mode, result))
 
     def navigate(self, patches, point, pointer, background_capture=None, lure=None, scan_for_visible=False,
-                 *, retry_click=True):
+                 *, retry_click=True, loot=None):
         if background_capture is not None:
             x, y, _, _ = self.roi
 
@@ -689,7 +689,7 @@ class App:
             follow_destination(
                 background_capture.read, background_click, self.cancel, patches, point, self.marker,
                 marker_image=self.marker_image, lure=lure, scan_for_visible=scan_for_visible,
-                retry_click=retry_click,
+                retry_click=retry_click, loot=loot,
                 on_capture_wait=lambda: self.commands.put(
                     ("progress", "Minimapa indisponível. Deixe-o visível para retomar o mesmo destino.")
                 ),
@@ -710,7 +710,7 @@ class App:
 
         follow_destination(lambda: self.capture(self.roi), click, self.cancel,
                            patches, point, self.marker, marker_image=self.marker_image, lure=lure,
-                           scan_for_visible=scan_for_visible, retry_click=retry_click)
+                           scan_for_visible=scan_for_visible, retry_click=retry_click, loot=loot)
 
     def destination_indices(self):
         return [index for index, action in enumerate(self.actions) if action[0] == "map"]
@@ -777,7 +777,9 @@ class App:
             if not self.loot_bodies or not self.loot_panel or self.loot_bodies[0] != key or self.loot_panel[0] != key:
                 self.root.deiconify()
                 raise ValueError("Calibre um corpo e a janela de loot para o tamanho atual.")
-            loot_config = key, (*self.loot_bodies[1:], *self.loot_panel[1])
+            key_name = self.lure_key.get()
+            stop_vk = 27 if key_name == "Esc" else 32 if key_name == "Espaço" else 111 + int(key_name[1:])
+            loot_config = key, (*self.loot_bodies[1:], *self.loot_panel[1]), stop_vk
         self.cancel.clear()
         self.worker = threading.Thread(
             target=self.replay,
@@ -803,8 +805,9 @@ class App:
         skipped_destinations = 0
         status = f"Destino {test_number} alcançado." if test_number is not None else "Rota concluída."
         background_capture = lure_source = lure = None
+        loot = None
         if loot_config is not None:
-            (loot_target, loot_size), loot_options = loot_config
+            (loot_target, loot_size), loot_options, loot_stop_vk = loot_config
             loot_source = WindowMinimap(loot_target, (0, 0, *loot_size), loot_size, require_contrast=False)
 
             def loot_click(point, right):
@@ -821,6 +824,46 @@ class App:
                         return False
                     pointer.click(mouse.Button.right if right else mouse.Button.left)
                 return True
+
+            area, bodies, header, header_sample, *_ = loot_options
+            next_scan = ignore_until = 0.0
+            last_body = None
+
+            def loot(moving):
+                nonlocal next_scan, ignore_until, last_body
+                now = time.monotonic()
+                if now < next_scan or self.cancel.is_set():
+                    return False
+                next_scan = now + .25
+                frame = loot_source.read()
+                if frame is None or loot_panel_open(frame, header, header_sample):
+                    return False
+                excluded = last_body if now < ignore_until else None
+                body = find_body(frame, area, bodies, excluded)
+                if body is None:
+                    return False
+                self.looting.set()
+                self.commands.put(("progress", "Auto Loot: corpo encontrado. Pausando a Hunt."))
+                try:
+                    with self.click_lock:
+                        if moving:
+                            replay_key(loot_stop_vk, True)
+                            replay_key(loot_stop_vk, False)
+                        if self.cancel.wait(.18):
+                            return moving
+                        frame = loot_source.read()
+                        if frame is not None and not loot_panel_open(frame, header, header_sample):
+                            current_body = find_body(frame, area, bodies, excluded)
+                            if current_body is not None:
+                                body = current_body
+                                result = collect_loot(loot_source.read, loot_click, self.cancel, loot_options, body)
+                                self.commands.put(("progress", f"Auto Loot: {result}. Retomando o destino."))
+                finally:
+                    self.looting.clear()
+                    last_body = body
+                    ignore_until = time.monotonic() + 5
+                    next_scan = time.monotonic() + .8
+                return moving
 
         try:
             if background and total_destinations:
@@ -864,7 +907,7 @@ class App:
                         self.commands.put(("progress", progress))
                         try:
                             self.navigate(arg, value, pointer, background_capture, lure,
-                                          scan_for_visible=test_number is None, retry_click=test_number is None)
+                                          scan_for_visible=test_number is None, retry_click=test_number is None, loot=loot)
                         except DestinationNotVisible as error:
                             unavailable_in_lap += 1
                             self.commands.put(("progress", f"{progress}: {error} Procurando o próximo."))
@@ -876,13 +919,6 @@ class App:
                         except RuntimeError as error:
                             raise RuntimeError(f"{progress}: {error}") from error
                         else:
-                            if loot_config is not None and not self.cancel.is_set():
-                                self.looting.set()
-                                try:
-                                    with self.click_lock:
-                                        collect_loot(loot_source.read, loot_click, self.cancel, loot_options)
-                                finally:
-                                    self.looting.clear()
                             has_next = destination_number < total_destinations or looping
                             if pause_at_destination and test_number is None and has_next and not self.cancel.is_set():
                                 self.commands.put(("progress", f"{progress} alcançado. Pausa de 4 s."))
