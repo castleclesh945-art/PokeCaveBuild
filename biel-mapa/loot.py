@@ -18,14 +18,22 @@ def find_body(frame, area, bodies, excluded=None):
     scene = crop(frame, area)
     matches = []
     for body in bodies:
-        scores = cv2.matchTemplate(scene, body, cv2.TM_CCOEFF_NORMED)
-        if excluded is not None:
-            x = excluded[0] - area[0] - body.shape[1]//2
-            y = excluded[1] - area[1] - body.shape[0]//2
-            scores[max(0, y-8):max(0, y+9), max(0, x-8):max(0, x+9)] = -1
-        _, confidence, _, (x, y) = cv2.minMaxLoc(scores)
-        if confidence >= .83:
-            matches.append((confidence, (area[0]+x+body.shape[1]//2, area[1]+y+body.shape[0]//2)))
+        height, width = body.shape
+        # Match the interior as well: the outer pixels often contain terrain.
+        trim_x, trim_y = width // 5, height // 5
+        interior = body[trim_y:height-trim_y, trim_x:width-trim_x]
+        for sample, threshold in ((body, .81), (interior, .88)):
+            if min(sample.shape) < 8 or sample.std() < 8:
+                continue
+            middle_x, middle_y = sample.shape[1] // 2, sample.shape[0] // 2
+            scores = cv2.matchTemplate(scene, sample, cv2.TM_CCOEFF_NORMED)
+            if excluded is not None:
+                x = excluded[0] - area[0] - middle_x
+                y = excluded[1] - area[1] - middle_y
+                scores[max(0, y-8):max(0, y+9), max(0, x-8):max(0, x+9)] = -1
+            _, confidence, _, (x, y) = cv2.minMaxLoc(scores)
+            if confidence >= threshold:
+                matches.append((confidence, (area[0]+x+middle_x, area[1]+y+middle_y)))
     return max(matches)[1] if matches else None
 
 

@@ -825,22 +825,39 @@ class App:
                     pointer.click(mouse.Button.right if right else mouse.Button.left)
                 return True
 
+            def read_loot():
+                if not background and self.foreground():
+                    try:
+                        frame = self.capture()
+                    except RuntimeError:
+                        return None
+                    return frame if frame.shape[::-1] == loot_size else None
+                return loot_source.read() if background else None
+
             area, bodies, header, header_sample, *_ = loot_options
-            next_scan = ignore_until = 0.0
+            next_scan = ignore_until = next_status = 0.0
             last_body = None
 
             def loot(moving):
-                nonlocal next_scan, ignore_until, last_body
+                nonlocal next_scan, ignore_until, next_status, last_body
                 now = time.monotonic()
                 if now < next_scan or self.cancel.is_set():
                     return False
                 next_scan = now + .25
-                frame = loot_source.read()
-                if frame is None or loot_panel_open(frame, header, header_sample):
+                frame = read_loot()
+                if frame is None:
+                    if now >= next_status:
+                        self.commands.put(("progress", "Auto Loot: imagem do jogo indisponível."))
+                        next_status = now + 3
+                    return False
+                if loot_panel_open(frame, header, header_sample):
                     return False
                 excluded = last_body if now < ignore_until else None
                 body = find_body(frame, area, bodies, excluded)
                 if body is None:
+                    if now >= next_status:
+                        self.commands.put(("progress", "Auto Loot: procurando corpos na área calibrada."))
+                        next_status = now + 3
                     return False
                 self.looting.set()
                 self.commands.put(("progress", "Auto Loot: corpo encontrado. Pausando a Hunt."))
@@ -851,12 +868,12 @@ class App:
                             replay_key(loot_stop_vk, False)
                         if self.cancel.wait(.18):
                             return moving
-                        frame = loot_source.read()
+                        frame = read_loot()
                         if frame is not None and not loot_panel_open(frame, header, header_sample):
                             current_body = find_body(frame, area, bodies, excluded)
                             if current_body is not None:
                                 body = current_body
-                                result = collect_loot(loot_source.read, loot_click, self.cancel, loot_options, body)
+                                result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
                                 self.commands.put(("progress", f"Auto Loot: {result}. Retomando o destino."))
                 finally:
                     self.looting.clear()
