@@ -98,7 +98,7 @@ def check_visible(frame, patches, point, marker, marker_image):
 
 
 def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None,
-                       on_capture_wait=None, lure=None, scan_for_visible=False):
+                       on_capture_wait=None, lure=None, scan_for_visible=False, initial_frame=None):
     started = time.monotonic()
     deadline = started + timeout
     absolute_deadline = started + 2 * timeout
@@ -130,7 +130,8 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
             now += pause
         if now >= deadline:
             break
-        frame = capture()
+        frame = initial_frame if initial_frame is not None else capture()
+        initial_frame = None
         if frame is None:
             now = time.monotonic()
             if blank_since is None:

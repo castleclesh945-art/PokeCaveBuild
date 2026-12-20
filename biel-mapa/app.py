@@ -594,8 +594,8 @@ class App:
                 self.commands.put(("extra_done", mode, result))
 
     def navigate(self, patches, point, pointer, background_capture=None, lure=None, scan_for_visible=False, scan_capture=None):
-        if scan_for_visible and scan_capture is not None:
-            check_visible(scan_capture(), patches, point, self.marker, self.marker_image)
+        initial_frame = scan_capture() if scan_for_visible and scan_capture is not None else None
+        check_visible(initial_frame, patches, point, self.marker, self.marker_image)
         if background_capture is not None:
             x, y, _, _ = self.roi
 
@@ -610,6 +610,7 @@ class App:
             follow_destination(
                 read_map, background_click, self.cancel, patches, point, self.marker,
                 marker_image=self.marker_image, lure=lure, scan_for_visible=scan_for_visible,
+                initial_frame=initial_frame,
                 on_capture_wait=lambda: self.commands.put(
                     ("progress", "Sem imagem do minimapa. Deixe o OTP visível para continuar a busca.")
                 ),
@@ -630,20 +631,20 @@ class App:
 
         follow_destination(lambda: self.capture(self.roi), click, self.cancel,
                            patches, point, self.marker, marker_image=self.marker_image, lure=lure,
-                           scan_for_visible=scan_for_visible)
+                           scan_for_visible=scan_for_visible, initial_frame=initial_frame)
 
     def read_route_map(self, source):
         if source is None:
             return self.capture(self.roi)
-        frame = source.read()
-        if frame is not None or not self.foreground():
-            return frame
-        try:
-            return self.capture(self.roi)
-        except RuntimeError:
-            if self.foreground():
-                raise
-            return None
+        if self.foreground():
+            try:
+                frame = self.capture(self.roi)
+            except RuntimeError:
+                if self.foreground():
+                    raise
+            else:
+                return frame if frame.std() >= 5 else None
+        return source.read()
 
     def destination_indices(self):
         return [index for index, action in enumerate(self.actions) if action[0] == "map"]
@@ -772,6 +773,7 @@ class App:
                 if self.cancel.is_set():
                     break
                 destination_number = 0
+                hidden_at_start = hidden_destinations
                 for kind, arg, value in lap:
                     if self.cancel.is_set():
                         break
@@ -828,6 +830,9 @@ class App:
                 for button in buttons:
                     pointer.release(button)
                 buttons.clear()
+                if looping and total_destinations and hidden_destinations - hidden_at_start == total_destinations:
+                    if self.cancel.wait(.35):
+                        break
             if skipped_destinations:
                 status += f" Destinos pulados por diferença de pixels: {skipped_destinations}."
             if hidden_destinations:
