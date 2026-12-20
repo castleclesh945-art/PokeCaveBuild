@@ -14,7 +14,7 @@ from PIL import ImageGrab
 from pynput import keyboard, mouse
 
 from attacks import repeat_attacks
-from poke_tools import LureGate, SceneLure, cycle_pokemon
+from poke_tools import BattlePresence, LureGate, SceneLure, cycle_pokemon
 from hunt import load_hunt, save_hunt
 from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker
 from window_capture import WindowMinimap, click_minimap, send_key
@@ -35,6 +35,8 @@ class App:
         self.attack_actions = []
         self.attack_cancel = threading.Event()
         self.attack_worker = None
+        self.battle_config = None
+        self.battle_presence = None
         self.poke_config = None
         self.lure_config = None
         self.extra_workers = {}
@@ -105,6 +107,11 @@ class App:
                    command=lambda: self.run_command(self.configure_poke)).pack(side="left")
         ttk.Button(poke_options, text="Iniciar/parar Poké Bar",
                    command=lambda: self.run_command(self.toggle_extra)).pack(side="left")
+        self.use_battle = tk.BooleanVar(value=False)
+        ttk.Checkbutton(frame, text="Poké Bar e ataques só com alvo no Battle",
+                        variable=self.use_battle).pack(anchor="w")
+        ttk.Button(frame, text="Calibrar Battle vazio",
+                   command=lambda: self.run_command(self.configure_battle)).pack(anchor="w")
         lure_options = ttk.Frame(frame)
         lure_options.pack(fill="x", pady=2)
         ttk.Checkbutton(lure_options, text="Lure", variable=self.use_lure).pack(side="left")
@@ -376,6 +383,36 @@ class App:
                 self.attack_actions.append(("input", now-self.last_event, data))
                 self.last_event = now
 
+    def configure_battle(self):
+        if self.worker or self.attack_worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de calibrar.")
+        self.select()
+        self.busy = True
+        try:
+            self.focus()
+            frame = self.capture()
+            title = "Battle vazio: selecione da segunda linha para baixo e pressione Enter"
+            x, y, w, h = map(int, cv2.selectROI(title, frame, False, False))
+            if min(w, h) < 8:
+                return
+            size = frame.shape[::-1]
+            source = WindowMinimap(self.target, (x, y, w, h), size, require_contrast=False)
+            self.battle_config = self.target, size
+            self.battle_presence = BattlePresence(source.read, frame[y:y+h, x:x+w].copy())
+            self.use_battle.set(True)
+            self.extra_status.set("Battle calibrado. Inicie a Poké Bar e os ataques para aguardar alvos.")
+        finally:
+            cv2.destroyAllWindows()
+            self.busy = False
+            self.root.deiconify()
+
+    def battle_gate(self):
+        if not self.use_battle.get():
+            return None
+        if self.battle_config != (self.target, self.client_bounds()[2:]):
+            raise ValueError("Calibre o Battle vazio para a janela e o tamanho atuais.")
+        return self.battle_presence
+
     def toggle_attacks(self):
         if self.attack_worker:
             self.attack_cancel.set()
@@ -388,14 +425,15 @@ class App:
         background = self.background_route.get()
         if not background:
             self.focus()
+        battle = self.battle_gate()
         self.attack_cancel.clear()
         self.attack_worker = threading.Thread(
-            target=self.play_attacks, args=(tuple(self.attack_actions), self.target, background), daemon=True
+            target=self.play_attacks, args=(tuple(self.attack_actions), self.target, background, battle), daemon=True
         )
         self.attack_status.set("Ataques rodando. F6 para parar.")
         self.attack_worker.start()
 
-    def play_attacks(self, actions, target, background):
+    def play_attacks(self, actions, target, background, battle):
         status = "Ataques parados."
         try:
             kb = keyboard.Controller()
@@ -403,7 +441,7 @@ class App:
             def ready():
                 if not win32gui.IsWindow(target):
                     raise RuntimeError("A janela do OTP foi fechada.")
-                return background or self.foreground()
+                return (background or self.foreground()) and (battle is None or battle.ready())
 
             def send(vk, pressed):
                 if background or not self.foreground():
@@ -522,20 +560,23 @@ class App:
         background = self.background_route.get()
         if not background:
             self.focus()
+        battle = self.battle_gate()
         stop.clear()
         worker = threading.Thread(target=self.play_extra,
-                                  args=(mode, config, stop, background), daemon=True)
+                                  args=(mode, config, stop, background, battle), daemon=True)
         self.extra_workers[mode] = worker
         self.extra_status.set(f"{mode} em execução.")
         worker.start()
 
-    def play_extra(self, mode, config, stop, background):
+    def play_extra(self, mode, config, stop, background, battle):
         target, size, points = config
         result = f"{mode} parado."
         try:
             pointer = mouse.Controller()
 
             def click(point):
+                if battle is not None and not battle.ready():
+                    return False
                 with self.click_lock:
                     if stop.is_set():
                         return False

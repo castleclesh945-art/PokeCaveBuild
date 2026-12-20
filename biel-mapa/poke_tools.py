@@ -1,5 +1,6 @@
 """Visual detection for the second Battle row and ordered Poké Bar clicks."""
 from itertools import cycle
+from threading import Lock
 import time
 
 import cv2
@@ -16,6 +17,41 @@ def cycle_pokemon(points, stop, click):
                 return
         if stop.wait(2.0):
             return
+
+
+class BattlePresence:
+    """Share an empty-panel comparison between the two combat workers."""
+
+    def __init__(self, capture, empty):
+        self.capture = capture
+        self.empty = empty
+        self.lock = Lock()
+        self.next_read = 0
+        self.streak = 0
+        self.active = False
+
+    def ready(self):
+        with self.lock:
+            if time.monotonic() < self.next_read:
+                return self.active
+            frame = self.capture()
+            self.next_read = time.monotonic() + .09
+            if frame is None or frame.shape != self.empty.shape:
+                self.streak = 0
+                self.active = False
+                return False
+
+            changed = (cv2.absdiff(frame, self.empty) >= 26).astype(np.float32)
+            density = cv2.boxFilter(changed, -1, (8, 8))
+            occupied = density.max() >= .45
+            if occupied == self.active:
+                self.streak = 0
+            else:
+                self.streak += 1
+                if self.streak >= 2:
+                    self.active = occupied
+                    self.streak = 0
+            return self.active
 
 
 class BattleSlot:
