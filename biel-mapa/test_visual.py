@@ -319,6 +319,18 @@ class VisualTest(unittest.TestCase):
                            landmarks(current, self.marker), visible, self.marker, scan_for_visible=True)
         click.assert_called_once_with(visible)
 
+    def test_stall_reuses_the_last_frame_for_recovery_after_at_most_two_clicks(self):
+        frame = self.crop(35, 40)
+        point = (76, 104)
+        click, cancel = Mock(), Mock()
+        cancel.is_set.return_value = False
+        with patch("visual.time.monotonic", side_effect=[0, 0, .1, .95, 1.1, 1.9]):
+            with self.assertRaises(DestinationNotVisible) as error:
+                follow_destination(lambda: frame, click, cancel, landmarks(frame, self.marker),
+                                   point, self.marker, scan_for_visible=True)
+        self.assertIs(error.exception.frame, frame)
+        self.assertEqual([call.args[0] for call in click.call_args_list], [point, point])
+
     def test_unrelated_map_never_returns_target(self):
         patches = landmarks(self.crop(0, 0), self.marker)
         self.assertIsNone(locate(self.crop(180, 150), patches, (40, 45), self.marker))

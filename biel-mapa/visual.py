@@ -81,7 +81,19 @@ class ArrivalDistanceError(RuntimeError):
 
 
 class DestinationNotVisible(RuntimeError):
-    """The current minimap is readable, but this destination is not visible."""
+    """The current leg could not proceed, with a usable minimap for recovery."""
+    def __init__(self, message, frame):
+        super().__init__(message)
+        self.frame = frame
+
+
+def visible_in_frame(frame, patches, point, marker, marker_image):
+    player = locate_marker(frame, marker_image) if marker_image is not None else marker
+    if player is None:
+        return True
+    current = locate(frame, patches, point, player)
+    height, width = frame.shape[:2]
+    return current is not None and 3 <= current[0] < width-3 and 3 <= current[1] < height-3
 
 
 def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None, lure=None, scan_for_visible=False):
@@ -101,6 +113,8 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
     distance = None
     blank_since = None
     readable = False
+    last_offset = None
+    stationary_since = None
     while not cancel.is_set():
         now = time.monotonic()
         if lure is not None:
@@ -109,6 +123,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
                 return
             if interrupted:
                 clicks = arrivals = 0
+                stationary_since = last_offset = None
                 best_distance = stationary_offset = previous_frame = previous_position = None
             pause = time.monotonic() - now
             deadline += pause
@@ -127,6 +142,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
                 raise RuntimeError("O minimapa ficou indisponível por 15 s. Deixe o OTP visível e tente novamente.")
             previous_frame = previous_position = stationary_offset = None
             arrivals = 0
+            stationary_since = last_offset = None
             before_wait = time.monotonic()
             cancel.wait(.2)
             pause = time.monotonic() - before_wait
@@ -142,13 +158,21 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         if scan_for_visible and clicks == 0 and readable:
             height, width = frame.shape[:2]
             if current is None or not (3 <= current[0] < width-3 and 3 <= current[1] < height-3):
-                raise DestinationNotVisible("Destino fora do minimapa visível.")
+                raise DestinationNotVisible("Destino fora do minimapa visível.", frame)
         offset = tuple(x-y for x, y in zip(current, player)) if current is not None and player is not None else None
         distance = max(map(abs, offset)) if offset is not None else None
         within_arrival_radius = distance is not None and distance <= 2
         arrivals = arrivals + 1 if clicks and within_arrival_radius else 0
         if arrivals == 3:
             return
+        if scan_for_visible and clicks and readable and offset is not None and not within_arrival_radius:
+            if stationary_since is None or offset != last_offset:
+                stationary_since = now
+            if now - stationary_since >= .9 and (clicks >= 2 or stationary_offset is None):
+                raise DestinationNotVisible("Personagem parado longe do destino.", frame)
+        else:
+            stationary_since = None
+        last_offset = offset
         if clicks and offset != stationary_offset:
             stationary_offset = None
         if clicks and distance is not None and distance + 2 <= best_distance:
@@ -167,6 +191,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
                     stationary_offset = offset
                     retry_at = now + .8
                 clicks += 1
+                stationary_since = now
         previous_position = current
         # Confirm arrivals and lock the next click quickly. Use a slower
         # cadence during transit or while the terrain is unrecognized.
