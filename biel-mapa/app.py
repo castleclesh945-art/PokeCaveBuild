@@ -150,7 +150,7 @@ class App:
         ttk.Label(loot_stop_options, text="Parar caminhada para lotear").pack(side="left")
         ttk.Combobox(loot_stop_options, textvariable=self.loot_stop_key, state="readonly", width=5,
                      values=("↑", "↓", "←", "→", "Esc")).pack(side="left", padx=4)
-        ttk.Checkbutton(loot_stop_options, text="Usar Pokébola (F2) após coletar",
+        ttk.Checkbutton(loot_stop_options, text="Usar Pokébola (F2) nos corpos",
                         variable=self.loot_pokeball).pack(side="left", padx=4)
         route_panel = ttk.LabelFrame(frame, text="Destinos da Hunt", padding=6)
         route_panel.pack(fill="both", expand=True)
@@ -973,19 +973,26 @@ class App:
             failed_bodies = LootHistory(area)
 
             def throw_pokeball(body):
-                if not use_pokeball or self.cancel.is_set():
+                if not use_pokeball or body is None:
                     return
-                with self.click_lock:
-                    frame = read_loot()
-                    if frame is None or loot_panel_open(frame, header, header_sample):
+                for attempt in range(1, 3):
+                    with self.click_lock:
+                        if self.cancel.is_set():
+                            return
+                        frame = read_loot()
+                        if frame is None or loot_panel_open(frame, header, header_sample):
+                            return
+                        current = find_body(frame, area, bodies, near=body)
+                        if current is None:
+                            return
+                        replay_key(113, True)  # F2
+                        replay_key(113, False)
+                        if self.cancel.wait(.1) or not loot_click(current, False):
+                            return
+                        body = current
+                    self.commands.put(("progress", f"Auto Loot: tentativa {attempt}/2 de Pokébola."))
+                    if self.cancel.wait(.45):
                         return
-                    current = find_body(frame, area, bodies, near=body)
-                    if current is None or self.cancel.is_set():
-                        return
-                    replay_key(113, True)  # F2
-                    replay_key(113, False)
-                    if not self.cancel.wait(.1) and loot_click(current, False):
-                        self.commands.put(("progress", "Auto Loot: Pokébola usada no corpo coletado."))
 
             def cancel_loot_walk():
                 if self.cancel.is_set():
@@ -1049,6 +1056,8 @@ class App:
                             self.commands.put(("progress", "Auto Loot: corpo recolhido. Procurando o próximo."))
                             continue
                         failed_bodies.remember(body)
+                        if result == "o painel do corpo não abriu":
+                            throw_pokeball(body)
                         self.commands.put(("progress", f"Auto Loot: {result}. Procurando o próximo."))
                         if not cancel_loot_walk():
                             break
@@ -1085,6 +1094,7 @@ class App:
                                 result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
                 if result == "loot recolhido":
                     history.remember(body)
+                if result in ("loot recolhido", "o painel do corpo não abriu"):
                     throw_pokeball(body)
                 status = f"Auto Loot: {result}."
                 return
