@@ -78,7 +78,7 @@ final class HuntPanel {
     private int markerX, markerY, markerMask;
     private boolean recording, attacking, gestureBusy, repeating = true, driving, testing;
     private int index, attackIndex, skipped;
-    private boolean battleOccupied, pauseAtDestination;
+    private boolean battleOccupied, pauseAtDestination, pokeFirst;
     private long unrecognizedSince, resumeAt;
     private long started, nextAttack, lastAttack, frameAt, unavailableSince;
     private int[] lastTarget;
@@ -433,13 +433,18 @@ final class HuntPanel {
         @Override public void run() {
             if (panel == null) return;
             if (dialog == null && touchLayer == null) {
-                boolean paused = (lootTest || driving && !testing) && processFeatures();
-                if (driving && !paused) drive();
                 if (watchingBattle) observeBattle();
-                if (lootStage == 0 && (!watchingBattle || battleOccupied)) {
-                    if (cyclingPoke) cyclePoke();
+                boolean checkFeatures = lootTest || driving && !testing;
+                boolean collecting = lootStage != 0;
+                boolean paused = collecting && checkFeatures && processFeatures();
+                if (!watchingBattle || battleOccupied) {
+                    if (pokeFirst && cyclingPoke) cyclePoke();
                     if (attacking) attack();
+                    if (!pokeFirst && cyclingPoke) cyclePoke();
+                    pokeFirst = !pokeFirst;
                 }
+                if (!collecting && checkFeatures) paused = processFeatures();
+                if (driving && !paused) drive();
             }
             main.postDelayed(this, 45);
         }
