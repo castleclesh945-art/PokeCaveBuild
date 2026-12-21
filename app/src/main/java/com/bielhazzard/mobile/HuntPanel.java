@@ -135,7 +135,7 @@ final class HuntPanel {
         attackStatus = label("Ataques parados.");
         extraStatus = label("Poké Bar e Battle parados.");
         row(action("Pausa no destino: 4 s", this::toggleArrivalPause),
-                action("Lure / Loot", this::showFeatures));
+                action("Lure / Loot", this::showFeatures), action("Perfil", this::showProfile));
         addPanel();
         ScreenCaptureService.huntRegion = region;
         ScreenCaptureService.battleRegion = battleRegion;
@@ -686,6 +686,166 @@ final class HuntPanel {
             pokeIndex = (pokeIndex + 1) % pokeSlots.size();
             nextPoke = now + 2000;
         }
+    }
+
+    private void showProfile() {
+        if (!editable()) return;
+        showDialog(new AlertDialog.Builder(service).setTitle("Perfil")
+                .setMessage("Salva ataques, Poké Bar e Auto Loot para o tamanho de tela atual.")
+                .setPositiveButton("Salvar", (d, which) -> main.post(this::saveProfile))
+                .setNeutralButton("Carregar", (d, which) -> main.post(this::loadProfile))
+                .setNegativeButton("Fechar", null));
+    }
+
+    private JSONArray profileRegion(Region value) {
+        return numbers(value.x, value.y, value.w, value.h);
+    }
+
+    private Region profileRegion(JSONArray value, Point size) throws org.json.JSONException {
+        return new Region(value.getInt(0), value.getInt(1), value.getInt(2), value.getInt(3), size.x, size.y);
+    }
+
+    private String profilePixels(byte[] values) {
+        return android.util.Base64.encodeToString(values, android.util.Base64.NO_WRAP);
+    }
+
+    private byte[] profilePixels(String encoded, int length) {
+        byte[] decoded = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT);
+        if (decoded.length != length) throw new IllegalArgumentException("Imagem inválida no perfil.");
+        return decoded;
+    }
+
+    private void saveProfile() {
+        String game = selectedGame();
+        Point size = service.huntDisplay();
+        if (game.isEmpty()) {
+            extraStatus.setText("Abra o jogo antes de salvar o perfil.");
+            return;
+        }
+        try {
+            JSONObject profile = new JSONObject().put("game", game).put("size", numbers(size.x, size.y));
+            if (!attacks.isEmpty() && gameGeometryForProfile(game, size)) {
+                JSONArray taps = new JSONArray();
+                for (long[] tap : attacks) taps.put(numbers(tap));
+                profile.put("attacks", taps);
+            }
+            if (!pokeSlots.isEmpty() && game.equals(pokeGame) && size.equals(pokeSize)) {
+                JSONArray slots = new JSONArray();
+                for (Point point : pokeSlots) slots.put(numbers(point.x, point.y));
+                profile.put("poke", slots);
+            }
+            if (!corpses.isEmpty() && openHeader != null && emptyLootSlot != null &&
+                    game.equals(featureGame) && featureGeometry()) {
+                JSONArray bodies = new JSONArray();
+                for (Bitmap preview : corpsePreviews) {
+                    int width = preview.getWidth(), height = preview.getHeight();
+                    int[] colors = new int[width*height];
+                    preview.getPixels(colors, 0, width, 0, 0, width, height);
+                    byte[] gray = new byte[colors.length];
+                    for (int i = 0; i < gray.length; i++) gray[i] = (byte) colors[i];
+                    bodies.put(new JSONArray().put(width).put(height).put(profilePixels(gray)));
+                }
+                JSONObject loot = new JSONObject().put("area", profileRegion(featureRegion))
+                        .put("header", profileRegion(lootHeader)).put("slot", profileRegion(lootSlot))
+                        .put("headerPixels", profilePixels(openHeader)).put("slotPixels", profilePixels(emptyLootSlot))
+                        .put("close", numbers(lootClose.x, lootClose.y)).put("bodies", bodies)
+                        .put("longOpen", lootLongPress).put("longItem", itemLongPress);
+                if (walkStop != null) loot.put("stop", numbers(walkStop.x, walkStop.y));
+                profile.put("loot", loot);
+            }
+            if (profile.length() == 2) {
+                extraStatus.setText("Nenhuma configuração válida para salvar neste jogo e tamanho.");
+                return;
+            }
+            files.edit().putString("combat_profile", profile.toString()).apply();
+            extraStatus.setText("Perfil salvo.");
+        } catch (org.json.JSONException error) {
+            extraStatus.setText("Não foi possível salvar o perfil.");
+        }
+    }
+
+    private boolean gameGeometryForProfile(String game, Point size) {
+        return region != null && target.equals(game) && region.screenW == size.x && region.screenH == size.y;
+    }
+
+    private Point profilePoint(JSONArray value, Point size) throws org.json.JSONException {
+        Point result = new Point(value.getInt(0), value.getInt(1));
+        if (result.x < 0 || result.y < 0 || result.x >= size.x || result.y >= size.y)
+            throw new IllegalArgumentException("Ponto fora da tela no perfil.");
+        return result;
+    }
+
+    private void loadProfile() {
+        String saved = files.getString("combat_profile", null);
+        if (saved == null) { extraStatus.setText("Nenhum perfil salvo."); return; }
+        try {
+            JSONObject profile = new JSONObject(saved);
+            String game = selectedGame();
+            Point size = service.huntDisplay();
+            JSONArray geometry = profile.getJSONArray("size");
+            if (!game.equals(profile.getString("game")) || size.x != geometry.getInt(0) || size.y != geometry.getInt(1)) {
+                extraStatus.setText("Abra o mesmo jogo com o tamanho de tela usado ao salvar.");
+                return;
+            }
+            JSONArray keys = profile.optJSONArray("attacks"), poke = profile.optJSONArray("poke");
+            List<long[]> loadedAttacks = new ArrayList<>();
+            List<Point> loadedPoke = new ArrayList<>();
+            if (keys != null) for (int i = 0; i < keys.length(); i++) {
+                JSONArray entry = keys.getJSONArray(i);
+                Point point = profilePoint(entry, size);
+                long delay = entry.getLong(2);
+                if (delay < 0) throw new IllegalArgumentException("Intervalo inválido no perfil.");
+                loadedAttacks.add(new long[]{point.x, point.y, delay});
+            }
+            if (poke != null) for (int i = 0; i < poke.length(); i++)
+                loadedPoke.add(profilePoint(poke.getJSONArray(i), size));
+            JSONObject loot = profile.optJSONObject("loot");
+            if (loot != null) restoreLootProfile(loot, game, size);
+            if (keys != null) { attacks.clear(); attacks.addAll(loadedAttacks); }
+            if (poke != null) {
+                pokeSlots.clear(); pokeSlots.addAll(loadedPoke);
+                pokeSize = size; pokeGame = game;
+                savePokeBar();
+            }
+            extraStatus.setText("Perfil carregado. Inicie os modos que quiser usar.");
+        } catch (org.json.JSONException | IllegalArgumentException error) {
+            extraStatus.setText("O perfil salvo está inválido.");
+        }
+    }
+
+    private void restoreLootProfile(JSONObject loot, String game, Point size) throws org.json.JSONException {
+        Region area = profileRegion(loot.getJSONArray("area"), size);
+        Region header = profileRegion(loot.getJSONArray("header"), size);
+        Region slot = profileRegion(loot.getJSONArray("slot"), size);
+        Point close = profilePoint(loot.getJSONArray("close"), size);
+        Point stopPoint = loot.has("stop") ? profilePoint(loot.getJSONArray("stop"), size) : null;
+        byte[] title = profilePixels(loot.getString("headerPixels"), header.w*header.h);
+        byte[] empty = profilePixels(loot.getString("slotPixels"), slot.w*slot.h);
+        List<SceneTemplate> samples = new ArrayList<>();
+        List<Bitmap> previews = new ArrayList<>();
+        JSONArray bodies = loot.getJSONArray("bodies");
+        for (int i = 0; i < bodies.length(); i++) {
+            JSONArray body = bodies.getJSONArray(i);
+            int width = body.getInt(0), height = body.getInt(1);
+            if (width < 8 || height < 8 || width > area.w || height > area.h)
+                throw new IllegalArgumentException("Recorte inválido no perfil.");
+            byte[] gray = profilePixels(body.getString(2), width*height);
+            samples.add(new SceneTemplate(gray, width, 0, 0, width, height));
+            int[] colors = new int[gray.length];
+            for (int j = 0; j < gray.length; j++) colors[j] = 0xff000000 | (gray[j] & 255) * 0x010101;
+            previews.add(Bitmap.createBitmap(colors, width, height, Bitmap.Config.ARGB_8888));
+        }
+        featureGame = game;
+        ScreenCaptureService.sceneFeatureRegion = featureRegion = area;
+        ScreenCaptureService.lootHeaderRegion = lootHeader = header;
+        ScreenCaptureService.lootSlotRegion = lootSlot = slot;
+        lootClose = close; walkStop = stopPoint; openHeader = title; emptyLootSlot = empty;
+        lootLongPress = loot.optBoolean("longOpen"); itemLongPress = loot.optBoolean("longItem");
+        corpses.clear(); corpses.addAll(samples);
+        corpsePreviews.clear(); corpsePreviews.addAll(previews);
+        collected.clear(); failedBodies.clear(); previousLootScene = null;
+        lureEnabled = lootEnabled = false;
+        lureTemplate = null;
     }
 
     private void showFeatures() {
