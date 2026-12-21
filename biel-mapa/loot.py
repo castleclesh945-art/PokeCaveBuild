@@ -110,7 +110,11 @@ def collect_loot(read, click, cancel, config, body):
         if cancel.wait(.16):
             return "coleta cancelada"
         frame = read()
-    if panel_open(frame):
-        click(close, False)
-        cancel.wait(.16)
+    if panel_open(frame) and click(close, False):
+        for _ in range(6):
+            if cancel.wait(.1):
+                break
+            frame = read()
+            if frame is not None and not panel_open(frame):
+                break
     return result

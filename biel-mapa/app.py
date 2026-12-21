@@ -62,6 +62,7 @@ class App:
         self.modern_capture = tk.BooleanVar(value=False)
         self.use_lure = tk.BooleanVar(value=False)
         self.lure_key = tk.StringVar(value="Esc")
+        self.loot_stop_key = tk.StringVar(value="↑")
         self.attack_status = tk.StringVar(value="Ataques parados.")
         self.status = tk.StringVar(value="Selecione a janela do jogo com o minimapa aberto.")
         root.title("Biel Hazzard — Mapa")
@@ -138,6 +139,11 @@ class App:
                    command=lambda: self.run_command(self.test_loot)).pack(side="left")
         ttk.Button(loot_options, text="Corpos cadastrados",
                    command=lambda: self.run_command(self.manage_loot_bodies)).pack(side="left")
+        loot_stop_options = ttk.Frame(frame)
+        loot_stop_options.pack(fill="x", pady=(0, 2))
+        ttk.Label(loot_stop_options, text="Parar caminhada para lotear").pack(side="left")
+        ttk.Combobox(loot_stop_options, textvariable=self.loot_stop_key, state="readonly", width=5,
+                     values=("↑", "↓", "←", "→", "Esc")).pack(side="left", padx=4)
         route_panel = ttk.LabelFrame(frame, text="Destinos da Hunt", padding=6)
         route_panel.pack(fill="both", expand=True)
         rows = ttk.Frame(route_panel)
@@ -846,8 +852,7 @@ class App:
         key = self.target, self.client_bounds()[2:]
         if not self.loot_bodies or not self.loot_bodies[2] or not self.loot_panel or self.loot_bodies[0] != key or self.loot_panel[0] != key:
             raise ValueError("Calibre um corpo e a janela de loot para o tamanho atual.")
-        name = self.lure_key.get()
-        stop_vk = 27 if name == "Esc" else 32 if name == "Espaço" else 111 + int(name[1:])
+        stop_vk = {"←": 37, "↑": 38, "→": 39, "↓": 40, "Esc": 27}[self.loot_stop_key.get()]
         return key, (*self.loot_bodies[1:], *self.loot_panel[1]), stop_vk
 
     def test_loot(self):
@@ -915,6 +920,16 @@ class App:
             next_scan = next_status = 0.0
             failed_bodies = LootHistory(area)
 
+            def cancel_loot_walk():
+                if self.cancel.is_set():
+                    return False
+                replay_key(loot_stop_vk, True)
+                try:
+                    self.cancel.wait(.06)
+                finally:
+                    replay_key(loot_stop_vk, False)
+                return not self.cancel.wait(.24)
+
             def loot(moving):
                 nonlocal next_scan, next_status
                 now = time.monotonic()
@@ -940,10 +955,7 @@ class App:
                 self.commands.put(("progress", "Auto Loot: corpo encontrado. Pausando a Hunt."))
                 try:
                     with self.click_lock:
-                        if moving:
-                            replay_key(loot_stop_vk, True)
-                            replay_key(loot_stop_vk, False)
-                        if self.cancel.wait(.18):
+                        if moving and not cancel_loot_walk():
                             return moving
                         for _ in range(5):
                             frame = read_loot()
@@ -956,16 +968,20 @@ class App:
                             result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
                             if result == "loot recolhido":
                                 history.remember(body)
-                                self.commands.put(("progress", "Auto Loot: loot recolhido. Retomando o destino."))
-                                break
+                                self.commands.put(("progress", "Auto Loot: corpo recolhido. Procurando o próximo."))
+                                continue
                             failed_bodies.remember(body)
                             if result != "o painel do corpo não abriu":
                                 self.commands.put(("progress", f"Auto Loot: {result}. Retomando o destino."))
                                 break
                             self.commands.put(("progress", "Auto Loot: corpo não abriu. Procurando o próximo."))
+                            if not cancel_loot_walk():
+                                break
                 finally:
                     self.looting.clear()
                     next_scan = time.monotonic() + .8
+                if not self.cancel.is_set():
+                    self.commands.put(("progress", "Auto Loot: retomando o mesmo destino da Hunt."))
                 return moving
 
         try:
