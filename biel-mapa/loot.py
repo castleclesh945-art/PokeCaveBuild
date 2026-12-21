@@ -1,4 +1,6 @@
 """Collect visible loot during the Hunt using calibrated screen regions."""
+import base64
+
 import cv2
 import numpy as np
 
@@ -118,3 +120,53 @@ def collect_loot(read, click, cancel, config, body):
             if frame is not None and not panel_open(frame):
                 break
     return result
+
+
+def encode_loot(area, bodies, panel, size, stop_key):
+    header, header_sample, slots, empty_slot, close = panel
+
+    def encode(image):
+        return [*image.shape, base64.b64encode(image.tobytes()).decode("ascii")]
+
+    return {"size": size, "area": area, "bodies": [encode(body) for body in bodies],
+            "header": header, "header_sample": encode(header_sample), "slots": slots,
+            "empty_slot": encode(empty_slot), "close": close, "stop_key": stop_key}
+
+
+def decode_loot(data, size):
+    from hunt import integers
+
+    def rect(value):
+        x, y, w, h = integers(value, 4)
+        if min(x, y) < 0 or min(w, h) < 8 or x+w > size[0] or y+h > size[1]:
+            raise ValueError("Área inválida no perfil do Auto Loot.")
+        return x, y, w, h
+
+    def image(value, bounds):
+        if not isinstance(value, list) or len(value) != 3 or not isinstance(value[2], str):
+            raise ValueError("Imagem inválida no perfil do Auto Loot.")
+        h, w = integers(value[:2], 2)
+        if not (8 <= w <= bounds[0] and 8 <= h <= bounds[1]):
+            raise ValueError("Tamanho de imagem inválido no perfil do Auto Loot.")
+        pixels = base64.b64decode(value[2], validate=True)
+        if len(pixels) != h*w:
+            raise ValueError("Imagem incompleta no perfil do Auto Loot.")
+        return np.frombuffer(pixels, dtype=np.uint8).reshape(h, w)
+
+    if not isinstance(data, dict) or integers(data.get("size"), 2) != size:
+        raise ValueError("Use o mesmo tamanho da janela em que calibrou o Auto Loot.")
+    area, header = rect(data.get("area")), rect(data.get("header"))
+    raw_bodies, raw_slots = data.get("bodies"), data.get("slots")
+    if not isinstance(raw_bodies, list) or not raw_bodies or not isinstance(raw_slots, list) or not raw_slots:
+        raise ValueError("O perfil do Auto Loot está incompleto.")
+    bodies = tuple(image(body, area[2:]) for body in raw_bodies)
+    slots = [rect(slot) for slot in raw_slots]
+    header_sample = image(data.get("header_sample"), header[2:])
+    empty_slot = image(data.get("empty_slot"), slots[-1][2:])
+    close = integers(data.get("close"), 2)
+    key = data.get("stop_key")
+    if (header_sample.shape[::-1] != header[2:] or empty_slot.shape[::-1] != slots[-1][2:]
+            or not (0 <= close[0] < size[0] and 0 <= close[1] < size[1])
+            or key not in ("←", "↑", "→", "↓", "Esc")):
+        raise ValueError("Calibração inválida no perfil do Auto Loot.")
+    return area, bodies, (header, header_sample, slots, empty_slot, close), key

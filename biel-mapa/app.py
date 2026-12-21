@@ -15,8 +15,8 @@ from pynput import keyboard, mouse
 
 from attacks import repeat_attacks
 from poke_tools import BattlePresence, LureGate, SceneLure, cycle_pokemon
-from loot import LootHistory, collect_loot, crop, find_body, loot_panel_open, slots_in_row
-from hunt import load_hunt, save_hunt
+from loot import LootHistory, collect_loot, crop, decode_loot, encode_loot, find_body, loot_panel_open, slots_in_row
+from hunt import load_combat, load_hunt, save_combat, save_hunt
 from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker
 from window_capture import WindowMinimap, click_minimap, send_key
 
@@ -112,6 +112,12 @@ class App:
                    command=lambda: self.run_command(self.configure_poke)).pack(side="left")
         ttk.Button(poke_options, text="Iniciar/parar Poké Bar",
                    command=lambda: self.run_command(self.toggle_extra)).pack(side="left")
+        combat_options = ttk.Frame(frame)
+        combat_options.pack(fill="x", pady=1)
+        ttk.Button(combat_options, text="Salvar perfil",
+                   command=lambda: self.run_command(self.save_combat_profile)).pack(side="left")
+        ttk.Button(combat_options, text="Carregar perfil",
+                   command=lambda: self.run_command(self.load_combat_profile)).pack(side="left")
         self.use_battle = tk.BooleanVar(value=False)
         ttk.Checkbutton(frame, text="Poké Bar e ataques só com alvo no Battle",
                         variable=self.use_battle).pack(anchor="w")
@@ -327,6 +333,47 @@ class App:
                 self.focus()
             else:
                 self.root.deiconify()
+
+    def save_combat_profile(self):
+        if self.recording:
+            raise ValueError("Encerre a gravação antes de salvar.")
+        loot = None
+        if self.loot_bodies and self.loot_bodies[2] and self.loot_panel and self.loot_bodies[0] == self.loot_panel[0]:
+            key, area, bodies = self.loot_bodies
+            loot = encode_loot(area, bodies, self.loot_panel[1], key[1], self.loot_stop_key.get())
+        if not self.attack_actions and self.poke_config is None and loot is None:
+            raise ValueError("Grave ataques ou calibre a Poké Bar ou o Auto Loot antes de salvar.")
+        filename = filedialog.asksaveasfilename(parent=self.root, defaultextension=".combat",
+                                               filetypes=[("Combate do Biel", "*.combat")])
+        if filename:
+            save_combat(Path(filename), self.attack_actions, self.poke_config, loot)
+            self.extra_status.set("Perfil de combate salvo.")
+
+    def load_combat_profile(self):
+        if self.worker or self.attack_worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de carregar.")
+        filename = filedialog.askopenfilename(parent=self.root, filetypes=[("Combate do Biel", "*.combat")])
+        if not filename:
+            return
+        attacks, poke, loot = load_combat(Path(filename))
+        if poke is not None or loot is not None:
+            self.select()
+            size = self.client_bounds()[2:]
+            if poke is not None and poke[0] != size:
+                raise ValueError("Use o mesmo tamanho de janela em que salvou a Poké Bar.")
+            if loot is not None:
+                area, bodies, panel, stop_key = decode_loot(loot, size)
+                key = self.target, size
+                self.loot_bodies = key, area, bodies
+                self.loot_panel = key, panel
+                self.loot_history = LootHistory(area)
+                self.loot_stop_key.set(stop_key)
+            if poke is not None:
+                self.poke_config = self.target, size, poke[1]
+        if attacks:
+            self.attack_actions = attacks
+            self.attack_status.set("Ataques carregados. F6 para iniciar.")
+        self.extra_status.set("Perfil carregado. Ative os modos que quiser usar.")
 
     def save_route(self):
         if self.worker or self.recording:

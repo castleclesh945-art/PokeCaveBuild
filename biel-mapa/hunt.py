@@ -31,6 +31,11 @@ def save_hunt(path, roi, marker, client_size, actions, marker_image=None):
         data["keys"] = key_events
     if marker_image is not None:
         data["marker_image"] = base64.b64encode(marker_image.tobytes()).decode("ascii")
+    write_json(path, data)
+    return len(destinations)
+
+
+def write_json(path, data):
     temp = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
                               suffix=".tmp", delete=False)
     try:
@@ -40,7 +45,6 @@ def save_hunt(path, roi, marker, client_size, actions, marker_image=None):
     finally:
         if os.path.exists(temp.name):
             os.unlink(temp.name)
-    return len(destinations)
 
 
 def integers(value, count):
@@ -118,3 +122,43 @@ def load_hunt(path, *, include_marker=False):
         if marker_image.std() < 12:
             raise ValueError("Imagem da cruz sem contraste na Hunt.")
     return (*route, marker_image)
+
+
+def save_combat(path, attacks, poke, loot=None):
+    keys = [[delay, vk, pressed] for _, delay, (_, vk, pressed) in attacks]
+    data = {"version": 1, "type": "biel-combat", "attacks": keys}
+    if poke is not None:
+        _, size, points = poke
+        data["poke_bar"] = {"size": size, "points": points}
+    if loot is not None:
+        data["loot"] = loot
+    write_json(path, data)
+
+
+def load_combat(path):
+    with path.open(encoding="utf-8") as file:
+        data = json.load(file)
+    if not isinstance(data, dict) or data.get("type") != "biel-combat" or data.get("version") != 1:
+        raise ValueError("Arquivo de combate incompatível.")
+    keys = data.get("attacks", [])
+    if not isinstance(keys, list):
+        raise ValueError("Ataques gravados inválidos.")
+    attacks = []
+    for key in keys:
+        if not isinstance(key, list) or len(key) != 3:
+            raise ValueError("Ataque gravado inválido.")
+        delay, vk, pressed = key
+        if (type(delay) not in (int, float) or not 0 <= delay <= 86400
+                or type(vk) is not int or not 1 <= vk <= 254 or type(pressed) is not bool):
+            raise ValueError("Ataque gravado inválido.")
+        attacks.append(("input", delay, ("key", vk, pressed)))
+    poke = data.get("poke_bar")
+    if poke is None:
+        return attacks, None, data.get("loot")
+    if not isinstance(poke, dict) or not isinstance(poke.get("points"), list):
+        raise ValueError("Poké Bar inválida.")
+    size = integers(poke.get("size"), 2)
+    points = tuple(integers(point, 2) for point in poke["points"])
+    if len(points) < 2 or any(not (0 <= x < size[0] and 0 <= y < size[1]) for x, y in points):
+        raise ValueError("Pontos da Poké Bar inválidos.")
+    return attacks, (size, points), data.get("loot")
