@@ -106,7 +106,7 @@ final class HuntPanel {
     private byte[] openHeader, emptyLootSlot;
     private final List<Point> collected = new ArrayList<>();
     private Point pendingBody;
-    private final java.util.Map<Point, Long> failedBodies = new java.util.HashMap<>();
+    private final List<Point> failedBodies = new ArrayList<>();
     private byte[] previousLootScene;
     private boolean lureEnabled, lootEnabled, lootTest, lurePaused, lootLongPress, itemLongPress;
     private int lureCount = 3, lootStage, emptyLootFrames;
@@ -933,9 +933,9 @@ final class HuntPanel {
                 visible.add(new Point(featureRegion.x+point[0], featureRegion.y+point[1]));
         }
         collected.removeIf(point -> visible.stream().noneMatch(candidate -> nearby(point, candidate)));
-        failedBodies.values().removeIf(expires -> now >= expires);
+        failedBodies.removeIf(point -> visible.stream().noneMatch(candidate -> nearby(point, candidate)));
         for (Point point : visible) {
-            if (failedBodies.keySet().stream().anyMatch(failed -> nearby(failed, point))
+            if (failedBodies.stream().anyMatch(failed -> nearby(failed, point))
                     || collected.stream().anyMatch(done -> nearby(done, point))) continue;
             if (gestureBusy) return true;
             if (driving && destinationProgress.tapped() && walkStop != null) {
@@ -963,10 +963,13 @@ final class HuntPanel {
         byte[] current = new byte[width * height];
         for (int y = 0; y < height; y++) for (int x = 0; x < width; x++)
             current[y*width+x] = frame.pixels[(y*featureRegion.w+x)*3];
-        if (previousLootScene != null && !collected.isEmpty() && !Arrays.equals(previousLootScene, current)) {
+        if (previousLootScene != null && (!collected.isEmpty() || !failedBodies.isEmpty()) && !Arrays.equals(previousLootScene, current)) {
             BlockMotionEstimator.Estimate offset = BlockMotionEstimator.estimate(
                     previousLootScene, current, width, height, 6, 8);
-            if (offset.valid) for (Point point : collected) point.offset(3*offset.dx, 3*offset.dy);
+            if (offset.valid) {
+                for (Point point : collected) point.offset(3*offset.dx, 3*offset.dy);
+                for (Point point : failedBodies) point.offset(3*offset.dx, 3*offset.dy);
+            }
         }
         previousLootScene = current;
     }
@@ -979,7 +982,7 @@ final class HuntPanel {
         Frame header = freshFeature(ScreenCaptureService.lootHeaderFrame, lootHeader);
         boolean opened = header != null && resembles(header.pixels, openHeader, 24);
         if (now >= lootDeadline || (lootStage == 2 && !opened)) {
-            failedBodies.put(pendingBody, now + 10000);
+            failedBodies.add(pendingBody);
             if (!lootTest && lootStage == 1) {
                 lootStage = 0;
                 featureFrameAt = 0;
