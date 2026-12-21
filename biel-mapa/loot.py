@@ -16,7 +16,7 @@ def slots_in_row(rect, count):
     return [(left, y, right-left, h) for left, right in zip(edges, edges[1:])]
 
 
-def find_body(frame, area, bodies, excluded=()):
+def find_body(frame, area, bodies, excluded=(), *, near=None):
     scene = crop(frame, area)
     matches = []
     for body in bodies:
@@ -33,7 +33,16 @@ def find_body(frame, area, bodies, excluded=()):
                 x = point[0] - area[0] - middle_x
                 y = point[1] - area[1] - middle_y
                 scores[max(0, y-8):max(0, y+9), max(0, x-8):max(0, x+9)] = -1
+            left = top = 0
+            if near is not None:
+                x = near[0] - area[0] - middle_x
+                y = near[1] - area[1] - middle_y
+                left, top = max(0, x-8), max(0, y-8)
+                scores = scores[top:max(0, y+9), left:max(0, x+9)]
+                if not scores.size:
+                    continue
             _, confidence, _, (x, y) = cv2.minMaxLoc(scores)
+            x, y = x+left, y+top
             if confidence >= threshold:
                 matches.append((confidence, (area[0]+x+middle_x, area[1]+y+middle_y)))
     return max(matches)[1] if matches else None

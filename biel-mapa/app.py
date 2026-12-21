@@ -45,7 +45,7 @@ class App:
         self.lure_config = None
         self.extra_workers = {}
         self.extra_stops = {"Poké Bar": threading.Event()}
-        self.click_lock = threading.Lock()
+        self.click_lock = threading.RLock()
         self.recording = False
         self.last_event = 0
         self.keys = set()
@@ -62,6 +62,7 @@ class App:
         self.use_lure = tk.BooleanVar(value=False)
         self.lure_key = tk.StringVar(value="Esc")
         self.loot_stop_key = tk.StringVar(value="↑")
+        self.loot_pokeball = tk.BooleanVar(value=False)
         self.attack_status = tk.StringVar(value="Ataques parados.")
         self.status = tk.StringVar(value="Selecione a janela do jogo com o minimapa aberto.")
         root.title("Biel Hazzard — Mapa")
@@ -149,6 +150,8 @@ class App:
         ttk.Label(loot_stop_options, text="Parar caminhada para lotear").pack(side="left")
         ttk.Combobox(loot_stop_options, textvariable=self.loot_stop_key, state="readonly", width=5,
                      values=("↑", "↓", "←", "→", "Esc")).pack(side="left", padx=4)
+        ttk.Checkbutton(loot_stop_options, text="Usar Pokébola (F2) após coletar",
+                        variable=self.loot_pokeball).pack(side="left", padx=4)
         route_panel = ttk.LabelFrame(frame, text="Destinos da Hunt", padding=6)
         route_panel.pack(fill="both", expand=True)
         rows = ttk.Frame(route_panel)
@@ -341,6 +344,7 @@ class App:
         if self.loot_bodies and self.loot_bodies[2] and self.loot_panel and self.loot_bodies[0] == self.loot_panel[0]:
             key, area, bodies = self.loot_bodies
             loot = encode_loot(area, bodies, self.loot_panel[1], key[1], self.loot_stop_key.get())
+            loot["use_pokeball"] = self.loot_pokeball.get()
         if not self.attack_actions and self.poke_config is None and loot is None:
             raise ValueError("Grave ataques ou calibre a Poké Bar ou o Auto Loot antes de salvar.")
         filename = filedialog.asksaveasfilename(parent=self.root, defaultextension=".combat",
@@ -368,6 +372,7 @@ class App:
                 self.loot_panel = key, panel
                 self.loot_history = LootHistory(area)
                 self.loot_stop_key.set(stop_key)
+                self.loot_pokeball.set(loot.get("use_pokeball") is True)
             if poke is not None:
                 self.poke_config = self.target, size, poke[1]
         if attacks:
@@ -899,7 +904,7 @@ class App:
         if not self.loot_bodies or not self.loot_bodies[2] or not self.loot_panel or self.loot_bodies[0] != key or self.loot_panel[0] != key:
             raise ValueError("Calibre um corpo e a janela de loot para o tamanho atual.")
         stop_vk = {"←": 37, "↑": 38, "→": 39, "↓": 40, "Esc": 27}[self.loot_stop_key.get()]
-        return key, (*self.loot_bodies[1:], *self.loot_panel[1]), stop_vk
+        return key, (*self.loot_bodies[1:], *self.loot_panel[1]), stop_vk, self.loot_pokeball.get()
 
     def test_loot(self):
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
@@ -934,7 +939,7 @@ class App:
         background_capture = lure_source = lure = None
         loot = None
         if loot_config is not None:
-            (loot_target, loot_size), loot_options, loot_stop_vk = loot_config
+            (loot_target, loot_size), loot_options, loot_stop_vk, use_pokeball = loot_config
             loot_source = WindowMinimap(loot_target, (0, 0, *loot_size), loot_size, require_contrast=False)
 
             def loot_click(point, right):
@@ -966,6 +971,21 @@ class App:
             history = self.loot_history
             next_scan = next_status = 0.0
             failed_bodies = LootHistory(area)
+
+            def throw_pokeball(body):
+                if not use_pokeball or self.cancel.is_set():
+                    return
+                with self.click_lock:
+                    frame = read_loot()
+                    if frame is None or loot_panel_open(frame, header, header_sample):
+                        return
+                    current = find_body(frame, area, bodies, near=body)
+                    if current is None or self.cancel.is_set():
+                        return
+                    replay_key(113, True)  # F2
+                    replay_key(113, False)
+                    if not self.cancel.wait(.1) and loot_click(current, False):
+                        self.commands.put(("progress", "Auto Loot: Pokébola usada no corpo coletado."))
 
             def cancel_loot_walk():
                 if self.cancel.is_set():
@@ -1025,6 +1045,7 @@ class App:
                         result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
                         if result == "loot recolhido":
                             history.remember(body)
+                            throw_pokeball(body)
                             self.commands.put(("progress", "Auto Loot: corpo recolhido. Procurando o próximo."))
                             continue
                         failed_bodies.remember(body)
@@ -1064,6 +1085,7 @@ class App:
                                 result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
                 if result == "loot recolhido":
                     history.remember(body)
+                    throw_pokeball(body)
                 status = f"Auto Loot: {result}."
                 return
             if background and total_destinations:
