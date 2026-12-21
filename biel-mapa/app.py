@@ -912,11 +912,11 @@ class App:
 
             area, bodies, header, header_sample, *_ = loot_options
             history = self.loot_history
-            next_scan = ignore_until = next_status = 0.0
-            last_body = None
+            next_scan = next_status = 0.0
+            failed_bodies = {}
 
             def loot(moving):
-                nonlocal next_scan, ignore_until, next_status, last_body
+                nonlocal next_scan, next_status
                 now = time.monotonic()
                 if now < next_scan or self.cancel.is_set():
                     return False
@@ -929,9 +929,10 @@ class App:
                     return False
                 if loot_panel_open(frame, header, header_sample):
                     return False
-                excluded = list(history.update(frame))
-                if last_body is not None and now < ignore_until:
-                    excluded.append(last_body)
+                for point, expires_at in list(failed_bodies.items()):
+                    if now >= expires_at:
+                        del failed_bodies[point]
+                excluded = [*history.update(frame), *failed_bodies]
                 body = find_body(frame, area, bodies, excluded)
                 if body is None:
                     if now >= next_status:
@@ -947,22 +948,26 @@ class App:
                             replay_key(loot_stop_vk, False)
                         if self.cancel.wait(.18):
                             return moving
-                        frame = read_loot()
-                        if frame is not None and not loot_panel_open(frame, header, header_sample):
-                            excluded = list(history.update(frame))
-                            if last_body is not None and now < ignore_until:
-                                excluded.append(last_body)
-                            current_body = find_body(frame, area, bodies, excluded)
-                            if current_body is not None:
-                                body = current_body
-                                result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
-                                if result == "loot recolhido":
-                                    history.remember(body)
+                        for _ in range(5):
+                            frame = read_loot()
+                            if self.cancel.is_set() or frame is None or loot_panel_open(frame, header, header_sample):
+                                break
+                            excluded = [*history.update(frame), *failed_bodies]
+                            body = find_body(frame, area, bodies, excluded)
+                            if body is None:
+                                break
+                            result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
+                            if result == "loot recolhido":
+                                history.remember(body)
+                                self.commands.put(("progress", "Auto Loot: loot recolhido. Retomando o destino."))
+                                break
+                            failed_bodies[body] = time.monotonic() + 10
+                            if result != "o painel do corpo não abriu":
                                 self.commands.put(("progress", f"Auto Loot: {result}. Retomando o destino."))
+                                break
+                            self.commands.put(("progress", "Auto Loot: corpo não abriu. Procurando o próximo."))
                 finally:
                     self.looting.clear()
-                    last_body = body
-                    ignore_until = time.monotonic() + 5
                     next_scan = time.monotonic() + .8
                 return moving
 
