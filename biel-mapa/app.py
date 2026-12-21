@@ -930,7 +930,7 @@ class App:
                     replay_key(loot_stop_vk, False)
                 return not self.cancel.wait(.24)
 
-            def loot(moving):
+            def loot(_moving):
                 nonlocal next_scan, next_status
                 now = time.monotonic()
                 if now < next_scan or self.cancel.is_set():
@@ -951,16 +951,28 @@ class App:
                         self.commands.put(("progress", "Auto Loot: procurando corpos na área calibrada."))
                         next_status = now + 3
                     return False
+                # Confirm the sensor before taking control away from navigation.
+                if self.cancel.wait(.12):
+                    return False
+                frame = read_loot()
+                if frame is None or loot_panel_open(frame, header, header_sample):
+                    return False
+                excluded = [*history.update(frame), *failed_bodies.update(frame)]
+                if find_body(frame, area, bodies, excluded) is None:
+                    return False
+
                 self.looting.set()
-                self.commands.put(("progress", "Auto Loot: corpo encontrado. Pausando a Hunt."))
+                self.commands.put(("progress", "Auto Loot: corpo confirmado. Hunt pausada."))
                 try:
                     with self.click_lock:
-                        if moving and not cancel_loot_walk():
-                            return moving
-                        for _ in range(5):
+                        if not cancel_loot_walk():
+                            return True
+                        while not self.cancel.is_set():
                             frame = read_loot()
-                            if self.cancel.is_set() or frame is None or loot_panel_open(frame, header, header_sample):
+                            if frame is None:
                                 break
+                            if loot_panel_open(frame, header, header_sample):
+                                raise RuntimeError("Auto Loot: o painel ainda está aberto. Hunt interrompida.")
                             excluded = [*history.update(frame), *failed_bodies.update(frame)]
                             body = find_body(frame, area, bodies, excluded)
                             if body is None:
@@ -971,10 +983,7 @@ class App:
                                 self.commands.put(("progress", "Auto Loot: corpo recolhido. Procurando o próximo."))
                                 continue
                             failed_bodies.remember(body)
-                            if result != "o painel do corpo não abriu":
-                                self.commands.put(("progress", f"Auto Loot: {result}. Retomando o destino."))
-                                break
-                            self.commands.put(("progress", "Auto Loot: corpo não abriu. Procurando o próximo."))
+                            self.commands.put(("progress", f"Auto Loot: {result}. Procurando o próximo."))
                             if not cancel_loot_walk():
                                 break
                 finally:
@@ -982,7 +991,7 @@ class App:
                     next_scan = time.monotonic() + .8
                 if not self.cancel.is_set():
                     self.commands.put(("progress", "Auto Loot: retomando o mesmo destino da Hunt."))
-                return moving
+                return True
 
         try:
             if loot_test:
