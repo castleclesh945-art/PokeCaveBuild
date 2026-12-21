@@ -42,7 +42,6 @@ class App:
         self.loot_history = None
         self.loot_bodies = None
         self.loot_panel = None
-        self.looting = threading.Event()
         self.lure_config = None
         self.extra_workers = {}
         self.extra_stops = {"Poké Bar": threading.Event()}
@@ -464,7 +463,7 @@ class App:
             def ready():
                 if not win32gui.IsWindow(target):
                     raise RuntimeError("A janela do OTP foi fechada.")
-                return (not self.looting.is_set() and (background or self.foreground())
+                return ((background or self.foreground())
                         and (battle is None or battle.ready()))
 
             def send(vk, pressed):
@@ -892,19 +891,20 @@ class App:
             loot_source = WindowMinimap(loot_target, (0, 0, *loot_size), loot_size, require_contrast=False)
 
             def loot_click(point, right):
-                if self.cancel.is_set():
-                    return False
-                if background:
-                    click_minimap(loot_target, *point, loot_size, right=right)
-                else:
-                    if not self.foreground() or self.client_bounds()[2:] != loot_size:
+                with self.click_lock:
+                    if self.cancel.is_set():
                         return False
-                    x, y, _, _ = self.client_bounds()
-                    pointer.position = x+point[0], y+point[1]
-                    if not self.foreground():
-                        return False
-                    pointer.click(mouse.Button.right if right else mouse.Button.left)
-                return True
+                    if background:
+                        click_minimap(loot_target, *point, loot_size, right=right)
+                    else:
+                        if not self.foreground() or self.client_bounds()[2:] != loot_size:
+                            return False
+                        x, y, _, _ = self.client_bounds()
+                        pointer.position = x+point[0], y+point[1]
+                        if not self.foreground():
+                            return False
+                        pointer.click(mouse.Button.right if right else mouse.Button.left)
+                    return True
 
             def read_loot():
                 if not background and self.foreground():
@@ -961,33 +961,30 @@ class App:
                 if find_body(frame, area, bodies, excluded) is None:
                     return False
 
-                self.looting.set()
                 self.commands.put(("progress", "Auto Loot: corpo confirmado. Hunt pausada."))
                 try:
-                    with self.click_lock:
+                    if not cancel_loot_walk():
+                        return True
+                    while not self.cancel.is_set():
+                        frame = read_loot()
+                        if frame is None:
+                            break
+                        if loot_panel_open(frame, header, header_sample):
+                            raise RuntimeError("Auto Loot: o painel ainda está aberto. Hunt interrompida.")
+                        excluded = [*history.update(frame), *failed_bodies.update(frame)]
+                        body = find_body(frame, area, bodies, excluded)
+                        if body is None:
+                            break
+                        result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
+                        if result == "loot recolhido":
+                            history.remember(body)
+                            self.commands.put(("progress", "Auto Loot: corpo recolhido. Procurando o próximo."))
+                            continue
+                        failed_bodies.remember(body)
+                        self.commands.put(("progress", f"Auto Loot: {result}. Procurando o próximo."))
                         if not cancel_loot_walk():
-                            return True
-                        while not self.cancel.is_set():
-                            frame = read_loot()
-                            if frame is None:
-                                break
-                            if loot_panel_open(frame, header, header_sample):
-                                raise RuntimeError("Auto Loot: o painel ainda está aberto. Hunt interrompida.")
-                            excluded = [*history.update(frame), *failed_bodies.update(frame)]
-                            body = find_body(frame, area, bodies, excluded)
-                            if body is None:
-                                break
-                            result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
-                            if result == "loot recolhido":
-                                history.remember(body)
-                                self.commands.put(("progress", "Auto Loot: corpo recolhido. Procurando o próximo."))
-                                continue
-                            failed_bodies.remember(body)
-                            self.commands.put(("progress", f"Auto Loot: {result}. Procurando o próximo."))
-                            if not cancel_loot_walk():
-                                break
+                            break
                 finally:
-                    self.looting.clear()
                     next_scan = time.monotonic() + .8
                 if not self.cancel.is_set():
                     self.commands.put(("progress", "Auto Loot: retomando o mesmo destino da Hunt."))
@@ -1004,21 +1001,20 @@ class App:
                 if body is None:
                     raise RuntimeError("Auto Loot: nenhum corpo calibrado encontrado na área.")
                 self.commands.put(("progress", "Auto Loot: corpo encontrado. Tentando abrir."))
-                with self.click_lock:
-                    result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
-                    if result == "o painel do corpo não abriu" and not self.cancel.is_set():
-                        frame = read_loot()
-                        if loot_panel_open(frame, header, header_sample):
-                            status = "Auto Loot: o corpo abriu após o tempo de espera."
-                            return
-                        body = find_body(frame, area, bodies, history.update(frame)) if frame is not None else None
-                        if body is not None and loot_click(body, False):
-                            self.commands.put(("progress", "Auto Loot: tentando se aproximar do corpo."))
-                            if not self.cancel.wait(1.5):
-                                frame = read_loot()
-                                body = find_body(frame, area, bodies, history.update(frame)) if frame is not None else None
-                                if body is not None and not loot_panel_open(frame, header, header_sample):
-                                    result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
+                result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
+                if result == "o painel do corpo não abriu" and not self.cancel.is_set():
+                    frame = read_loot()
+                    if loot_panel_open(frame, header, header_sample):
+                        status = "Auto Loot: o corpo abriu após o tempo de espera."
+                        return
+                    body = find_body(frame, area, bodies, history.update(frame)) if frame is not None else None
+                    if body is not None and loot_click(body, False):
+                        self.commands.put(("progress", "Auto Loot: tentando se aproximar do corpo."))
+                        if not self.cancel.wait(1.5):
+                            frame = read_loot()
+                            body = find_body(frame, area, bodies, history.update(frame)) if frame is not None else None
+                            if body is not None and not loot_panel_open(frame, header, header_sample):
+                                result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
                 if result == "loot recolhido":
                     history.remember(body)
                 status = f"Auto Loot: {result}."
