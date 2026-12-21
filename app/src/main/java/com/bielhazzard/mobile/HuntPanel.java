@@ -105,9 +105,9 @@ final class HuntPanel {
     private Point walkStop, lootClose;
     private byte[] openHeader, emptyLootSlot;
     private final List<Point> collected = new ArrayList<>();
-    private Point pendingBody, failedBody;
+    private Point pendingBody;
+    private final java.util.Map<Point, Long> failedBodies = new java.util.HashMap<>();
     private byte[] previousLootScene;
-    private long retryBodyAt;
     private boolean lureEnabled, lootEnabled, lootTest, lurePaused, lootLongPress, itemLongPress;
     private int lureCount = 3, lootStage, emptyLootFrames;
     private long nextFeatureScan, lootDeadline, featureFrameAt;
@@ -733,7 +733,7 @@ final class HuntPanel {
                 corpsePreviews.clear();
                 collected.clear();
                 previousLootScene = null;
-                failedBody = null;
+                failedBodies.clear();
                 lureTemplate = null;
                 lureEnabled = lootEnabled = false;
                 extraStatus.setText("Área salva. Marque um corpo ou exemplo de inimigo dentro dela.");
@@ -933,8 +933,9 @@ final class HuntPanel {
                 visible.add(new Point(featureRegion.x+point[0], featureRegion.y+point[1]));
         }
         collected.removeIf(point -> visible.stream().noneMatch(candidate -> nearby(point, candidate)));
+        failedBodies.values().removeIf(expires -> now >= expires);
         for (Point point : visible) {
-            if ((failedBody != null && now < retryBodyAt && nearby(failedBody, point))
+            if (failedBodies.keySet().stream().anyMatch(failed -> nearby(failed, point))
                     || collected.stream().anyMatch(done -> nearby(done, point))) continue;
             if (gestureBusy) return true;
             if (driving && destinationProgress.tapped() && walkStop != null) {
@@ -946,7 +947,7 @@ final class HuntPanel {
             if (gesture(point.x, point.y, lootLongPress ? 550 : 42)) {
                 pendingBody = point;
                 lootStage = 1;
-                lootDeadline = now + 2800;
+                lootDeadline = now + (lootLongPress ? 2000 : 1400);
                 emptyLootFrames = 0;
                 extraStatus.setText("Auto Loot: tentando abrir o corpo.");
                 return true;
@@ -978,8 +979,14 @@ final class HuntPanel {
         Frame header = freshFeature(ScreenCaptureService.lootHeaderFrame, lootHeader);
         boolean opened = header != null && resembles(header.pixels, openHeader, 24);
         if (now >= lootDeadline || (lootStage == 2 && !opened)) {
-            failedBody = pendingBody;
-            retryBodyAt = now + 5000;
+            failedBodies.put(pendingBody, now + 10000);
+            if (!lootTest && lootStage == 1) {
+                lootStage = 0;
+                featureFrameAt = 0;
+                nextFeatureScan = now;
+                extraStatus.setText("Auto Loot: corpo não abriu. Procurando o próximo.");
+                return true;
+            }
             finishLoot("Auto Loot: painel não confirmado ou tempo esgotado.");
             return false;
         }
