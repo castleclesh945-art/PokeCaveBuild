@@ -913,7 +913,7 @@ class App:
             area, bodies, header, header_sample, *_ = loot_options
             history = self.loot_history
             next_scan = next_status = 0.0
-            failed_bodies = {}
+            failed_bodies = LootHistory(area)
 
             def loot(moving):
                 nonlocal next_scan, next_status
@@ -929,10 +929,7 @@ class App:
                     return False
                 if loot_panel_open(frame, header, header_sample):
                     return False
-                for point, expires_at in list(failed_bodies.items()):
-                    if now >= expires_at:
-                        del failed_bodies[point]
-                excluded = [*history.update(frame), *failed_bodies]
+                excluded = [*history.update(frame), *failed_bodies.update(frame)]
                 body = find_body(frame, area, bodies, excluded)
                 if body is None:
                     if now >= next_status:
@@ -952,7 +949,7 @@ class App:
                             frame = read_loot()
                             if self.cancel.is_set() or frame is None or loot_panel_open(frame, header, header_sample):
                                 break
-                            excluded = [*history.update(frame), *failed_bodies]
+                            excluded = [*history.update(frame), *failed_bodies.update(frame)]
                             body = find_body(frame, area, bodies, excluded)
                             if body is None:
                                 break
@@ -961,7 +958,7 @@ class App:
                                 history.remember(body)
                                 self.commands.put(("progress", "Auto Loot: loot recolhido. Retomando o destino."))
                                 break
-                            failed_bodies[body] = time.monotonic() + 10
+                            failed_bodies.remember(body)
                             if result != "o painel do corpo não abriu":
                                 self.commands.put(("progress", f"Auto Loot: {result}. Retomando o destino."))
                                 break
