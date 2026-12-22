@@ -62,7 +62,7 @@ class BattlePresence:
             changed = (cv2.absdiff(frame, self.empty) >= 26).astype(np.uint8)
             changed = cv2.morphologyEx(changed, cv2.MORPH_OPEN, self.kernel)
             density = cv2.boxFilter(changed.astype(np.float32), -1, (8, 8), borderType=cv2.BORDER_CONSTANT)
-            if density.max() < .55 and not life_bar:
+            if not (life_bar or (frame.shape[1] < 40 and density.max() >= .55)):
                 self.streak = 0
                 self.active = False
             else:

@@ -570,7 +570,7 @@ class App:
                 status = ("Battle: nenhum alvo reconhecido na primeira linha."
                           if self.battle_presence.frame_available else "Battle: imagem indisponível.")
             elif self.click_bar_point(self.target, size, self.battle_target_point, mouse.Controller(),
-                                      threading.Event(), background):
+                                      threading.Event(), background, aim=True):
                 status = "Battle: alvo detectado e clique enviado."
             else:
                 status = "Battle: alvo detectado, mas a janela perdeu o foco antes do clique."
@@ -593,14 +593,31 @@ class App:
         else:
             self.battle_required.clear()
 
-    def battle_gate(self):
-        key = self.target, self.client_bounds()[2:]
-        sensor = self.battle_presence if self.battle_config == key else None
+    def battle_gate(self, background):
+        target = self.target
+        size = self.client_bounds()[2:]
+        sensor = self.battle_presence if self.battle_config == (target, size) else None
         if self.battle_required.is_set() and sensor is None:
             raise ValueError("Calibre o Battle vazio para a janela e o tamanho atuais.")
+        point = self.battle_target_point
+        pointer = mouse.Controller() if sensor is not None and not background else None
+        aim_lock = threading.Lock()
+        aimed = False
 
-        def ready():
-            return not self.battle_required.is_set() or (sensor is not None and sensor.ready())
+        def ready(stop):
+            nonlocal aimed
+            with aim_lock:
+                if not self.battle_required.is_set():
+                    aimed = False
+                    return True
+                if sensor is None or not sensor.ready():
+                    aimed = False
+                    return False
+                if not aimed:
+                    aimed = self.click_bar_point(target, size, point, pointer, stop, background, aim=True)
+                    if aimed:
+                        self.commands.put(("attack_progress", "Clique da mira enviado à primeira linha."))
+                return aimed
 
         return ready
 
@@ -670,7 +687,7 @@ class App:
             bar = self.attack_bar
             interval = self.attack_interval_ms() / 1000
         background = self.background_route.get()
-        battle = self.battle_gate()
+        battle = self.battle_gate(background)
         chat = None
         if not use_bar and self.use_default_chat.get():
             if self.chat_gate is None or self.chat_reference[0] != (self.target, self.client_bounds()[2:]):
@@ -693,28 +710,13 @@ class App:
         status = "Ataques parados."
         try:
             kb = keyboard.Controller()
-            pointer = mouse.Controller() if bar is not None or self.battle_target_point is not None else None
-            aimed = False
+            pointer = mouse.Controller() if bar is not None else None
 
             def ready():
-                nonlocal aimed
                 if not win32gui.IsWindow(target):
                     raise RuntimeError("A janela do OTP foi fechada.")
-                if not battle():
-                    aimed = False
-                    return False
-                if not (background or self.foreground()):
-                    return False
-                if self.battle_required.is_set() and not aimed:
-                    if self.battle_config is None or self.battle_target_point is None:
-                        return False
-                    aimed = self.click_bar_point(target, self.battle_config[1], self.battle_target_point,
-                                                 pointer, self.attack_cancel, background)
-                    if aimed:
-                        self.commands.put(("attack_progress", "Clique da mira enviado à primeira linha."))
-                    else:
-                        return False
-                return chat is None or chat.ready()
+                return ((background or self.foreground()) and battle(self.attack_cancel)
+                        and (chat is None or chat.ready()))
 
             def send(vk, pressed):
                 if background or not self.foreground():
@@ -970,7 +972,7 @@ class App:
         self.select()
         self.validate_poke_config()
         background = self.background_route.get()
-        battle = self.battle_gate()
+        battle = self.battle_gate(background)
         if not background:
             self.focus()
         self.start_poke_bar(background, battle)
@@ -992,7 +994,7 @@ class App:
             pointer = mouse.Controller()
 
             def click(point):
-                if not battle():
+                if not battle(stop):
                     return False
                 return self.click_bar_point(target, size, point, pointer, stop, background)
 
@@ -1002,12 +1004,12 @@ class App:
         finally:
             self.commands.put(("extra_done", mode, result))
 
-    def click_bar_point(self, target, size, point, pointer, stop, background):
+    def click_bar_point(self, target, size, point, pointer, stop, background, *, aim=False):
         with self.click_lock:
             if stop.is_set():
                 return False
             if background:
-                click_minimap(target, *point, size)
+                click_minimap(target, *point, size, hold=.055 if aim else 0)
                 return True
             if not self.foreground():
                 return False
