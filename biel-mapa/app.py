@@ -13,7 +13,7 @@ import win32gui
 from PIL import Image, ImageGrab, ImageTk
 from pynput import keyboard, mouse
 
-from attacks import repeat_attacks
+from attacks import DefaultChatGate, repeat_attacks
 from poke_tools import BattlePresence, LureGate, SceneLure, cycle_pokemon
 from loot import LootDeadline, LootHistory, collect_loot, crop, decode_loot, encode_loot, find_body, loot_panel_open, slots_in_row
 from hunt import load_combat, load_hunt, save_combat, save_hunt
@@ -34,6 +34,7 @@ class App:
         self.map_client_size = None
         self.actions = []
         self.attack_actions = []
+        self.chat_reference = self.chat_gate = None
         self.attack_cancel = threading.Event()
         self.attack_worker = None
         self.battle_config = None
@@ -106,6 +107,14 @@ class App:
                         variable=self.modern_capture).pack(anchor="w", pady=3)
         ttk.Label(frame, textvariable=self.status, wraplength=510).pack(fill="x", pady=6)
         ttk.Label(frame, textvariable=self.attack_status, wraplength=510).pack(fill="x", pady=(0, 4))
+        chat_options = ttk.Frame(frame)
+        chat_options.pack(fill="x", pady=1)
+        self.use_default_chat = tk.BooleanVar(value=False)
+        ttk.Checkbutton(chat_options, text="Ataques só no Default", variable=self.use_default_chat).pack(side="left")
+        ttk.Button(chat_options, text="Marcar Default ativo",
+                   command=lambda: self.run_command(lambda: self.configure_chat(True))).pack(side="left")
+        ttk.Button(chat_options, text="Registrar privado",
+                   command=lambda: self.run_command(lambda: self.configure_chat(False))).pack(side="left")
         self.extra_status = tk.StringVar(value="Poké Bar parada.")
         poke_options = ttk.Frame(frame)
         poke_options.pack(fill="x", pady=1)
@@ -487,6 +496,37 @@ class App:
             raise ValueError("Calibre o Battle vazio para a janela e o tamanho atuais.")
         return self.battle_presence
 
+    def configure_chat(self, selected):
+        if self.attack_worker or self.worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de calibrar o chat.")
+        self.select()
+        self.busy = True
+        try:
+            self.focus()
+            frame = self.capture()
+            key = self.target, frame.shape[::-1]
+            if selected:
+                title = "Com Default ativo, selecione apenas a aba Default e pressione Enter"
+                x, y, w, h = map(int, cv2.selectROI(title, frame, False, False))
+                if min(w, h) < 8:
+                    return
+                roi = x, y, w, h
+                self.chat_reference = key, roi, crop(frame, roi).copy()
+                self.chat_gate = None
+                self.use_default_chat.set(True)
+                self.attack_status.set("Agora abra um privado e clique em Registrar privado.")
+            else:
+                if self.chat_reference is None or self.chat_reference[0] != key:
+                    raise ValueError("Marque o Default ativo para a janela e o tamanho atuais.")
+                _, roi, default = self.chat_reference
+                source = WindowMinimap(self.target, roi, key[1], require_contrast=False)
+                self.chat_gate = DefaultChatGate(source.read, default, crop(frame, roi).copy())
+                self.attack_status.set("Chat calibrado. Os ataques só rodam na aba Default.")
+        finally:
+            cv2.destroyAllWindows()
+            self.busy = False
+            self.root.deiconify()
+
     def toggle_attacks(self):
         if self.attack_worker:
             self.attack_cancel.set()
@@ -500,14 +540,20 @@ class App:
         if not background:
             self.focus()
         battle = self.battle_gate()
+        chat = None
+        if self.use_default_chat.get():
+            if self.chat_gate is None or self.chat_reference[0] != (self.target, self.client_bounds()[2:]):
+                self.root.deiconify()
+                raise ValueError("Calibre a aba Default ativa e registre um privado para habilitar os ataques.")
+            chat = self.chat_gate
         self.attack_cancel.clear()
         self.attack_worker = threading.Thread(
-            target=self.play_attacks, args=(tuple(self.attack_actions), self.target, background, battle), daemon=True
+            target=self.play_attacks, args=(tuple(self.attack_actions), self.target, background, battle, chat), daemon=True
         )
         self.attack_status.set("Ataques rodando. F6 para parar.")
         self.attack_worker.start()
 
-    def play_attacks(self, actions, target, background, battle):
+    def play_attacks(self, actions, target, background, battle, chat):
         status = "Ataques parados."
         try:
             kb = keyboard.Controller()
@@ -516,7 +562,8 @@ class App:
                 if not win32gui.IsWindow(target):
                     raise RuntimeError("A janela do OTP foi fechada.")
                 return ((background or self.foreground())
-                        and (battle is None or battle.ready()))
+                        and (battle is None or battle.ready())
+                        and (chat is None or chat.ready()))
 
             def send(vk, pressed):
                 if background or not self.foreground():

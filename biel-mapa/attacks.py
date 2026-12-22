@@ -1,6 +1,9 @@
 """Replay recorded attack keys independently of Hunt navigation."""
 
 
+import cv2
+
+
 def repeat_attacks(actions, stop, ready, send, release):
     held = set()
     try:
@@ -27,3 +30,21 @@ def repeat_attacks(actions, stop, ready, send, release):
     finally:
         for key in held:
             release(key)
+
+
+class DefaultChatGate:
+    def __init__(self, read, selected, unselected):
+        self.read = read
+        self.selected = selected
+        self.unselected = unselected
+        self.separation = cv2.absdiff(selected, unselected).mean()
+        if self.separation < 2:
+            raise ValueError("Marque a parte da aba Default que muda quando ela é selecionada.")
+
+    def ready(self):
+        frame = self.read()
+        if frame is None or frame.shape != self.selected.shape:
+            return False
+        match = cv2.absdiff(frame, self.selected).mean()
+        other = cv2.absdiff(frame, self.unselected).mean()
+        return match <= self.separation * .35 and other - match >= self.separation * .35
