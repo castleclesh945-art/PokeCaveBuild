@@ -15,7 +15,7 @@ from pynput import keyboard, mouse
 
 from attacks import repeat_attacks
 from poke_tools import BattlePresence, LureGate, SceneLure, cycle_pokemon
-from loot import LootHistory, collect_loot, crop, decode_loot, encode_loot, find_body, loot_panel_open, slots_in_row
+from loot import LootDeadline, LootHistory, collect_loot, crop, decode_loot, encode_loot, find_body, loot_panel_open, slots_in_row
 from hunt import load_combat, load_hunt, save_combat, save_hunt
 from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker
 from window_capture import WindowMinimap, click_minimap, send_key
@@ -971,43 +971,44 @@ class App:
             history = self.loot_history
             next_scan = next_status = 0.0
             failed_bodies = LootHistory(area)
+            skip_loot_leg = False
 
-            def throw_pokeball(body):
+            def throw_pokeball(body, stop):
                 if not use_pokeball or body is None:
                     return
                 for attempt in range(1, 3):
                     with self.click_lock:
-                        if self.cancel.is_set():
+                        if stop.is_set():
                             return
                         frame = read_loot()
                         if frame is None or loot_panel_open(frame, header, header_sample):
                             return
                         current = find_body(frame, area, bodies, near=body)
-                        if current is None:
+                        if current is None or (isinstance(stop, LootDeadline) and time.monotonic() + .15 >= stop.deadline):
                             return
                         replay_key(113, True)  # F2
                         replay_key(113, False)
-                        if self.cancel.wait(.1) or not loot_click(current, False):
+                        if stop.wait(.1) or not loot_click(current, False):
                             return
                         body = current
                     self.commands.put(("progress", f"Auto Loot: tentativa {attempt}/2 de Pokébola."))
-                    if self.cancel.wait(.45):
+                    if stop.wait(.45):
                         return
 
-            def cancel_loot_walk():
-                if self.cancel.is_set():
+            def cancel_loot_walk(stop):
+                if stop.is_set():
                     return False
                 replay_key(loot_stop_vk, True)
                 try:
-                    self.cancel.wait(.06)
+                    stop.wait(.06)
                 finally:
                     replay_key(loot_stop_vk, False)
-                return not self.cancel.wait(.24)
+                return not stop.wait(.24)
 
             def loot(_moving):
-                nonlocal next_scan, next_status
+                nonlocal next_scan, next_status, skip_loot_leg
                 now = time.monotonic()
-                if now < next_scan or self.cancel.is_set():
+                if skip_loot_leg or now < next_scan or self.cancel.is_set():
                     return False
                 next_scan = now + .25
                 frame = read_loot()
@@ -1036,10 +1037,16 @@ class App:
                     return False
 
                 self.commands.put(("progress", "Auto Loot: corpo confirmado. Hunt pausada."))
+                deadline = time.monotonic() + 3
+                stop = LootDeadline(self.cancel, deadline - .18)
+
+                def timed_click(point, right):
+                    return not stop.is_set() and loot_click(point, right)
+
                 try:
-                    if not cancel_loot_walk():
+                    if not cancel_loot_walk(stop):
                         return True
-                    while not self.cancel.is_set():
+                    while not stop.is_set():
                         frame = read_loot()
                         if frame is None:
                             break
@@ -1049,20 +1056,27 @@ class App:
                         body = find_body(frame, area, bodies, excluded)
                         if body is None:
                             break
-                        result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
+                        result = collect_loot(read_loot, timed_click, stop, loot_options, body)
                         if result == "loot recolhido":
                             history.remember(body)
-                            throw_pokeball(body)
+                            throw_pokeball(body, stop)
                             self.commands.put(("progress", "Auto Loot: corpo recolhido. Procurando o próximo."))
                             continue
                         failed_bodies.remember(body)
                         if result == "o painel do corpo não abriu":
-                            throw_pokeball(body)
+                            throw_pokeball(body, stop)
                         self.commands.put(("progress", f"Auto Loot: {result}. Procurando o próximo."))
-                        if not cancel_loot_walk():
+                        if not cancel_loot_walk(stop):
                             break
                 finally:
                     next_scan = time.monotonic() + .8
+                    if stop.is_set() and not self.cancel.is_set():
+                        skip_loot_leg = True
+                        if time.monotonic() < deadline:
+                            frame = read_loot()
+                            if time.monotonic() < deadline and loot_panel_open(frame, header, header_sample):
+                                loot_click(loot_options[-1], False)
+                        self.commands.put(("progress", "Auto Loot: limite de 3 s. Seguindo a Hunt."))
                 if not self.cancel.is_set():
                     self.commands.put(("progress", "Auto Loot: retomando o mesmo destino da Hunt."))
                 return True
@@ -1095,7 +1109,7 @@ class App:
                 if result == "loot recolhido":
                     history.remember(body)
                 if result in ("loot recolhido", "o painel do corpo não abriu"):
-                    throw_pokeball(body)
+                    throw_pokeball(body, self.cancel)
                 status = f"Auto Loot: {result}."
                 return
             if background and total_destinations:
@@ -1138,6 +1152,7 @@ class App:
                                     f"Destino {destination_number} de {total_destinations}")
                         self.commands.put(("progress", progress))
                         try:
+                            skip_loot_leg = False
                             self.navigate(arg, value, pointer, background_capture, lure,
                                           scan_for_visible=test_number is None, retry_click=test_number is None, loot=loot)
                         except DestinationNotVisible as error:

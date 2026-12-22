@@ -1,5 +1,6 @@
 """Collect visible loot during the Hunt using calibrated screen regions."""
 import base64
+import time
 
 import cv2
 import numpy as np
@@ -78,6 +79,19 @@ def loot_panel_open(frame, header, sample):
     return frame is not None and cv2.matchTemplate(
         crop(frame, header), sample, cv2.TM_CCOEFF_NORMED
     )[0, 0] >= .85
+
+
+class LootDeadline:
+    def __init__(self, cancel, deadline):
+        self.cancel = cancel
+        self.deadline = deadline
+
+    def is_set(self):
+        return self.cancel.is_set() or time.monotonic() >= self.deadline
+
+    def wait(self, seconds):
+        remaining = self.deadline - time.monotonic()
+        return remaining <= 0 or self.cancel.wait(min(seconds, remaining)) or self.is_set()
 
 
 def collect_loot(read, click, cancel, config, body):
