@@ -21,7 +21,7 @@ from visual import ArrivalDistanceError, DestinationNotVisible, follow_destinati
 from window_capture import WindowMinimap, click_minimap, send_key
 
 
-HOTKEYS = {keyboard.Key.f5: "toggle_extra", keyboard.Key.f6: "toggle_attacks", keyboard.Key.f7: "mark", keyboard.Key.f8: "record", keyboard.Key.f9: "play", keyboard.Key.f10: "stop"}
+HOTKEYS = {keyboard.Key.f6: "toggle_combat", keyboard.Key.f7: "mark", keyboard.Key.f8: "record", keyboard.Key.f9: "play", keyboard.Key.f10: "stop"}
 
 
 class App:
@@ -88,7 +88,7 @@ class App:
             ("Atualizar janelas", self.refresh),
             ("Selecionar minimapa", self.configure_map),
             ("Gravar ataques · F8", self.record),
-            ("Iniciar / parar ataques · F6", self.toggle_attacks),
+            ("Iniciar / parar ataques e Poké Bar · F6", self.toggle_combat),
             ("Marcar destino no mapa · F7", self.mark),
             ("Testar destino", self.test_destination),
             ("Salvar Hunt", self.save_route),
@@ -130,7 +130,7 @@ class App:
         poke_options.pack(fill="x", pady=1)
         ttk.Button(poke_options, text="Calibrar Poké Bar",
                    command=lambda: self.run_command(self.configure_poke)).pack(side="left")
-        ttk.Button(poke_options, text="Iniciar/parar Poké Bar · F5",
+        ttk.Button(poke_options, text="Iniciar/parar Poké Bar",
                    command=lambda: self.run_command(self.toggle_extra)).pack(side="left")
         combat_options = ttk.Frame(frame)
         combat_options.pack(fill="x", pady=1)
@@ -150,7 +150,7 @@ class App:
                    command=lambda: self.run_command(self.configure_lure)).pack(side="left", padx=4)
         ttk.Label(lure_options, text="Parar com").pack(side="left", padx=(6, 2))
         ttk.Combobox(lure_options, textvariable=self.lure_key, state="readonly", width=6,
-                     values=("Esc", "Espaço", "F1", "F2", "F3", "F4", "F11", "F12")).pack(side="left")
+                     values=("Esc", "Espaço", "F1", "F2", "F3", "F4", "F5", "F11", "F12")).pack(side="left")
         ttk.Label(frame, textvariable=self.extra_status, wraplength=510).pack(fill="x", pady=4)
         loot_options = ttk.Frame(frame)
         loot_options.pack(fill="x", pady=2)
@@ -557,10 +557,18 @@ class App:
             raise ValueError("Informe um intervalo entre 100 e 5000 ms.")
         return milliseconds
 
-    def toggle_attacks(self):
-        if self.attack_worker:
+    def toggle_combat(self):
+        poke_running = "Poké Bar" in self.extra_workers
+        if self.attack_worker or poke_running:
             self.attack_cancel.set()
+            self.extra_stops["Poké Bar"].set()
             return
+        self.select()
+        self.validate_poke_config()
+        background, battle = self.start_attacks()
+        self.start_poke_bar(background, battle)
+
+    def start_attacks(self):
         if self.recording:
             raise ValueError("Encerre a gravação com F8 antes de iniciar os ataques.")
         use_bar = self.use_attack_bar.get()
@@ -591,6 +599,7 @@ class App:
         )
         self.attack_status.set("Ataques rodando. F6 para parar.")
         self.attack_worker.start()
+        return background, battle
 
     def play_attacks(self, actions, target, background, battle, chat, bar, interval):
         status = "Ataques parados."
@@ -845,27 +854,33 @@ class App:
             self.busy = False
             self.root.deiconify()
 
-    def toggle_extra(self):
-        mode = "Poké Bar"
-        stop = self.extra_stops[mode]
-        if mode in self.extra_workers:
-            stop.set()
-            return
+    def validate_poke_config(self):
         if self.recording:
             raise ValueError("Encerre a gravação antes de iniciar.")
         config = self.poke_config
+        if config is None or config[:2] != (self.target, self.client_bounds()[2:]):
+            raise ValueError("Calibre a Poké Bar para a janela e o tamanho atuais.")
+
+    def toggle_extra(self):
+        if "Poké Bar" in self.extra_workers:
+            self.extra_stops["Poké Bar"].set()
+            return
         self.select()
-        if config is None or config[0] != self.target or config[1] != self.client_bounds()[2:]:
-            raise ValueError(f"Calibre {mode} para a janela e o tamanho atuais.")
+        self.validate_poke_config()
         background = self.background_route.get()
+        battle = self.battle_gate()
         if not background:
             self.focus()
-        battle = self.battle_gate()
+        self.start_poke_bar(background, battle)
+
+    def start_poke_bar(self, background, battle):
+        mode = "Poké Bar"
+        stop = self.extra_stops[mode]
         stop.clear()
         worker = threading.Thread(target=self.play_extra,
-                                  args=(mode, config, stop, background, battle), daemon=True)
+                                  args=(mode, self.poke_config, stop, background, battle), daemon=True)
         self.extra_workers[mode] = worker
-        self.extra_status.set(f"{mode} em execução.")
+        self.extra_status.set("Poké Bar em execução.")
         worker.start()
 
     def play_extra(self, mode, config, stop, background, battle):
