@@ -151,6 +151,8 @@ class App:
                    command=lambda: self.run_command(self.configure_battle_target)).pack(anchor="w")
         ttk.Button(frame, text="Testar sensor e mira",
                    command=lambda: self.run_command(self.test_battle_aim)).pack(anchor="w")
+        ttk.Button(frame, text="Calibrar marca de alvo",
+                   command=lambda: self.run_command(self.configure_aim_reference)).pack(anchor="w")
         lure_options = ttk.Frame(frame)
         lure_options.pack(fill="x", pady=2)
         ttk.Checkbutton(lure_options, text="Lure", variable=self.use_lure).pack(side="left")
@@ -380,7 +382,7 @@ class App:
         battle = None
         if self.battle_presence is not None:
             battle = (self.battle_config[1], self.battle_roi, self.battle_target_point,
-                      self.battle_presence.empty, self.use_battle.get())
+                      self.battle_presence.empty, self.use_battle.get(), self.battle_presence.aim_reference)
         if not self.attack_actions and self.poke_config is None and loot is None and bar is None and battle is None:
             raise ValueError("Grave ataques ou calibre a Poké Bar, o Battle ou o Auto Loot antes de salvar.")
         filename = filedialog.asksaveasfilename(parent=self.root, defaultextension=".combat",
@@ -420,8 +422,9 @@ class App:
                 self.attack_interval.set(str(bar[2]))
                 self.use_attack_bar.set(bar[3])
             if battle is not None:
-                _, roi, point, empty, enabled = battle
+                _, roi, point, empty, enabled, reference = battle
                 self.set_battle_calibration(size, roi, point, empty)
+                self.battle_presence.aim_reference = reference
                 self.use_battle.set(enabled)
         if attacks:
             self.attack_actions = attacks
@@ -552,6 +555,32 @@ class App:
             self.busy = False
             self.root.deiconify()
 
+    def configure_aim_reference(self):
+        if self.attack_worker or self.worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de calibrar.")
+        self.select()
+        if self.battle_config != (self.target, self.client_bounds()[2:]):
+            raise ValueError("Calibre o Battle vazio primeiro.")
+        self.busy = True
+        try:
+            self.focus()
+            row = crop(self.capture(), self.battle_roi)
+            title = "Com um inimigo mirado, marque só a borda ou faixa da seleção"
+            x, y, w, h = map(int, cv2.selectROI(title, row, False, False))
+            if min(w, h) < 2 or max(w, h) < 8:
+                return
+            roi = x, y, w, h
+            sample = crop(row, roi).copy()
+            if cv2.absdiff(sample, crop(self.battle_presence.empty, roi)).mean() < 8:
+                raise ValueError("Marque a parte do Battle que muda de cor quando você mira.")
+            self.battle_presence.aim_reference = roi, sample
+            self.battle_presence.reset()
+            self.extra_status.set("Marca de alvo calibrada. Salve o perfil para reutilizar.")
+        finally:
+            cv2.destroyAllWindows()
+            self.busy = False
+            self.root.deiconify()
+
     def test_battle_aim(self):
         if self.attack_worker or self.worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de testar a mira.")
@@ -603,9 +632,10 @@ class App:
         pointer = mouse.Controller() if sensor is not None and not background else None
         aim_lock = threading.Lock()
         aimed = False
+        retry_at = 0.0
 
         def ready(stop):
-            nonlocal aimed
+            nonlocal aimed, retry_at
             with aim_lock:
                 if not self.battle_required.is_set():
                     aimed = False
@@ -613,11 +643,17 @@ class App:
                 if sensor is None or not sensor.ready():
                     aimed = False
                     return False
-                if not aimed:
+                if sensor.aim_reference is not None:
+                    if sensor.aim_visible:
+                        aimed = True
+                        return True
+                    aimed = False
+                if not aimed and time.monotonic() >= retry_at:
                     aimed = self.click_bar_point(target, size, point, pointer, stop, background, aim=True)
                     if aimed:
+                        retry_at = time.monotonic() + .7
                         self.commands.put(("attack_progress", "Clique da mira enviado à primeira linha."))
-                return aimed
+                return aimed and sensor.aim_reference is None
 
         return ready
 

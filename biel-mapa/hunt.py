@@ -135,10 +135,13 @@ def save_combat(path, attacks, poke, loot=None, *, attack_bar=None, battle=None)
     if attack_bar is not None:
         data["attack_bar"] = attack_bar
     if battle is not None:
-        size, roi, point, empty, enabled = battle
+        size, roi, point, empty, enabled, reference = battle
         data["battle"] = {"size": size, "roi": roi, "point": point,
                           "empty": base64.b64encode(empty.tobytes()).decode("ascii"),
                           "enabled": enabled}
+        if reference is not None:
+            marker_roi, marker = reference
+            data["battle"]["aim"] = {"roi": marker_roi, "pixels": base64.b64encode(marker.tobytes()).decode("ascii")}
     write_json(path, data)
 
 
@@ -189,5 +192,17 @@ def load_combat(path):
         pixels = base64.b64decode(battle["empty"], validate=True)
         if len(pixels) != w*h:
             raise ValueError("Imagem da primeira linha do Battle inválida.")
-        battle = size, (x, y, w, h), (px, py), np.frombuffer(pixels, dtype=np.uint8).reshape(h, w), battle.get("enabled") is True
+        reference = None
+        aim = battle.get("aim")
+        if aim is not None:
+            if not isinstance(aim, dict) or not isinstance(aim.get("pixels"), str):
+                raise ValueError("Marca de alvo inválida.")
+            mx, my, mw, mh = integers(aim.get("roi"), 4)
+            marker = base64.b64decode(aim["pixels"], validate=True)
+            if (min(mx, my) < 0 or min(mw, mh) < 2 or mx+mw > w or my+mh > h
+                    or len(marker) != mw*mh):
+                raise ValueError("Marca de alvo fora da primeira linha.")
+            reference = (mx, my, mw, mh), np.frombuffer(marker, dtype=np.uint8).reshape(mh, mw)
+        battle = (size, (x, y, w, h), (px, py), np.frombuffer(pixels, dtype=np.uint8).reshape(h, w),
+                  battle.get("enabled") is True, reference)
     return attacks, None if poke is None else read_points(poke, 2, "Poké Bar"), data.get("loot"), bar, battle
