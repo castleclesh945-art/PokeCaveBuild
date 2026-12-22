@@ -29,6 +29,7 @@ class BattlePresence:
         self.next_read = 0
         self.streak = 0
         self.active = False
+        self.frame_available = False
         self.kernel = np.ones((3, 3), dtype=np.uint8)
 
     def reset(self):
@@ -42,16 +43,26 @@ class BattlePresence:
                 return self.active
             frame = self.capture()
             self.next_read = time.monotonic() + .09
-            if frame is None or frame.shape != self.empty.shape:
+            self.frame_available = frame is not None and frame.shape == self.empty.shape
+            if not self.frame_available:
                 self.streak = 0
                 self.active = False
                 return False
 
+            # The first Battle entry can render as thin text and a narrow life bar.
+            # Detect a newly bright horizontal run before filtering out thin noise.
+            interior = frame[2:-2, 2:-2].astype(np.int16)
+            empty_interior = self.empty[2:-2, 2:-2].astype(np.int16)
+            brighter = (interior - empty_interior >= 24).astype(np.uint8)
+            bar_width = max(12, min(24, brighter.shape[1] // 3))
+            life_bar = (brighter.shape[1] >= bar_width and cv2.morphologyEx(
+                brighter, cv2.MORPH_OPEN, np.ones((1, bar_width), dtype=np.uint8),
+                borderType=cv2.BORDER_CONSTANT, borderValue=0).any())
+
             changed = (cv2.absdiff(frame, self.empty) >= 26).astype(np.uint8)
-            # Ignore isolated noise and thin outlines around the Battle panel.
             changed = cv2.morphologyEx(changed, cv2.MORPH_OPEN, self.kernel)
             density = cv2.boxFilter(changed.astype(np.float32), -1, (8, 8), borderType=cv2.BORDER_CONSTANT)
-            if density.max() < .55:
+            if density.max() < .55 and not life_bar:
                 self.streak = 0
                 self.active = False
             else:

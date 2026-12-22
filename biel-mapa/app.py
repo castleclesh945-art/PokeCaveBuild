@@ -149,6 +149,8 @@ class App:
                    command=lambda: self.run_command(self.configure_battle)).pack(anchor="w")
         ttk.Button(frame, text="Marcar clique da mira",
                    command=lambda: self.run_command(self.configure_battle_target)).pack(anchor="w")
+        ttk.Button(frame, text="Testar sensor e mira",
+                   command=lambda: self.run_command(self.test_battle_aim)).pack(anchor="w")
         lure_options = ttk.Frame(frame)
         lure_options.pack(fill="x", pady=2)
         ttk.Checkbutton(lure_options, text="Lure", variable=self.use_lure).pack(side="left")
@@ -548,6 +550,32 @@ class App:
                 self.extra_status.set("Clique da mira marcado. Salve o perfil para reutilizar.")
         finally:
             self.busy = False
+            self.root.deiconify()
+
+    def test_battle_aim(self):
+        if self.attack_worker or self.worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de testar a mira.")
+        self.select()
+        size = self.client_bounds()[2:]
+        if self.battle_config != (self.target, size):
+            raise ValueError("Calibre o Battle para a janela e o tamanho atuais.")
+        background = self.background_route.get()
+        try:
+            if not background:
+                self.focus()
+            self.battle_presence.reset()
+            self.battle_presence.ready()
+            time.sleep(.12)
+            if not self.battle_presence.ready():
+                status = ("Battle: nenhum alvo reconhecido na primeira linha."
+                          if self.battle_presence.frame_available else "Battle: imagem indisponível.")
+            elif self.click_bar_point(self.target, size, self.battle_target_point, mouse.Controller(),
+                                      threading.Event(), background):
+                status = "Battle: alvo detectado e clique enviado."
+            else:
+                status = "Battle: alvo detectado, mas a janela perdeu o foco antes do clique."
+            self.attack_status.set(status)
+        finally:
             self.root.deiconify()
 
     def set_battle_calibration(self, size, roi, point, empty):
