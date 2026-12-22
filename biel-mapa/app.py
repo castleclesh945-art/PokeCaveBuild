@@ -143,7 +143,7 @@ class App:
         self.use_battle.trace_add("write", self.update_battle_requirement)
         ttk.Checkbutton(frame, text="Poké Bar e ataques só com alvo no Battle",
                         variable=self.use_battle).pack(anchor="w")
-        ttk.Button(frame, text="Calibrar Battle vazio",
+        ttk.Button(frame, text="Calibrar painel do Battle",
                    command=lambda: self.run_command(self.configure_battle)).pack(anchor="w")
         lure_options = ttk.Frame(frame)
         lure_options.pack(fill="x", pady=2)
@@ -497,16 +497,25 @@ class App:
         try:
             self.focus()
             frame = self.capture()
-            title = "Battle vazio: marque só a coluna dos ícones da segunda linha para baixo"
-            x, y, w, h = map(int, cv2.selectROI(title, frame, False, False))
-            if min(w, h) < 8:
+            title = "Battle: com apenas seu Pokémon na lista, marque a área das linhas e confirme com Enter"
+            x, y, width, height = map(int, cv2.selectROI(title, frame, False, False))
+            if width < 8 or height < 16:
                 return
+            cv2.destroyWindow(title)
+            panel = crop(frame, (x, y, width, height))
+            separator = self.choose_point(panel, "Battle: clique na divisória abaixo da primeira linha")
+            if separator is None:
+                return
+            first_row_end = separator[1] + 1
+            if first_row_end < 8 or height - first_row_end < 8:
+                raise ValueError("Marque o fim da primeira linha e deixe espaço para as linhas abaixo.")
             size = frame.shape[::-1]
-            source = WindowMinimap(self.target, (x, y, w, h), size, require_contrast=False)
+            watched = x, y + first_row_end, width, height - first_row_end
+            source = WindowMinimap(self.target, watched, size, require_contrast=False)
             self.battle_config = self.target, size
-            self.battle_presence = BattlePresence(source.read, frame[y:y+h, x:x+w].copy())
+            self.battle_presence = BattlePresence(source.read, crop(frame, watched).copy())
             self.use_battle.set(True)
-            self.extra_status.set("Battle calibrado. Inicie a Poké Bar e os ataques para aguardar alvos.")
+            self.extra_status.set("Battle calibrado. A primeira linha será ignorada.")
         finally:
             cv2.destroyAllWindows()
             self.busy = False
