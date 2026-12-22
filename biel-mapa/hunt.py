@@ -124,7 +124,7 @@ def load_hunt(path, *, include_marker=False):
     return (*route, marker_image)
 
 
-def save_combat(path, attacks, poke, loot=None):
+def save_combat(path, attacks, poke, loot=None, *, attack_bar=None):
     keys = [[delay, vk, pressed] for _, delay, (_, vk, pressed) in attacks]
     data = {"version": 1, "type": "biel-combat", "attacks": keys}
     if poke is not None:
@@ -132,6 +132,8 @@ def save_combat(path, attacks, poke, loot=None):
         data["poke_bar"] = {"size": size, "points": points}
     if loot is not None:
         data["loot"] = loot
+    if attack_bar is not None:
+        data["attack_bar"] = attack_bar
     write_json(path, data)
 
 
@@ -152,13 +154,21 @@ def load_combat(path):
                 or type(vk) is not int or not 1 <= vk <= 254 or type(pressed) is not bool):
             raise ValueError("Ataque gravado inválido.")
         attacks.append(("input", delay, ("key", vk, pressed)))
+    def read_points(value, minimum, label):
+        if not isinstance(value, dict) or not isinstance(value.get("points"), list):
+            raise ValueError(f"{label}: calibração inválida.")
+        size = integers(value.get("size"), 2)
+        points = tuple(integers(point, 2) for point in value["points"])
+        if len(points) < minimum or any(not (0 <= x < size[0] and 0 <= y < size[1]) for x, y in points):
+            raise ValueError(f"{label}: pontos inválidos.")
+        return size, points
+
     poke = data.get("poke_bar")
-    if poke is None:
-        return attacks, None, data.get("loot")
-    if not isinstance(poke, dict) or not isinstance(poke.get("points"), list):
-        raise ValueError("Poké Bar inválida.")
-    size = integers(poke.get("size"), 2)
-    points = tuple(integers(point, 2) for point in poke["points"])
-    if len(points) < 2 or any(not (0 <= x < size[0] and 0 <= y < size[1]) for x, y in points):
-        raise ValueError("Pontos da Poké Bar inválidos.")
-    return attacks, (size, points), data.get("loot")
+    bar = data.get("attack_bar")
+    if bar is not None:
+        size, points = read_points(bar, 1, "Barra de ataques")
+        interval = bar.get("interval_ms")
+        if type(interval) is not int or not 100 <= interval <= 5000:
+            raise ValueError("Intervalo inválido na barra de ataques.")
+        bar = size, points, interval, bar.get("enabled") is True
+    return attacks, None if poke is None else read_points(poke, 2, "Poké Bar"), data.get("loot"), bar

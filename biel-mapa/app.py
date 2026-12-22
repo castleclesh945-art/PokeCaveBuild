@@ -34,6 +34,7 @@ class App:
         self.map_client_size = None
         self.actions = []
         self.attack_actions = []
+        self.attack_bar = None
         self.chat_reference = self.chat_gate = None
         self.attack_cancel = threading.Event()
         self.attack_worker = None
@@ -107,6 +108,15 @@ class App:
                         variable=self.modern_capture).pack(anchor="w", pady=3)
         ttk.Label(frame, textvariable=self.status, wraplength=510).pack(fill="x", pady=6)
         ttk.Label(frame, textvariable=self.attack_status, wraplength=510).pack(fill="x", pady=(0, 4))
+        attack_bar_options = ttk.Frame(frame)
+        attack_bar_options.pack(fill="x", pady=1)
+        self.use_attack_bar = tk.BooleanVar(value=False)
+        self.attack_interval = tk.StringVar(value="250")
+        ttk.Checkbutton(attack_bar_options, text="F6 usa a barra", variable=self.use_attack_bar).pack(side="left")
+        ttk.Button(attack_bar_options, text="Calibrar barra de ataques",
+                   command=lambda: self.run_command(self.configure_attack_bar)).pack(side="left")
+        ttk.Label(attack_bar_options, text="Intervalo (ms)").pack(side="left", padx=4)
+        ttk.Entry(attack_bar_options, textvariable=self.attack_interval, width=6).pack(side="left")
         chat_options = ttk.Frame(frame)
         chat_options.pack(fill="x", pady=1)
         self.use_default_chat = tk.BooleanVar(value=False)
@@ -354,12 +364,17 @@ class App:
             key, area, bodies = self.loot_bodies
             loot = encode_loot(area, bodies, self.loot_panel[1], key[1], self.loot_stop_key.get())
             loot["use_pokeball"] = self.loot_pokeball.get()
-        if not self.attack_actions and self.poke_config is None and loot is None:
+        bar = None
+        if self.attack_bar is not None:
+            _, size, points = self.attack_bar
+            bar = {"size": size, "points": points, "interval_ms": self.attack_interval_ms(),
+                   "enabled": self.use_attack_bar.get()}
+        if not self.attack_actions and self.poke_config is None and loot is None and bar is None:
             raise ValueError("Grave ataques ou calibre a Poké Bar ou o Auto Loot antes de salvar.")
         filename = filedialog.asksaveasfilename(parent=self.root, defaultextension=".combat",
                                                filetypes=[("Combate do Biel", "*.combat")])
         if filename:
-            save_combat(Path(filename), self.attack_actions, self.poke_config, loot)
+            save_combat(Path(filename), self.attack_actions, self.poke_config, loot, attack_bar=bar)
             self.extra_status.set("Perfil de combate salvo.")
 
     def load_combat_profile(self):
@@ -368,12 +383,14 @@ class App:
         filename = filedialog.askopenfilename(parent=self.root, filetypes=[("Combate do Biel", "*.combat")])
         if not filename:
             return
-        attacks, poke, loot = load_combat(Path(filename))
-        if poke is not None or loot is not None:
+        attacks, poke, loot, bar = load_combat(Path(filename))
+        if poke is not None or loot is not None or bar is not None:
             self.select()
             size = self.client_bounds()[2:]
             if poke is not None and poke[0] != size:
                 raise ValueError("Use o mesmo tamanho de janela em que salvou a Poké Bar.")
+            if bar is not None and bar[0] != size:
+                raise ValueError("Use o mesmo tamanho de janela em que salvou a barra de ataques.")
             if loot is not None:
                 area, bodies, panel, stop_key = decode_loot(loot, size)
                 key = self.target, size
@@ -384,6 +401,10 @@ class App:
                 self.loot_pokeball.set(loot.get("use_pokeball") is True)
             if poke is not None:
                 self.poke_config = self.target, size, poke[1]
+            if bar is not None:
+                self.attack_bar = self.target, size, bar[1]
+                self.attack_interval.set(str(bar[2]))
+                self.use_attack_bar.set(bar[3])
         if attacks:
             self.attack_actions = attacks
             self.attack_status.set("Ataques carregados. F6 para iniciar.")
@@ -527,33 +548,51 @@ class App:
             self.busy = False
             self.root.deiconify()
 
+    def attack_interval_ms(self):
+        try:
+            milliseconds = int(self.attack_interval.get())
+        except ValueError as error:
+            raise ValueError("Informe um intervalo inteiro entre 100 e 5000 ms.") from error
+        if not 100 <= milliseconds <= 5000:
+            raise ValueError("Informe um intervalo entre 100 e 5000 ms.")
+        return milliseconds
+
     def toggle_attacks(self):
         if self.attack_worker:
             self.attack_cancel.set()
             return
         if self.recording:
             raise ValueError("Encerre a gravação com F8 antes de iniciar os ataques.")
-        if not self.attack_actions:
+        use_bar = self.use_attack_bar.get()
+        if not use_bar and not self.attack_actions:
             raise ValueError("Grave as teclas de ataque com F8 primeiro.")
         self.select()
+        bar = None
+        interval = None
+        if use_bar:
+            if self.attack_bar is None or self.attack_bar[:2] != (self.target, self.client_bounds()[2:]):
+                raise ValueError("Calibre a barra de ataques para a janela e tamanho atuais.")
+            bar = self.attack_bar
+            interval = self.attack_interval_ms() / 1000
         background = self.background_route.get()
-        if not background:
-            self.focus()
         battle = self.battle_gate()
         chat = None
-        if self.use_default_chat.get():
+        if not use_bar and self.use_default_chat.get():
             if self.chat_gate is None or self.chat_reference[0] != (self.target, self.client_bounds()[2:]):
                 self.root.deiconify()
                 raise ValueError("Calibre a aba Default ativa e registre um privado para habilitar os ataques.")
             chat = self.chat_gate
+        if not background:
+            self.focus()
         self.attack_cancel.clear()
         self.attack_worker = threading.Thread(
-            target=self.play_attacks, args=(tuple(self.attack_actions), self.target, background, battle, chat), daemon=True
+            target=self.play_attacks,
+            args=(tuple(self.attack_actions), self.target, background, battle, chat, bar, interval), daemon=True
         )
         self.attack_status.set("Ataques rodando. F6 para parar.")
         self.attack_worker.start()
 
-    def play_attacks(self, actions, target, background, battle, chat):
+    def play_attacks(self, actions, target, background, battle, chat, bar, interval):
         status = "Ataques parados."
         try:
             kb = keyboard.Controller()
@@ -571,7 +610,18 @@ class App:
                 else:
                     (kb.press if pressed else kb.release)(keyboard.KeyCode.from_vk(vk))
 
-            repeat_attacks(actions, self.attack_cancel, ready, send, lambda vk: send(vk, False))
+            if bar is None:
+                repeat_attacks(actions, self.attack_cancel, ready, send, lambda vk: send(vk, False))
+            else:
+                _, size, points = bar
+                pointer = mouse.Controller()
+
+                def click(point):
+                    if not ready():
+                        return False
+                    return self.click_bar_point(target, size, point, pointer, self.attack_cancel, background)
+
+                cycle_pokemon(points, self.attack_cancel, click, interval=interval)
         except Exception as error:
             status = f"Ataques parados: {error}"
         finally:
@@ -592,11 +642,24 @@ class App:
                 self.store_input(("key", vk, False))
 
     def configure_poke(self):
+        config = self.calibrate_bar("Pokémon", 2)
+        if config is not None:
+            self.poke_config = config
+            self.extra_status.set(f"Poké Bar calibrada com {len(config[2])} Pokémon.")
+
+    def configure_attack_bar(self):
+        config = self.calibrate_bar("Golpes", 1)
+        if config is not None:
+            self.attack_bar = config
+            self.use_attack_bar.set(True)
+            self.attack_status.set(f"{len(config[2])} golpe(s) marcado(s). F6 para iniciar.")
+
+    def calibrate_bar(self, label, minimum):
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de calibrar.")
         self.select()
         self.busy = True
-        title = "Pokemon em ordem | Enter para salvar | Esc para cancelar"
+        title = f"{label} em ordem | Enter para salvar | Esc para cancelar"
         try:
             self.focus()
             frame = self.capture()
@@ -621,11 +684,9 @@ class App:
                 if key == 27:
                     return
                 if key in (10, 13):
-                    if len(points) < 2:
-                        raise ValueError("Marque pelo menos dois Pokémon.")
-                    self.poke_config = (self.target, frame.shape[::-1], tuple(points))
-                    self.extra_status.set(f"Poké Bar calibrada com {len(points)} Pokémon.")
-                    return
+                    if len(points) < minimum:
+                        raise ValueError(f"Marque pelo menos {minimum} ponto(s) na barra.")
+                    return self.target, frame.shape[::-1], tuple(points)
         finally:
             cv2.destroyAllWindows()
             self.busy = False
@@ -816,28 +877,31 @@ class App:
             def click(point):
                 if battle is not None and not battle.ready():
                     return False
-                with self.click_lock:
-                    if stop.is_set():
-                        return False
-                    if background:
-                        click_minimap(target, *point, size)
-                        return True
-                    if not self.foreground():
-                        return False
-                    left, top, width, height = self.client_bounds()
-                    if (width, height) != size:
-                        raise RuntimeError("Calibre novamente após redimensionar o jogo.")
-                    pointer.position = (left+point[0], top+point[1])
-                    if not self.foreground() or stop.is_set():
-                        return False
-                    pointer.click(mouse.Button.left)
-                    return True
+                return self.click_bar_point(target, size, point, pointer, stop, background)
 
             cycle_pokemon(points, stop, click)
         except Exception as error:
             result = f"{mode} parado: {error}"
         finally:
             self.commands.put(("extra_done", mode, result))
+
+    def click_bar_point(self, target, size, point, pointer, stop, background):
+        with self.click_lock:
+            if stop.is_set():
+                return False
+            if background:
+                click_minimap(target, *point, size)
+                return True
+            if not self.foreground():
+                return False
+            left, top, width, height = self.client_bounds()
+            if (width, height) != size:
+                raise RuntimeError("Calibre novamente após redimensionar o jogo.")
+            pointer.position = (left+point[0], top+point[1])
+            if not self.foreground() or stop.is_set():
+                return False
+            pointer.click(mouse.Button.left)
+            return True
 
     def navigate(self, patches, point, pointer, background_capture=None, lure=None, scan_for_visible=False,
                  *, retry_click=True, loot=None):

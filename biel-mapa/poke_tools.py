@@ -8,14 +8,14 @@ import cv2
 import numpy as np
 
 
-def cycle_pokemon(points, stop, click):
+def cycle_pokemon(points, stop, click, *, interval=2.0):
     for point in cycle(points):
         if stop.is_set():
             return
         while not click(point):
             if stop.wait(.1):
                 return
-        if stop.wait(2.0):
+        if stop.wait(interval):
             return
 
 
