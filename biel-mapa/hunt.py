@@ -124,7 +124,7 @@ def load_hunt(path, *, include_marker=False):
     return (*route, marker_image)
 
 
-def save_combat(path, attacks, poke, loot=None, *, attack_bar=None):
+def save_combat(path, attacks, poke, loot=None, *, attack_bar=None, battle=None):
     keys = [[delay, vk, pressed] for _, delay, (_, vk, pressed) in attacks]
     data = {"version": 1, "type": "biel-combat", "attacks": keys}
     if poke is not None:
@@ -134,6 +134,11 @@ def save_combat(path, attacks, poke, loot=None, *, attack_bar=None):
         data["loot"] = loot
     if attack_bar is not None:
         data["attack_bar"] = attack_bar
+    if battle is not None:
+        size, roi, point, empty, enabled = battle
+        data["battle"] = {"size": size, "roi": roi, "point": point,
+                          "empty": base64.b64encode(empty.tobytes()).decode("ascii"),
+                          "enabled": enabled}
     write_json(path, data)
 
 
@@ -171,4 +176,18 @@ def load_combat(path):
         if type(interval) is not int or not 100 <= interval <= 5000:
             raise ValueError("Intervalo inválido na barra de ataques.")
         bar = size, points, interval, bar.get("enabled") is True
-    return attacks, None if poke is None else read_points(poke, 2, "Poké Bar"), data.get("loot"), bar
+    battle = data.get("battle")
+    if battle is not None:
+        if not isinstance(battle, dict) or not isinstance(battle.get("empty"), str):
+            raise ValueError("Calibração do Battle inválida.")
+        size = integers(battle.get("size"), 2)
+        x, y, w, h = integers(battle.get("roi"), 4)
+        px, py = integers(battle.get("point"), 2)
+        if not (0 <= x <= px < x+w <= size[0] and 0 <= y <= py < y+h <= size[1]
+                and min(w, h) >= 8):
+            raise ValueError("Área da primeira linha do Battle inválida.")
+        pixels = base64.b64decode(battle["empty"], validate=True)
+        if len(pixels) != w*h:
+            raise ValueError("Imagem da primeira linha do Battle inválida.")
+        battle = size, (x, y, w, h), (px, py), np.frombuffer(pixels, dtype=np.uint8).reshape(h, w), battle.get("enabled") is True
+    return attacks, None if poke is None else read_points(poke, 2, "Poké Bar"), data.get("loot"), bar, battle

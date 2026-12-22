@@ -39,6 +39,7 @@ class App:
         self.attack_cancel = threading.Event()
         self.attack_worker = None
         self.battle_config = None
+        self.battle_roi = None
         self.battle_presence = None
         self.battle_target_point = None
         self.poke_config = None
@@ -372,12 +373,16 @@ class App:
             _, size, points = self.attack_bar
             bar = {"size": size, "points": points, "interval_ms": self.attack_interval_ms(),
                    "enabled": self.use_attack_bar.get()}
-        if not self.attack_actions and self.poke_config is None and loot is None and bar is None:
-            raise ValueError("Grave ataques ou calibre a Poké Bar ou o Auto Loot antes de salvar.")
+        battle = None
+        if self.battle_presence is not None:
+            battle = (self.battle_config[1], self.battle_roi, self.battle_target_point,
+                      self.battle_presence.empty, self.use_battle.get())
+        if not self.attack_actions and self.poke_config is None and loot is None and bar is None and battle is None:
+            raise ValueError("Grave ataques ou calibre a Poké Bar, o Battle ou o Auto Loot antes de salvar.")
         filename = filedialog.asksaveasfilename(parent=self.root, defaultextension=".combat",
                                                filetypes=[("Combate do Biel", "*.combat")])
         if filename:
-            save_combat(Path(filename), self.attack_actions, self.poke_config, loot, attack_bar=bar)
+            save_combat(Path(filename), self.attack_actions, self.poke_config, loot, attack_bar=bar, battle=battle)
             self.extra_status.set("Perfil de combate salvo.")
 
     def load_combat_profile(self):
@@ -386,14 +391,16 @@ class App:
         filename = filedialog.askopenfilename(parent=self.root, filetypes=[("Combate do Biel", "*.combat")])
         if not filename:
             return
-        attacks, poke, loot, bar = load_combat(Path(filename))
-        if poke is not None or loot is not None or bar is not None:
+        attacks, poke, loot, bar, battle = load_combat(Path(filename))
+        if poke is not None or loot is not None or bar is not None or battle is not None:
             self.select()
             size = self.client_bounds()[2:]
             if poke is not None and poke[0] != size:
                 raise ValueError("Use o mesmo tamanho de janela em que salvou a Poké Bar.")
             if bar is not None and bar[0] != size:
                 raise ValueError("Use o mesmo tamanho de janela em que salvou a barra de ataques.")
+            if battle is not None and battle[0] != size:
+                raise ValueError("Use o mesmo tamanho de janela em que calibrou o Battle.")
             if loot is not None:
                 area, bodies, panel, stop_key = decode_loot(loot, size)
                 key = self.target, size
@@ -408,6 +415,10 @@ class App:
                 self.attack_bar = self.target, size, bar[1]
                 self.attack_interval.set(str(bar[2]))
                 self.use_attack_bar.set(bar[3])
+            if battle is not None:
+                _, roi, point, empty, enabled = battle
+                self.set_battle_calibration(size, roi, point, empty)
+                self.use_battle.set(enabled)
         if attacks:
             self.attack_actions = attacks
             self.attack_status.set("Ataques carregados. F6 para iniciar.")
@@ -512,16 +523,21 @@ class App:
                 raise ValueError("Marque o fim da primeira linha e deixe espaço para as linhas abaixo.")
             size = frame.shape[::-1]
             watched = x, y, width, first_row_end
-            self.battle_target_point = x + width // 2, y + first_row_end // 2
-            source = WindowMinimap(self.target, watched, size, require_contrast=False)
-            self.battle_config = self.target, size
-            self.battle_presence = BattlePresence(source.read, crop(frame, watched).copy())
+            point = x + width // 2, y + first_row_end // 2
+            self.set_battle_calibration(size, watched, point, crop(frame, watched).copy())
             self.use_battle.set(True)
             self.extra_status.set("Battle calibrado. O primeiro Pokémon da lista será mirado.")
         finally:
             cv2.destroyAllWindows()
             self.busy = False
             self.root.deiconify()
+
+    def set_battle_calibration(self, size, roi, point, empty):
+        source = WindowMinimap(self.target, roi, size, require_contrast=False)
+        self.battle_config = self.target, size
+        self.battle_roi = roi
+        self.battle_target_point = point
+        self.battle_presence = BattlePresence(source.read, empty)
 
     def update_battle_requirement(self, *_):
         if self.use_battle.get():
