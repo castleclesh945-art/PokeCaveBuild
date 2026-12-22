@@ -147,6 +147,8 @@ class App:
                         variable=self.use_battle).pack(anchor="w")
         ttk.Button(frame, text="Calibrar painel do Battle",
                    command=lambda: self.run_command(self.configure_battle)).pack(anchor="w")
+        ttk.Button(frame, text="Marcar clique da mira",
+                   command=lambda: self.run_command(self.configure_battle_target)).pack(anchor="w")
         lure_options = ttk.Frame(frame)
         lure_options.pack(fill="x", pady=2)
         ttk.Checkbutton(lure_options, text="Lure", variable=self.use_lure).pack(side="left")
@@ -532,6 +534,26 @@ class App:
             self.busy = False
             self.root.deiconify()
 
+    def configure_battle_target(self):
+        if self.attack_worker or self.worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de marcar a mira.")
+        self.select()
+        if self.battle_config != (self.target, self.client_bounds()[2:]):
+            raise ValueError("Calibre o painel do Battle vazio primeiro.")
+        self.busy = True
+        try:
+            self.focus()
+            frame = self.capture()
+            x, y, _, _ = self.battle_roi
+            point = self.choose_point(crop(frame, self.battle_roi),
+                                      "Com um inimigo na primeira linha, clique no icone ou no nome dele")
+            if point is not None:
+                self.battle_target_point = x+point[0], y+point[1]
+                self.extra_status.set("Clique da mira marcado. Salve o perfil para reutilizar.")
+        finally:
+            self.busy = False
+            self.root.deiconify()
+
     def set_battle_calibration(self, size, roi, point, empty):
         source = WindowMinimap(self.target, roi, size, require_contrast=False)
         self.battle_config = self.target, size
@@ -657,15 +679,18 @@ class App:
                 if not battle():
                     aimed = False
                     return False
-                if not (background or self.foreground()) or (chat is not None and not chat.ready()):
+                if not (background or self.foreground()):
                     return False
                 if self.battle_required.is_set() and not aimed:
                     if self.battle_config is None or self.battle_target_point is None:
                         return False
                     aimed = self.click_bar_point(target, self.battle_config[1], self.battle_target_point,
                                                  pointer, self.attack_cancel, background)
-                    return aimed
-                return True
+                    if aimed:
+                        self.commands.put(("attack_progress", "Clique da mira enviado à primeira linha."))
+                    else:
+                        return False
+                return chat is None or chat.ready()
 
             def send(vk, pressed):
                 if background or not self.foreground():
@@ -1415,6 +1440,8 @@ class App:
                     self.extra_status.set(command[2])
                     if not self.worker and not self.attack_worker and not self.extra_workers:
                         self.root.deiconify()
+                elif command[0] == "attack_progress":
+                    self.attack_status.set(command[1])
                 elif command[0] == "attack_done":
                     self.attack_worker = None
                     self.attack_status.set(command[1])
