@@ -139,6 +139,8 @@ class App:
         ttk.Button(combat_options, text="Carregar perfil",
                    command=lambda: self.run_command(self.load_combat_profile)).pack(side="left")
         self.use_battle = tk.BooleanVar(value=False)
+        self.battle_required = threading.Event()
+        self.use_battle.trace_add("write", self.update_battle_requirement)
         ttk.Checkbutton(frame, text="Poké Bar e ataques só com alvo no Battle",
                         variable=self.use_battle).pack(anchor="w")
         ttk.Button(frame, text="Calibrar Battle vazio",
@@ -495,7 +497,7 @@ class App:
         try:
             self.focus()
             frame = self.capture()
-            title = "Battle vazio: selecione da segunda linha para baixo e pressione Enter"
+            title = "Battle vazio: marque só a coluna dos ícones da segunda linha para baixo"
             x, y, w, h = map(int, cv2.selectROI(title, frame, False, False))
             if min(w, h) < 8:
                 return
@@ -510,12 +512,24 @@ class App:
             self.busy = False
             self.root.deiconify()
 
+    def update_battle_requirement(self, *_):
+        if self.use_battle.get():
+            if self.battle_presence is not None:
+                self.battle_presence.reset()
+            self.battle_required.set()
+        else:
+            self.battle_required.clear()
+
     def battle_gate(self):
-        if not self.use_battle.get():
-            return None
-        if self.battle_config != (self.target, self.client_bounds()[2:]):
+        key = self.target, self.client_bounds()[2:]
+        sensor = self.battle_presence if self.battle_config == key else None
+        if self.battle_required.is_set() and sensor is None:
             raise ValueError("Calibre o Battle vazio para a janela e o tamanho atuais.")
-        return self.battle_presence
+
+        def ready():
+            return not self.battle_required.is_set() or (sensor is not None and sensor.ready())
+
+        return ready
 
     def configure_chat(self, selected):
         if self.attack_worker or self.worker or self.recording or self.extra_workers:
@@ -597,7 +611,8 @@ class App:
             target=self.play_attacks,
             args=(tuple(self.attack_actions), self.target, background, battle, chat, bar, interval), daemon=True
         )
-        self.attack_status.set("Ataques rodando. F6 para parar.")
+        self.attack_status.set("Ataques prontos, aguardando Battle. F6 para parar."
+                               if self.battle_required.is_set() else "Ataques rodando. F6 para parar.")
         self.attack_worker.start()
         return background, battle
 
@@ -610,7 +625,7 @@ class App:
                 if not win32gui.IsWindow(target):
                     raise RuntimeError("A janela do OTP foi fechada.")
                 return ((background or self.foreground())
-                        and (battle is None or battle.ready())
+                        and battle()
                         and (chat is None or chat.ready()))
 
             def send(vk, pressed):
@@ -890,7 +905,7 @@ class App:
             pointer = mouse.Controller()
 
             def click(point):
-                if battle is not None and not battle.ready():
+                if not battle():
                     return False
                 return self.click_bar_point(target, size, point, pointer, stop, background)
 

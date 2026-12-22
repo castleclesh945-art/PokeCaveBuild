@@ -1,9 +1,9 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 
-from poke_tools import BattleSlot, LureGate, SceneLure, cycle_pokemon
+from poke_tools import BattlePresence, BattleSlot, LureGate, SceneLure, cycle_pokemon
 
 
 class PokeToolsTests(unittest.TestCase):
@@ -23,6 +23,16 @@ class PokeToolsTests(unittest.TestCase):
         click = Mock(side_effect=[False, True])
         cycle_pokemon([(5, 7), (9, 11)], stop, click)
         self.assertEqual([call.args[0] for call in click.call_args_list], [(5, 7)] * 2)
+
+    def test_battle_presence_stops_on_empty_and_ignores_thin_changes(self):
+        empty = np.full((40, 20), 42, dtype=np.uint8)
+        border = empty.copy()
+        border[:, 0] = 140
+        occupied = empty.copy()
+        occupied[20:30, 5:15] = 140
+        sensor = BattlePresence(Mock(side_effect=[border, border, occupied, occupied, empty, None]), empty)
+        with patch("poke_tools.time.monotonic", side_effect=range(12)):
+            self.assertEqual([sensor.ready() for _ in range(6)], [False, False, False, True, False, False])
 
     def test_second_battle_row_targets_once_and_rearms_after_empty(self):
         empty = np.full((20, 40), 42, dtype=np.uint8)
