@@ -511,24 +511,20 @@ class App:
         try:
             self.focus()
             frame = self.capture()
-            title = "Battle: esconda seu Pokemon, deixe a lista vazia, marque a area das linhas e pressione Enter"
+            title = "Battle vazio: selecione só o espaço da primeira linha e confirme com Enter"
             x, y, width, height = map(int, cv2.selectROI(title, frame, False, False))
-            if width < 8 or height < 16:
+            if min(width, height) < 8:
                 return
             cv2.destroyWindow(title)
-            panel = crop(frame, (x, y, width, height))
-            separator = self.choose_point(panel, "Battle: clique onde termina a primeira linha")
-            if separator is None:
+            watched = x, y, width, height
+            row = crop(frame, watched)
+            clicked = self.choose_point(row, "Mira: clique onde ficará o ícone ou nome do primeiro inimigo")
+            if clicked is None:
                 return
-            first_row_end = separator[1] + 1
-            if first_row_end < 8 or height - first_row_end < 8:
-                raise ValueError("Marque o fim da primeira linha e deixe espaço para as linhas abaixo.")
-            size = frame.shape[::-1]
-            watched = x, y, width, first_row_end
-            point = x + width // 2, y + first_row_end // 2
-            self.set_battle_calibration(size, watched, point, crop(frame, watched).copy())
+            point = x + clicked[0], y + clicked[1]
+            self.set_battle_calibration(frame.shape[::-1], watched, point, row.copy())
             self.use_battle.set(True)
-            self.extra_status.set("Battle calibrado. O primeiro Pokémon da lista será mirado.")
+            self.extra_status.set("Battle e clique da mira calibrados. Salve o perfil para reutilizar.")
         finally:
             cv2.destroyAllWindows()
             self.busy = False
