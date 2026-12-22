@@ -130,7 +130,7 @@ class App:
         poke_options.pack(fill="x", pady=1)
         ttk.Button(poke_options, text="Calibrar Poké Bar",
                    command=lambda: self.run_command(self.configure_poke)).pack(side="left")
-        ttk.Button(poke_options, text="Iniciar/parar Poké Bar",
+        ttk.Button(poke_options, text="Iniciar/parar Poké Bar · Shift+F5",
                    command=lambda: self.run_command(self.toggle_extra)).pack(side="left")
         combat_options = ttk.Frame(frame)
         combat_options.pack(fill="x", pady=1)
@@ -187,6 +187,9 @@ class App:
                 canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
 
         root.bind("<MouseWheel>", scroll_page, add="+")
+        self.poke_hotkey = keyboard.HotKey(
+            keyboard.HotKey.parse("<shift>+<f5>"), lambda: self.commands.put("toggle_extra")
+        )
         self.keyboard = keyboard.Listener(on_press=self.key_down, on_release=self.key_up)
         self.keyboard.start()
         self.refresh()
@@ -628,12 +631,14 @@ class App:
             self.commands.put(("attack_done", status))
 
     def key_down(self, key):
+        self.poke_hotkey.press(self.keyboard.canonical(key))
         if key not in HOTKEYS:
             vk = getattr(getattr(key, "value", key), "vk", None)
             if vk:
                 self.store_input(("key", vk, True))
 
     def key_up(self, key):
+        self.poke_hotkey.release(self.keyboard.canonical(key))
         if key in HOTKEYS:
             self.commands.put(HOTKEYS[key])
         else:
