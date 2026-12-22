@@ -40,6 +40,7 @@ class App:
         self.attack_worker = None
         self.battle_config = None
         self.battle_presence = None
+        self.battle_target_point = None
         self.poke_config = None
         self.loot_history = None
         self.loot_bodies = None
@@ -497,25 +498,26 @@ class App:
         try:
             self.focus()
             frame = self.capture()
-            title = "Battle: com apenas seu Pokémon na lista, marque a área das linhas e confirme com Enter"
+            title = "Battle: esconda seu Pokemon, deixe a lista vazia, marque a area das linhas e pressione Enter"
             x, y, width, height = map(int, cv2.selectROI(title, frame, False, False))
             if width < 8 or height < 16:
                 return
             cv2.destroyWindow(title)
             panel = crop(frame, (x, y, width, height))
-            separator = self.choose_point(panel, "Battle: clique na divisória abaixo da primeira linha")
+            separator = self.choose_point(panel, "Battle: clique onde termina a primeira linha")
             if separator is None:
                 return
             first_row_end = separator[1] + 1
             if first_row_end < 8 or height - first_row_end < 8:
                 raise ValueError("Marque o fim da primeira linha e deixe espaço para as linhas abaixo.")
             size = frame.shape[::-1]
-            watched = x, y + first_row_end, width, height - first_row_end
+            watched = x, y, width, first_row_end
+            self.battle_target_point = x + width // 2, y + first_row_end // 2
             source = WindowMinimap(self.target, watched, size, require_contrast=False)
             self.battle_config = self.target, size
             self.battle_presence = BattlePresence(source.read, crop(frame, watched).copy())
             self.use_battle.set(True)
-            self.extra_status.set("Battle calibrado. A primeira linha será ignorada.")
+            self.extra_status.set("Battle calibrado. O primeiro Pokémon da lista será mirado.")
         finally:
             cv2.destroyAllWindows()
             self.busy = False
@@ -629,13 +631,25 @@ class App:
         status = "Ataques parados."
         try:
             kb = keyboard.Controller()
+            pointer = mouse.Controller() if bar is not None or self.battle_target_point is not None else None
+            aimed = False
 
             def ready():
+                nonlocal aimed
                 if not win32gui.IsWindow(target):
                     raise RuntimeError("A janela do OTP foi fechada.")
-                return ((background or self.foreground())
-                        and battle()
-                        and (chat is None or chat.ready()))
+                if not battle():
+                    aimed = False
+                    return False
+                if not (background or self.foreground()) or (chat is not None and not chat.ready()):
+                    return False
+                if self.battle_required.is_set() and not aimed:
+                    if self.battle_config is None or self.battle_target_point is None:
+                        return False
+                    aimed = self.click_bar_point(target, self.battle_config[1], self.battle_target_point,
+                                                 pointer, self.attack_cancel, background)
+                    return aimed
+                return True
 
             def send(vk, pressed):
                 if background or not self.foreground():
@@ -647,7 +661,6 @@ class App:
                 repeat_attacks(actions, self.attack_cancel, ready, send, lambda vk: send(vk, False))
             else:
                 _, size, points = bar
-                pointer = mouse.Controller()
 
                 def click(point):
                     if not ready():
