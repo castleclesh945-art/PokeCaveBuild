@@ -21,7 +21,7 @@ from visual import ArrivalDistanceError, DestinationNotVisible, follow_destinati
 from window_capture import WindowMinimap, click_minimap, send_key
 
 
-HOTKEYS = {keyboard.Key.f6: "toggle_attacks", keyboard.Key.f7: "mark", keyboard.Key.f8: "record", keyboard.Key.f9: "play", keyboard.Key.f10: "stop"}
+HOTKEYS = {keyboard.Key.f5: "toggle_extra", keyboard.Key.f6: "toggle_attacks", keyboard.Key.f7: "mark", keyboard.Key.f8: "record", keyboard.Key.f9: "play", keyboard.Key.f10: "stop"}
 
 
 class App:
@@ -130,7 +130,7 @@ class App:
         poke_options.pack(fill="x", pady=1)
         ttk.Button(poke_options, text="Calibrar Poké Bar",
                    command=lambda: self.run_command(self.configure_poke)).pack(side="left")
-        ttk.Button(poke_options, text="Iniciar/parar Poké Bar · Shift+F5",
+        ttk.Button(poke_options, text="Iniciar/parar Poké Bar · F5",
                    command=lambda: self.run_command(self.toggle_extra)).pack(side="left")
         combat_options = ttk.Frame(frame)
         combat_options.pack(fill="x", pady=1)
@@ -150,7 +150,7 @@ class App:
                    command=lambda: self.run_command(self.configure_lure)).pack(side="left", padx=4)
         ttk.Label(lure_options, text="Parar com").pack(side="left", padx=(6, 2))
         ttk.Combobox(lure_options, textvariable=self.lure_key, state="readonly", width=6,
-                     values=("Esc", "Espaço", "F1", "F2", "F3", "F4", "F5", "F11", "F12")).pack(side="left")
+                     values=("Esc", "Espaço", "F1", "F2", "F3", "F4", "F11", "F12")).pack(side="left")
         ttk.Label(frame, textvariable=self.extra_status, wraplength=510).pack(fill="x", pady=4)
         loot_options = ttk.Frame(frame)
         loot_options.pack(fill="x", pady=2)
@@ -187,9 +187,6 @@ class App:
                 canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
 
         root.bind("<MouseWheel>", scroll_page, add="+")
-        self.poke_hotkey = keyboard.HotKey(
-            keyboard.HotKey.parse("<shift>+<f5>"), lambda: self.commands.put("toggle_extra")
-        )
         self.keyboard = keyboard.Listener(on_press=self.key_down, on_release=self.key_up)
         self.keyboard.start()
         self.refresh()
@@ -631,14 +628,12 @@ class App:
             self.commands.put(("attack_done", status))
 
     def key_down(self, key):
-        self.poke_hotkey.press(self.keyboard.canonical(key))
         if key not in HOTKEYS:
             vk = getattr(getattr(key, "value", key), "vk", None)
             if vk:
                 self.store_input(("key", vk, True))
 
     def key_up(self, key):
-        self.poke_hotkey.release(self.keyboard.canonical(key))
         if key in HOTKEYS:
             self.commands.put(HOTKEYS[key])
         else:
