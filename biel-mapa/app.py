@@ -41,7 +41,6 @@ class App:
         self.battle_config = None
         self.battle_roi = None
         self.battle_presence = None
-        self.battle_target_point = None
         self.poke_config = None
         self.loot_history = None
         self.loot_bodies = None
@@ -147,12 +146,6 @@ class App:
                         variable=self.use_battle).pack(anchor="w")
         ttk.Button(frame, text="Calibrar painel do Battle",
                    command=lambda: self.run_command(self.configure_battle)).pack(anchor="w")
-        ttk.Button(frame, text="Marcar clique da mira",
-                   command=lambda: self.run_command(self.configure_battle_target)).pack(anchor="w")
-        ttk.Button(frame, text="Testar sensor e mira",
-                   command=lambda: self.run_command(self.test_battle_aim)).pack(anchor="w")
-        ttk.Button(frame, text="Calibrar marca de alvo",
-                   command=lambda: self.run_command(self.configure_aim_reference)).pack(anchor="w")
         lure_options = ttk.Frame(frame)
         lure_options.pack(fill="x", pady=2)
         ttk.Checkbutton(lure_options, text="Lure", variable=self.use_lure).pack(side="left")
@@ -381,8 +374,8 @@ class App:
                    "enabled": self.use_attack_bar.get()}
         battle = None
         if self.battle_presence is not None:
-            battle = (self.battle_config[1], self.battle_roi, self.battle_target_point,
-                      self.battle_presence.empty, self.use_battle.get(), self.battle_presence.aim_reference)
+            battle = (self.battle_config[1], self.battle_roi,
+                      self.battle_presence.empty, self.use_battle.get())
         if not self.attack_actions and self.poke_config is None and loot is None and bar is None and battle is None:
             raise ValueError("Grave ataques ou calibre a Poké Bar, o Battle ou o Auto Loot antes de salvar.")
         filename = filedialog.asksaveasfilename(parent=self.root, defaultextension=".combat",
@@ -422,9 +415,8 @@ class App:
                 self.attack_interval.set(str(bar[2]))
                 self.use_attack_bar.set(bar[3])
             if battle is not None:
-                _, roi, point, empty, enabled, reference = battle
-                self.set_battle_calibration(size, roi, point, empty)
-                self.battle_presence.aim_reference = reference
+                _, roi, empty, enabled = battle
+                self.set_battle_calibration(size, roi, empty)
                 self.use_battle.set(enabled)
         if attacks:
             self.attack_actions = attacks
@@ -520,98 +512,19 @@ class App:
             x, y, width, height = map(int, cv2.selectROI(title, frame, False, False))
             if min(width, height) < 8:
                 return
-            cv2.destroyWindow(title)
             watched = x, y, width, height
-            row = crop(frame, watched)
-            clicked = self.choose_point(row, "Mira: clique onde ficará o ícone ou nome do primeiro inimigo")
-            if clicked is None:
-                return
-            point = x + clicked[0], y + clicked[1]
-            self.set_battle_calibration(frame.shape[::-1], watched, point, row.copy())
+            self.set_battle_calibration(frame.shape[::-1], watched, crop(frame, watched).copy())
             self.use_battle.set(True)
-            self.extra_status.set("Battle e clique da mira calibrados. Salve o perfil para reutilizar.")
+            self.extra_status.set("Battle calibrado. F6 para aguardar alvos.")
         finally:
             cv2.destroyAllWindows()
             self.busy = False
             self.root.deiconify()
 
-    def configure_battle_target(self):
-        if self.attack_worker or self.worker or self.recording or self.extra_workers:
-            raise ValueError("Pare os modos ativos antes de marcar a mira.")
-        self.select()
-        if self.battle_config != (self.target, self.client_bounds()[2:]):
-            raise ValueError("Calibre o painel do Battle vazio primeiro.")
-        self.busy = True
-        try:
-            self.focus()
-            frame = self.capture()
-            x, y, _, _ = self.battle_roi
-            point = self.choose_point(crop(frame, self.battle_roi),
-                                      "Com um inimigo na primeira linha, clique no icone ou no nome dele")
-            if point is not None:
-                self.battle_target_point = x+point[0], y+point[1]
-                self.extra_status.set("Clique da mira marcado. Salve o perfil para reutilizar.")
-        finally:
-            self.busy = False
-            self.root.deiconify()
-
-    def configure_aim_reference(self):
-        if self.attack_worker or self.worker or self.recording or self.extra_workers:
-            raise ValueError("Pare os modos ativos antes de calibrar.")
-        self.select()
-        if self.battle_config != (self.target, self.client_bounds()[2:]):
-            raise ValueError("Calibre o Battle vazio primeiro.")
-        self.busy = True
-        try:
-            self.focus()
-            row = crop(self.capture(), self.battle_roi)
-            title = "Com um inimigo mirado, marque só a borda ou faixa da seleção"
-            x, y, w, h = map(int, cv2.selectROI(title, row, False, False))
-            if min(w, h) < 2 or max(w, h) < 8:
-                return
-            roi = x, y, w, h
-            sample = crop(row, roi).copy()
-            if cv2.absdiff(sample, crop(self.battle_presence.empty, roi)).mean() < 8:
-                raise ValueError("Marque a parte do Battle que muda de cor quando você mira.")
-            self.battle_presence.aim_reference = roi, sample
-            self.battle_presence.reset()
-            self.extra_status.set("Marca de alvo calibrada. Salve o perfil para reutilizar.")
-        finally:
-            cv2.destroyAllWindows()
-            self.busy = False
-            self.root.deiconify()
-
-    def test_battle_aim(self):
-        if self.attack_worker or self.worker or self.recording or self.extra_workers:
-            raise ValueError("Pare os modos ativos antes de testar a mira.")
-        self.select()
-        size = self.client_bounds()[2:]
-        if self.battle_config != (self.target, size):
-            raise ValueError("Calibre o Battle para a janela e o tamanho atuais.")
-        background = self.background_route.get()
-        try:
-            if not background:
-                self.focus()
-            self.battle_presence.reset()
-            self.battle_presence.ready()
-            time.sleep(.12)
-            if not self.battle_presence.ready():
-                status = ("Battle: nenhum alvo reconhecido na primeira linha."
-                          if self.battle_presence.frame_available else "Battle: imagem indisponível.")
-            elif self.click_bar_point(self.target, size, self.battle_target_point, mouse.Controller(),
-                                      threading.Event(), background, aim=True):
-                status = "Battle: alvo detectado e clique enviado."
-            else:
-                status = "Battle: alvo detectado, mas a janela perdeu o foco antes do clique."
-            self.attack_status.set(status)
-        finally:
-            self.root.deiconify()
-
-    def set_battle_calibration(self, size, roi, point, empty):
+    def set_battle_calibration(self, size, roi, empty):
         source = WindowMinimap(self.target, roi, size, require_contrast=False)
         self.battle_config = self.target, size
         self.battle_roi = roi
-        self.battle_target_point = point
         self.battle_presence = BattlePresence(source.read, empty)
 
     def update_battle_requirement(self, *_):
@@ -622,38 +535,14 @@ class App:
         else:
             self.battle_required.clear()
 
-    def battle_gate(self, background):
-        target = self.target
-        size = self.client_bounds()[2:]
-        sensor = self.battle_presence if self.battle_config == (target, size) else None
+    def battle_gate(self):
+        key = self.target, self.client_bounds()[2:]
+        sensor = self.battle_presence if self.battle_config == key else None
         if self.battle_required.is_set() and sensor is None:
             raise ValueError("Calibre o Battle vazio para a janela e o tamanho atuais.")
-        point = self.battle_target_point
-        pointer = mouse.Controller() if sensor is not None and not background else None
-        aim_lock = threading.Lock()
-        aimed = False
-        retry_at = 0.0
 
-        def ready(stop):
-            nonlocal aimed, retry_at
-            with aim_lock:
-                if not self.battle_required.is_set():
-                    aimed = False
-                    return True
-                if sensor is None or not sensor.ready():
-                    aimed = False
-                    return False
-                if sensor.aim_reference is not None:
-                    if sensor.aim_visible:
-                        aimed = True
-                        return True
-                    aimed = False
-                if not aimed and time.monotonic() >= retry_at:
-                    aimed = self.click_bar_point(target, size, point, pointer, stop, background, aim=True)
-                    if aimed:
-                        retry_at = time.monotonic() + .7
-                        self.commands.put(("attack_progress", "Clique da mira enviado à primeira linha."))
-                return aimed and sensor.aim_reference is None
+        def ready():
+            return not self.battle_required.is_set() or (sensor is not None and sensor.ready())
 
         return ready
 
@@ -723,7 +612,7 @@ class App:
             bar = self.attack_bar
             interval = self.attack_interval_ms() / 1000
         background = self.background_route.get()
-        battle = self.battle_gate(background)
+        battle = self.battle_gate()
         chat = None
         if not use_bar and self.use_default_chat.get():
             if self.chat_gate is None or self.chat_reference[0] != (self.target, self.client_bounds()[2:]):
@@ -751,7 +640,7 @@ class App:
             def ready():
                 if not win32gui.IsWindow(target):
                     raise RuntimeError("A janela do OTP foi fechada.")
-                return ((background or self.foreground()) and battle(self.attack_cancel)
+                return ((background or self.foreground()) and battle()
                         and (chat is None or chat.ready()))
 
             def send(vk, pressed):
@@ -1008,7 +897,7 @@ class App:
         self.select()
         self.validate_poke_config()
         background = self.background_route.get()
-        battle = self.battle_gate(background)
+        battle = self.battle_gate()
         if not background:
             self.focus()
         self.start_poke_bar(background, battle)
@@ -1030,7 +919,7 @@ class App:
             pointer = mouse.Controller()
 
             def click(point):
-                if not battle(stop):
+                if not battle():
                     return False
                 return self.click_bar_point(target, size, point, pointer, stop, background)
 
@@ -1040,12 +929,12 @@ class App:
         finally:
             self.commands.put(("extra_done", mode, result))
 
-    def click_bar_point(self, target, size, point, pointer, stop, background, *, aim=False):
+    def click_bar_point(self, target, size, point, pointer, stop, background):
         with self.click_lock:
             if stop.is_set():
                 return False
             if background:
-                click_minimap(target, *point, size, hold=.055 if aim else 0)
+                click_minimap(target, *point, size)
                 return True
             if not self.foreground():
                 return False
@@ -1502,8 +1391,6 @@ class App:
                     self.extra_status.set(command[2])
                     if not self.worker and not self.attack_worker and not self.extra_workers:
                         self.root.deiconify()
-                elif command[0] == "attack_progress":
-                    self.attack_status.set(command[1])
                 elif command[0] == "attack_done":
                     self.attack_worker = None
                     self.attack_status.set(command[1])

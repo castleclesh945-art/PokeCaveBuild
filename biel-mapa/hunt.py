@@ -135,13 +135,10 @@ def save_combat(path, attacks, poke, loot=None, *, attack_bar=None, battle=None)
     if attack_bar is not None:
         data["attack_bar"] = attack_bar
     if battle is not None:
-        size, roi, point, empty, enabled, reference = battle
-        data["battle"] = {"size": size, "roi": roi, "point": point,
+        size, roi, empty, enabled = battle
+        data["battle"] = {"size": size, "roi": roi,
                           "empty": base64.b64encode(empty.tobytes()).decode("ascii"),
                           "enabled": enabled}
-        if reference is not None:
-            marker_roi, marker = reference
-            data["battle"]["aim"] = {"roi": marker_roi, "pixels": base64.b64encode(marker.tobytes()).decode("ascii")}
     write_json(path, data)
 
 
@@ -185,24 +182,12 @@ def load_combat(path):
             raise ValueError("Calibração do Battle inválida.")
         size = integers(battle.get("size"), 2)
         x, y, w, h = integers(battle.get("roi"), 4)
-        px, py = integers(battle.get("point"), 2)
-        if not (0 <= x <= px < x+w <= size[0] and 0 <= y <= py < y+h <= size[1]
+        if not (0 <= x < x+w <= size[0] and 0 <= y < y+h <= size[1]
                 and min(w, h) >= 8):
             raise ValueError("Área da primeira linha do Battle inválida.")
         pixels = base64.b64decode(battle["empty"], validate=True)
         if len(pixels) != w*h:
             raise ValueError("Imagem da primeira linha do Battle inválida.")
-        reference = None
-        aim = battle.get("aim")
-        if aim is not None:
-            if not isinstance(aim, dict) or not isinstance(aim.get("pixels"), str):
-                raise ValueError("Marca de alvo inválida.")
-            mx, my, mw, mh = integers(aim.get("roi"), 4)
-            marker = base64.b64decode(aim["pixels"], validate=True)
-            if (min(mx, my) < 0 or min(mw, mh) < 2 or mx+mw > w or my+mh > h
-                    or len(marker) != mw*mh):
-                raise ValueError("Marca de alvo fora da primeira linha.")
-            reference = (mx, my, mw, mh), np.frombuffer(marker, dtype=np.uint8).reshape(mh, mw)
-        battle = (size, (x, y, w, h), (px, py), np.frombuffer(pixels, dtype=np.uint8).reshape(h, w),
-                  battle.get("enabled") is True, reference)
+        battle = (size, (x, y, w, h), np.frombuffer(pixels, dtype=np.uint8).reshape(h, w),
+                  battle.get("enabled") is True)
     return attacks, None if poke is None else read_points(poke, 2, "Poké Bar"), data.get("loot"), bar, battle

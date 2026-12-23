@@ -38,11 +38,9 @@ class PokeToolsTests(unittest.TestCase):
         empty = np.full((24, 100), 42, dtype=np.uint8)
         occupied = empty.copy()
         occupied[16, 12:78] = 180
-        noise = empty.copy()
-        noise[5:20, 5:15] = 180
-        sensor = BattlePresence(Mock(side_effect=[empty, noise, noise, occupied, occupied, empty]), empty)
-        with patch("poke_tools.time.monotonic", side_effect=range(12)):
-            self.assertEqual([sensor.ready() for _ in range(6)], [False, False, False, False, True, False])
+        sensor = BattlePresence(Mock(side_effect=[empty, occupied, occupied, empty]), empty)
+        with patch("poke_tools.time.monotonic", side_effect=range(8)):
+            self.assertEqual([sensor.ready() for _ in range(4)], [False, False, True, False])
 
     def test_second_battle_row_targets_once_and_rearms_after_empty(self):
         empty = np.full((20, 40), 42, dtype=np.uint8)
