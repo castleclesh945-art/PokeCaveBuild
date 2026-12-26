@@ -976,7 +976,8 @@ class App:
             def throw_pokeball(body, stop):
                 if not use_pokeball or body is None:
                     return
-                for attempt in range(1, 3):
+                attempt = 0
+                while not stop.is_set():
                     with self.click_lock:
                         if stop.is_set():
                             return
@@ -984,14 +985,15 @@ class App:
                         if frame is None or loot_panel_open(frame, header, header_sample):
                             return
                         current = find_body(frame, area, bodies, near=body)
-                        if current is None or (isinstance(stop, LootDeadline) and time.monotonic() + .15 >= stop.deadline):
+                        if current is None or time.monotonic() + .15 >= stop.deadline:
                             return
                         replay_key(113, True)  # F2
                         replay_key(113, False)
                         if stop.wait(.1) or not loot_click(current, False):
                             return
                         body = current
-                    self.commands.put(("progress", f"Auto Loot: tentativa {attempt}/2 de Pokébola."))
+                    attempt += 1
+                    self.commands.put(("progress", f"Auto Loot: tentativa {attempt} de Pokébola."))
                     if stop.wait(.45):
                         return
 
@@ -1037,7 +1039,7 @@ class App:
                     return False
 
                 self.commands.put(("progress", "Auto Loot: corpo confirmado. Hunt pausada."))
-                deadline = time.monotonic() + 3
+                deadline = time.monotonic() + 5
                 stop = LootDeadline(self.cancel, deadline - .18)
 
                 def timed_click(point, right):
@@ -1076,7 +1078,7 @@ class App:
                             frame = read_loot()
                             if time.monotonic() < deadline and loot_panel_open(frame, header, header_sample):
                                 loot_click(loot_options[-1], False)
-                        self.commands.put(("progress", "Auto Loot: limite de 3 s. Seguindo a Hunt."))
+                        self.commands.put(("progress", "Auto Loot: limite de 5 s. Seguindo a Hunt."))
                 if not self.cancel.is_set():
                     self.commands.put(("progress", "Auto Loot: retomando o mesmo destino da Hunt."))
                 return True
@@ -1091,25 +1093,37 @@ class App:
                 body = find_body(frame, area, bodies, history.update(frame))
                 if body is None:
                     raise RuntimeError("Auto Loot: nenhum corpo calibrado encontrado na área.")
+                deadline = time.monotonic() + 5
+                stop = LootDeadline(self.cancel, deadline - .18)
+
+                def timed_test_click(point, right):
+                    return not stop.is_set() and loot_click(point, right)
+
                 self.commands.put(("progress", "Auto Loot: corpo encontrado. Tentando abrir."))
-                result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
-                if result == "o painel do corpo não abriu" and not self.cancel.is_set():
+                result = collect_loot(read_loot, timed_test_click, stop, loot_options, body)
+                if result == "o painel do corpo não abriu" and not stop.is_set():
                     frame = read_loot()
                     if loot_panel_open(frame, header, header_sample):
                         status = "Auto Loot: o corpo abriu após o tempo de espera."
                         return
                     body = find_body(frame, area, bodies, history.update(frame)) if frame is not None else None
-                    if body is not None and loot_click(body, False):
+                    if body is not None and timed_test_click(body, False):
                         self.commands.put(("progress", "Auto Loot: tentando se aproximar do corpo."))
-                        if not self.cancel.wait(1.5):
+                        if not stop.wait(1.5):
                             frame = read_loot()
                             body = find_body(frame, area, bodies, history.update(frame)) if frame is not None else None
                             if body is not None and not loot_panel_open(frame, header, header_sample):
-                                result = collect_loot(read_loot, loot_click, self.cancel, loot_options, body)
+                                result = collect_loot(read_loot, timed_test_click, stop, loot_options, body)
                 if result == "loot recolhido":
                     history.remember(body)
                 if result in ("loot recolhido", "o painel do corpo não abriu"):
-                    throw_pokeball(body, self.cancel)
+                    throw_pokeball(body, stop)
+                if stop.is_set() and not self.cancel.is_set():
+                    if time.monotonic() < deadline:
+                        frame = read_loot()
+                        if time.monotonic() < deadline and loot_panel_open(frame, header, header_sample):
+                            loot_click(loot_options[-1], False)
+                    result = "limite de 5 s"
                 status = f"Auto Loot: {result}."
                 return
             if background and total_destinations:
