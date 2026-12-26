@@ -100,7 +100,7 @@ class SceneLure:
                 break
             count += 1
             scores[max(0, y-h+1):y+h, max(0, x-w+1):x+w] = -1
-        if count >= self.limit:
+        if self.limit is not None and count >= self.limit:
             self.frames = min(3, self.frames + 1)
             self.empty_frames = 0
         else:
@@ -128,7 +128,7 @@ class BattleLure:
                                borderType=cv2.BORDER_CONSTANT, borderValue=0)
         count = sum(bool(bars[y:y+self.row_height].any())
                     for y in range(0, len(bars)-self.row_height+1, self.row_height))
-        if count >= self.limit:
+        if self.limit is not None and count >= self.limit:
             self.frames = min(3, self.frames + 1)
             self.empty_frames = 0
             if self.frames == 3:
@@ -143,15 +143,35 @@ class BattleLure:
                 self.engaged = False
 
 
+        return count
+
+
+class BattleTab:
+    """Tap once per stable change in the number of enemies."""
+
+    def __init__(self, tap):
+        self.tap = tap
+        self.previous = None
+        self.confirmed = 0
+
+    def observe(self, count):
+        if count is not None and count == self.previous and count != self.confirmed:
+            if not count or self.tap():
+                self.confirmed = count
+        self.previous = count
+
+
 class LureGate:
     """Pause route navigation while the calibrated enemy threshold is met."""
-    def __init__(self, detector, capture, cancel, stop_walk, notify):
+    def __init__(self, detector, capture, cancel, stop_walk, notify, *, tab=None, pause=True):
         self.detector = detector
         self.capture = capture
         self.cancel = cancel
         self.stop_walk = stop_walk
         self.notify = notify
         self.next_sample = 0
+        self.tab = tab
+        self.pause = pause
 
     def wait_clear(self, walking):
         if time.monotonic() < self.next_sample:
@@ -160,7 +180,12 @@ class LureGate:
         missing_since = None
         while not self.cancel.is_set():
             frame = self.capture()
-            self.detector.observe(frame)
+            count = self.detector.observe(frame)
+            if self.tab is not None:
+                self.tab.observe(count)
+            if not self.pause:
+                self.next_sample = time.monotonic() + .18
+                return False
             if self.detector.frames >= 3 and not interrupted:
                 if walking:
                     self.stop_walk()

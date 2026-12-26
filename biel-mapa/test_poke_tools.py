@@ -3,10 +3,20 @@ from unittest.mock import Mock
 
 import numpy as np
 
-from poke_tools import BattleLure, BattleSlot, LureGate, SceneLure, cycle_pokemon
+from poke_tools import BattleLure, BattleSlot, BattleTab, LureGate, SceneLure, cycle_pokemon
 
 
 class PokeToolsTests(unittest.TestCase):
+    def test_battle_tab_taps_once_per_confirmed_change_with_enemies(self):
+        tap = Mock(return_value=True)
+        detector = BattleTab(tap)
+        for count in (0, 0, 2, None, 2):
+            detector.observe(count)
+        tap.assert_not_called()
+        for count in (2, 2, 2, 1, 1, 0, 0, 1, 1):
+            detector.observe(count)
+        self.assertEqual(tap.call_count, 3)
+
     def test_battle_lure_waits_for_last_enemy_after_reaching_limit(self):
         empty = np.full((100, 100), 42, dtype=np.uint8)
         detector = BattleLure(empty, row_height=20, limit=4)

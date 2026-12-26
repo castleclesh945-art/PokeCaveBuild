@@ -14,7 +14,7 @@ from PIL import Image, ImageGrab, ImageTk
 from pynput import keyboard, mouse
 
 from attacks import repeat_attacks
-from poke_tools import BattleLure, BattlePresence, LureGate, cycle_pokemon
+from poke_tools import BattleLure, BattlePresence, BattleTab, LureGate, cycle_pokemon
 from loot import LootDeadline, LootHistory, collect_loot, crop, decode_loot, encode_loot, find_body, loot_panel_open, slots_in_row
 from hunt import load_combat, load_hunt, save_combat, save_hunt
 from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker
@@ -135,6 +135,8 @@ class App:
                      values=("↑", "↓", "←", "→")).pack(side="left")
         ttk.Label(lure_options, text="Inimigos").pack(side="left", padx=(6, 2))
         ttk.Spinbox(lure_options, from_=1, to=20, width=3, textvariable=self.lure_limit).pack(side="left")
+        self.use_battle_tab = tk.BooleanVar(value=False)
+        ttk.Checkbutton(frame, text="Mirar com Tab (chat desligado)", variable=self.use_battle_tab).pack(anchor="w")
         ttk.Label(frame, textvariable=self.extra_status, wraplength=510).pack(fill="x", pady=4)
         loot_options = ttk.Frame(frame)
         loot_options.pack(fill="x", pady=2)
@@ -875,18 +877,22 @@ class App:
         if not background:
             self.focus()
         lure_config = None
-        if test_number is None and self.use_lure.get():
+        use_lure = test_number is None and self.use_lure.get()
+        use_tab = test_number is None and self.use_battle_tab.get()
+        if use_lure or use_tab:
             if self.lure_config is None or self.lure_config[:2] != (self.target, self.client_bounds()[2:]):
                 self.root.deiconify()
                 raise ValueError("Calibre o Lure com a janela e tamanho atuais.")
-            try:
-                limit = self.lure_limit.get()
-            except tk.TclError as error:
-                raise ValueError("Escolha uma quantidade de inimigos entre 1 e 20.") from error
-            if not 1 <= limit <= min(20, self.lure_config[2][3] // self.lure_config[4]):
-                raise ValueError("O limite do Lure precisa caber nas linhas visíveis do Battle.")
+            limit = None
+            if use_lure:
+                try:
+                    limit = self.lure_limit.get()
+                except tk.TclError as error:
+                    raise ValueError("Escolha uma quantidade de inimigos entre 1 e 20.") from error
+                if not 1 <= limit <= min(20, self.lure_config[2][3] // self.lure_config[4]):
+                    raise ValueError("O limite do Lure precisa caber nas linhas visíveis do Battle.")
             vk = {"←": 37, "↑": 38, "→": 39, "↓": 40}[self.lure_key.get()]
-            lure_config = (*self.lure_config, limit, vk)
+            lure_config = (*self.lure_config, limit, vk, use_tab)
         loot_config = None
         if test_number is None and self.use_loot.get():
             loot_config = self.loot_configuration()
@@ -1131,7 +1137,7 @@ class App:
                     self.target, self.roi, self.map_client_size, modern=modern_capture
                 )
             if lure_config is not None:
-                target, size, roi, empty, row_height, limit, stop_vk = lure_config
+                target, size, roi, empty, row_height, limit, stop_vk, use_tab = lure_config
                 x, y, w, h = roi
                 if background:
                     lure_source = WindowMinimap(target, roi, size, modern=modern_capture, require_contrast=False)
@@ -1153,8 +1159,16 @@ class App:
                     finally:
                         replay_key(stop_vk, False)
 
+                def tap_tab():
+                    if self.cancel.is_set() or (not background and not self.foreground()):
+                        return False
+                    replay_key(9, True)
+                    replay_key(9, False)
+                    return True
+
                 lure = LureGate(BattleLure(empty, row_height, limit), read_lure, self.cancel, stop_walk,
-                                lambda message: self.commands.put(("progress", message)))
+                                lambda message: self.commands.put(("progress", message)),
+                                tab=BattleTab(tap_tab) if use_tab else None, pause=limit is not None)
             for lap in repeat(actions) if looping else (actions,):
                 if self.cancel.is_set():
                     break
