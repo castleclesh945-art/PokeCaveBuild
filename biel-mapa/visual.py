@@ -119,9 +119,9 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
     while not cancel.is_set():
         now = time.monotonic()
         if lure is not None or loot is not None:
-            interrupted = loot is not None and loot(clicks > 0)
-            if not interrupted and lure is not None:
-                interrupted = lure.wait_clear(clicks > 0)
+            interrupted = lure is not None and lure.wait_clear(clicks > 0)
+            if loot is not None and not cancel.is_set():
+                interrupted = loot(clicks > 0 and not interrupted) or interrupted
             if cancel.is_set():
                 return
             if interrupted:

@@ -14,7 +14,7 @@ from PIL import Image, ImageGrab, ImageTk
 from pynput import keyboard, mouse
 
 from attacks import repeat_attacks
-from poke_tools import BattlePresence, LureGate, SceneLure, cycle_pokemon
+from poke_tools import BattleLure, BattlePresence, LureGate, cycle_pokemon
 from loot import LootDeadline, LootHistory, collect_loot, crop, decode_loot, encode_loot, find_body, loot_panel_open, slots_in_row
 from hunt import load_combat, load_hunt, save_combat, save_hunt
 from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker
@@ -60,7 +60,8 @@ class App:
         self.background_route = tk.BooleanVar(value=False)
         self.modern_capture = tk.BooleanVar(value=False)
         self.use_lure = tk.BooleanVar(value=False)
-        self.lure_key = tk.StringVar(value="Esc")
+        self.lure_key = tk.StringVar(value="↑")
+        self.lure_limit = tk.IntVar(value=4)
         self.loot_stop_key = tk.StringVar(value="↑")
         self.loot_pokeball = tk.BooleanVar(value=False)
         self.attack_status = tk.StringVar(value="Ataques parados.")
@@ -127,11 +128,13 @@ class App:
         lure_options = ttk.Frame(frame)
         lure_options.pack(fill="x", pady=2)
         ttk.Checkbutton(lure_options, text="Lure", variable=self.use_lure).pack(side="left")
-        ttk.Button(lure_options, text="Calibrar Lure",
+        ttk.Button(lure_options, text="Calibrar Battle do Lure",
                    command=lambda: self.run_command(self.configure_lure)).pack(side="left", padx=4)
         ttk.Label(lure_options, text="Parar com").pack(side="left", padx=(6, 2))
         ttk.Combobox(lure_options, textvariable=self.lure_key, state="readonly", width=6,
-                     values=("Esc", "Espaço", "F1", "F2", "F3", "F4", "F5", "F11", "F12")).pack(side="left")
+                     values=("↑", "↓", "←", "→")).pack(side="left")
+        ttk.Label(lure_options, text="Inimigos").pack(side="left", padx=(6, 2))
+        ttk.Spinbox(lure_options, from_=1, to=20, width=3, textvariable=self.lure_limit).pack(side="left")
         ttk.Label(frame, textvariable=self.extra_status, wraplength=510).pack(fill="x", pady=4)
         loot_options = ttk.Frame(frame)
         loot_options.pack(fill="x", pady=2)
@@ -704,34 +707,26 @@ class App:
     def configure_lure(self):
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de calibrar.")
-        limit = simpledialog.askinteger(
-            "Limite do Lure", "Pausar a partir de quantos inimigos próximos?", parent=self.root,
-            minvalue=1, maxvalue=20
-        )
-        if limit is None:
-            return
         self.select()
         self.busy = True
         try:
             self.focus()
             frame = self.capture()
-            title = "Lure: marque a area ao redor do personagem e pressione Enter"
-            cv2.namedWindow(title, cv2.WINDOW_NORMAL)
+            title = "Lure: com Battle vazio, marque a lista sem o título e sem a barra de rolagem"
             x, y, w, h = map(int, cv2.selectROI(title, frame, False, False))
+            if w < 24 or h < 16:
+                return
             cv2.destroyWindow(title)
-            if min(w, h) < 16:
-                return
             area = frame[y:y+h, x:x+w]
-            title = "Lure: marque um detalhe visual que se repete nos inimigos"
-            cv2.namedWindow(title, cv2.WINDOW_NORMAL)
-            sx, sy, sw, sh = map(int, cv2.selectROI(title, area, False, False))
-            if min(sw, sh) < 4:
+            separator = self.choose_point(area, "Lure: clique no final da primeira linha")
+            if separator is None:
                 return
-            template = area[sy:sy+sh, sx:sx+sw].copy()
-            if template.std() < 10:
-                raise ValueError("Marque um detalhe de inimigo com contraste, sem incluir muito chão.")
-            self.lure_config = (self.target, frame.shape[::-1], (x, y, w, h), template, limit)
-            self.extra_status.set(f"Lure calibrado para {limit} inimigo(s) na área selecionada.")
+            row_height = separator[1] + 1
+            if not 8 <= row_height <= h:
+                raise ValueError("Marque o final da primeira linha do Battle.")
+            self.lure_config = self.target, frame.shape[::-1], (x, y, w, h), area.copy(), row_height
+            self.use_lure.set(True)
+            self.extra_status.set(f"Battle do Lure calibrado para até {h // row_height} linhas visíveis.")
         finally:
             cv2.destroyAllWindows()
             self.busy = False
@@ -884,9 +879,14 @@ class App:
             if self.lure_config is None or self.lure_config[:2] != (self.target, self.client_bounds()[2:]):
                 self.root.deiconify()
                 raise ValueError("Calibre o Lure com a janela e tamanho atuais.")
-            key = self.lure_key.get()
-            vk = 27 if key == "Esc" else 32 if key == "Espaço" else 111 + int(key[1:])
-            lure_config = (*self.lure_config, vk)
+            try:
+                limit = self.lure_limit.get()
+            except tk.TclError as error:
+                raise ValueError("Escolha uma quantidade de inimigos entre 1 e 20.") from error
+            if not 1 <= limit <= min(20, self.lure_config[2][3] // self.lure_config[4]):
+                raise ValueError("O limite do Lure precisa caber nas linhas visíveis do Battle.")
+            vk = {"←": 37, "↑": 38, "→": 39, "↓": 40}[self.lure_key.get()]
+            lure_config = (*self.lure_config, limit, vk)
         loot_config = None
         if test_number is None and self.use_loot.get():
             loot_config = self.loot_configuration()
@@ -1131,7 +1131,7 @@ class App:
                     self.target, self.roi, self.map_client_size, modern=modern_capture
                 )
             if lure_config is not None:
-                target, size, roi, template, limit, stop_vk = lure_config
+                target, size, roi, empty, row_height, limit, stop_vk = lure_config
                 x, y, w, h = roi
                 if background:
                     lure_source = WindowMinimap(target, roi, size, modern=modern_capture, require_contrast=False)
@@ -1148,9 +1148,12 @@ class App:
 
                 def stop_walk():
                     replay_key(stop_vk, True)
-                    replay_key(stop_vk, False)
+                    try:
+                        self.cancel.wait(.06)
+                    finally:
+                        replay_key(stop_vk, False)
 
-                lure = LureGate(SceneLure(template, limit), read_lure, self.cancel, stop_walk,
+                lure = LureGate(BattleLure(empty, row_height, limit), read_lure, self.cancel, stop_walk,
                                 lambda message: self.commands.put(("progress", message)))
             for lap in repeat(actions) if looping else (actions,):
                 if self.cancel.is_set():

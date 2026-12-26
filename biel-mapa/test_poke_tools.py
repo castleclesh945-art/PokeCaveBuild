@@ -3,10 +3,35 @@ from unittest.mock import Mock
 
 import numpy as np
 
-from poke_tools import BattleSlot, LureGate, SceneLure, cycle_pokemon
+from poke_tools import BattleLure, BattleSlot, LureGate, SceneLure, cycle_pokemon
 
 
 class PokeToolsTests(unittest.TestCase):
+    def test_battle_lure_waits_for_last_enemy_after_reaching_limit(self):
+        empty = np.full((100, 100), 42, dtype=np.uint8)
+        detector = BattleLure(empty, row_height=20, limit=4)
+
+        def battle(count):
+            frame = empty.copy()
+            for row in range(count):
+                frame[row * 20 + 10, 15:72] = 180
+            return frame
+
+        for _ in range(3):
+            detector.observe(battle(3))
+        self.assertFalse(detector.engaged)
+        for _ in range(3):
+            detector.observe(battle(4))
+        self.assertTrue(detector.engaged)
+        detector.observe(battle(1))
+        self.assertEqual(detector.frames, 3)
+        detector.observe(None)
+        self.assertTrue(detector.engaged)
+        detector.observe(empty)
+        self.assertTrue(detector.engaged)
+        detector.observe(empty)
+        self.assertFalse(detector.engaged)
+
     def test_cycles_in_order_with_two_seconds_after_each_click(self):
         stop = Mock()
         stop.is_set.return_value = False

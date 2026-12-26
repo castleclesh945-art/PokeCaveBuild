@@ -108,6 +108,41 @@ class SceneLure:
             self.empty_frames = min(2, self.empty_frames + 1)
 
 
+class BattleLure:
+    """Count Battle entries and wait for an empty list once combat starts."""
+
+    def __init__(self, empty, row_height, limit):
+        self.empty = empty.astype(np.int16)
+        self.row_height = row_height
+        self.limit = limit
+        self.frames = self.empty_frames = 0
+        self.engaged = False
+        self.bar_kernel = np.ones((1, max(12, min(24, empty.shape[1] // 4))), dtype=np.uint8)
+
+    def observe(self, frame):
+        if frame is None or frame.shape != self.empty.shape:
+            self.frames = self.empty_frames = 0
+            return
+        brighter = (frame.astype(np.int16) - self.empty >= 24).astype(np.uint8)
+        bars = cv2.morphologyEx(brighter, cv2.MORPH_OPEN, self.bar_kernel,
+                               borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        count = sum(bool(bars[y:y+self.row_height].any())
+                    for y in range(0, len(bars)-self.row_height+1, self.row_height))
+        if count >= self.limit:
+            self.frames = min(3, self.frames + 1)
+            self.empty_frames = 0
+            if self.frames == 3:
+                self.engaged = True
+        elif self.engaged and count:
+            self.frames = 3
+            self.empty_frames = 0
+        else:
+            self.frames = 0
+            self.empty_frames = min(2, self.empty_frames + 1)
+            if self.empty_frames == 2:
+                self.engaged = False
+
+
 class LureGate:
     """Pause route navigation while the calibrated enemy threshold is met."""
     def __init__(self, detector, capture, cancel, stop_walk, notify):
@@ -129,7 +164,7 @@ class LureGate:
             if self.detector.frames >= 3 and not interrupted:
                 if walking:
                     self.stop_walk()
-                self.notify("Lure ativo. Aguardando diminuir a quantidade de inimigos perto do personagem.")
+                self.notify("Lure ativo. Aguardando o Battle esvaziar.")
                 interrupted = True
             if self.detector.empty_frames >= 2:
                 self.next_sample = time.monotonic() + .18
