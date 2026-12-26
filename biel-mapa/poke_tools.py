@@ -147,18 +147,18 @@ class BattleLure:
 
 
 class BattleTab:
-    """Tap once per stable change in the number of enemies."""
+    """Repeat Tab at two-second intervals while an enemy is visible."""
 
-    def __init__(self, tap):
+    def __init__(self, tap, clock=time.monotonic):
         self.tap = tap
-        self.previous = None
-        self.confirmed = 0
+        self.clock = clock
+        self.next_tap = 0
 
     def observe(self, count):
-        if count is not None and count == self.previous and count != self.confirmed:
-            if not count or self.tap():
-                self.confirmed = count
-        self.previous = count
+        if count == 0:
+            self.next_tap = 0
+        elif count is not None and self.clock() >= self.next_tap and self.tap():
+            self.next_tap = self.clock() + 2.0
 
 
 class LureGate:

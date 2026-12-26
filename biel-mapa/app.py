@@ -136,7 +136,13 @@ class App:
         ttk.Label(lure_options, text="Inimigos").pack(side="left", padx=(6, 2))
         ttk.Spinbox(lure_options, from_=1, to=20, width=3, textvariable=self.lure_limit).pack(side="left")
         self.use_battle_tab = tk.BooleanVar(value=False)
-        ttk.Checkbutton(frame, text="Mirar com Tab (chat desligado)", variable=self.use_battle_tab).pack(anchor="w")
+        tab_options = ttk.Frame(frame)
+        tab_options.pack(fill="x")
+        ttk.Checkbutton(tab_options, text="Mirar com Tab (chat desligado)",
+                        variable=self.use_battle_tab).pack(side="left")
+        ttk.Button(tab_options, text="Marcar Battle para Tab",
+                   command=lambda: self.run_command(lambda: self.configure_lure(activate_lure=False))
+                   ).pack(side="left", padx=4)
         ttk.Label(frame, textvariable=self.extra_status, wraplength=510).pack(fill="x", pady=4)
         loot_options = ttk.Frame(frame)
         loot_options.pack(fill="x", pady=2)
@@ -706,7 +712,7 @@ class App:
             self.busy = False
             self.root.deiconify()
 
-    def configure_lure(self):
+    def configure_lure(self, *, activate_lure=True):
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de calibrar.")
         self.select()
@@ -727,8 +733,9 @@ class App:
             if not 8 <= row_height <= h:
                 raise ValueError("Marque o final da primeira linha do Battle.")
             self.lure_config = self.target, frame.shape[::-1], (x, y, w, h), area.copy(), row_height
-            self.use_lure.set(True)
-            self.extra_status.set(f"Battle do Lure calibrado para até {h // row_height} linhas visíveis.")
+            if activate_lure:
+                self.use_lure.set(True)
+            self.extra_status.set(f"Battle calibrado para até {h // row_height} linhas visíveis.")
         finally:
             cv2.destroyAllWindows()
             self.busy = False
@@ -882,7 +889,7 @@ class App:
         if use_lure or use_tab:
             if self.lure_config is None or self.lure_config[:2] != (self.target, self.client_bounds()[2:]):
                 self.root.deiconify()
-                raise ValueError("Calibre o Lure com a janela e tamanho atuais.")
+                raise ValueError("Calibre o Battle com a janela e tamanho atuais.")
             limit = None
             if use_lure:
                 try:

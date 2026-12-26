@@ -7,15 +7,17 @@ from poke_tools import BattleLure, BattleSlot, BattleTab, LureGate, SceneLure, c
 
 
 class PokeToolsTests(unittest.TestCase):
-    def test_battle_tab_taps_once_per_confirmed_change_with_enemies(self):
+    def test_battle_tab_repeats_while_battle_is_occupied(self):
         tap = Mock(return_value=True)
-        detector = BattleTab(tap)
-        for count in (0, 0, 2, None, 2):
+        clock = Mock()
+        detector = BattleTab(tap, clock)
+        for now, count, expected in (
+            (10, 0, 0), (10, 1, 1), (11.9, 1, 1), (12, 1, 2),
+            (14, None, 2), (14.1, 1, 3), (15, 0, 3), (15.1, 1, 4),
+        ):
+            clock.return_value = now
             detector.observe(count)
-        tap.assert_not_called()
-        for count in (2, 2, 2, 1, 1, 0, 0, 1, 1):
-            detector.observe(count)
-        self.assertEqual(tap.call_count, 3)
+            self.assertEqual(tap.call_count, expected)
 
     def test_battle_lure_waits_for_last_enemy_after_reaching_limit(self):
         empty = np.full((100, 100), 42, dtype=np.uint8)
