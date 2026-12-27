@@ -169,7 +169,7 @@ class WindowMinimap:
         return frame if self.usable(frame) else None
 
     def usable(self, frame):
-        return frame.min() != frame.max() and (not self.require_contrast or frame.std() >= 5)
+        return frame.size > 0 and (not self.require_contrast or frame.std() >= 5)
 
     def close(self):
         if self.control is not None and not self.control.is_finished():

@@ -1164,19 +1164,7 @@ class App:
                 )
             if lure_config is not None:
                 target, size, roi, empty, row_height, limit, stop_vk = lure_config
-                x, y, w, h = roi
-                if background:
-                    lure_source = WindowMinimap(target, roi, size, modern=modern_capture, require_contrast=False)
-
-                def read_lure():
-                    if lure_source is not None:
-                        return lure_source.read()
-                    if not self.foreground():
-                        return None
-                    frame = self.capture()
-                    if frame.shape[::-1] != size:
-                        raise RuntimeError("O tamanho da janela mudou desde a calibração do Lure.")
-                    return frame[y:y+h, x:x+w]
+                lure_source = WindowMinimap(target, roi, size, require_contrast=False)
 
                 def stop_walk():
                     replay_key(stop_vk, True)
@@ -1185,7 +1173,7 @@ class App:
                     finally:
                         replay_key(stop_vk, False)
 
-                lure = LureGate(BattleLure(empty, row_height, limit), read_lure, self.cancel, stop_walk,
+                lure = LureGate(BattleLure(empty, row_height, limit), lure_source.read, self.cancel, stop_walk,
                                 lambda message: self.commands.put(("progress", message)))
             for lap in repeat(actions) if looping else (actions,):
                 if self.cancel.is_set():

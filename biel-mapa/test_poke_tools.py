@@ -55,9 +55,10 @@ class PokeToolsTests(unittest.TestCase):
         self.assertEqual(detector.frames, 3)
         detector.observe(None)
         self.assertTrue(detector.engaged)
-        detector.observe(empty)
+        blank = np.zeros_like(empty)
+        detector.observe(blank)
         self.assertTrue(detector.engaged)
-        detector.observe(empty)
+        detector.observe(blank)
         self.assertFalse(detector.engaged)
 
     def test_cycles_in_order_with_two_seconds_after_each_click(self):
