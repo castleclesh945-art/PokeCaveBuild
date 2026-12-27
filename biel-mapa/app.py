@@ -527,20 +527,21 @@ class App:
                     raise RuntimeError("A janela do OTP foi fechada.")
                 if battle is not None and not battle.ready():
                     return False
-                if stop.is_set() or (not background and not self.foreground()):
+                focused = win32gui.GetForegroundWindow() == target
+                if stop.is_set() or not (focused or background):
                     return False
-                if background:
-                    send_key(target, 9, True)
-                    try:
-                        stop.wait(.04)
-                    finally:
-                        send_key(target, 9, False)
-                else:
+                if focused:
                     kb.press(keyboard.Key.tab)
                     try:
                         stop.wait(.04)
                     finally:
                         kb.release(keyboard.Key.tab)
+                else:
+                    send_key(target, 9, True)
+                    try:
+                        stop.wait(.04)
+                    finally:
+                        send_key(target, 9, False)
                 return True
 
             repeat_tab(stop, tap)
