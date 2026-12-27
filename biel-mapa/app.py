@@ -14,7 +14,7 @@ from PIL import Image, ImageGrab, ImageTk
 from pynput import keyboard, mouse
 
 from attacks import repeat_attacks
-from poke_tools import BattleLure, BattlePresence, LureGate, cycle_pokemon, repeat_tab
+from poke_tools import BattleLure, BattlePresence, LureGate, cycle_pokemon
 from loot import LootDeadline, LootHistory, collect_loot, crop, decode_loot, encode_loot, find_body, loot_panel_open, slots_in_row
 from hunt import load_combat, load_hunt, save_combat, save_hunt
 from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker
@@ -39,12 +39,13 @@ class App:
         self.battle_config = None
         self.battle_presence = None
         self.poke_config = None
+        self.aim_config = None
         self.loot_history = None
         self.loot_bodies = None
         self.loot_panel = None
         self.lure_config = None
         self.extra_workers = {}
-        self.extra_stops = {"Poké Bar": threading.Event(), "Tab": threading.Event()}
+        self.extra_stops = {"Poké Bar": threading.Event(), "Mira no Battle": threading.Event()}
         self.click_lock = threading.RLock()
         self.recording = False
         self.last_event = 0
@@ -121,7 +122,7 @@ class App:
         ttk.Button(combat_options, text="Carregar perfil",
                    command=lambda: self.run_command(self.load_combat_profile)).pack(side="left")
         self.use_battle = tk.BooleanVar(value=False)
-        ttk.Checkbutton(frame, text="Poké Bar, ataques e Tab só com alvo no Battle",
+        ttk.Checkbutton(frame, text="Poké Bar e ataques só com alvo no Battle",
                         variable=self.use_battle).pack(anchor="w")
         ttk.Button(frame, text="Calibrar Battle vazio",
                    command=lambda: self.run_command(self.configure_battle)).pack(anchor="w")
@@ -135,10 +136,14 @@ class App:
                      values=("↑", "↓", "←", "→")).pack(side="left")
         ttk.Label(lure_options, text="Inimigos").pack(side="left", padx=(6, 2))
         ttk.Spinbox(lure_options, from_=1, to=20, width=3, textvariable=self.lure_limit).pack(side="left")
-        self.use_battle_tab = tk.BooleanVar(value=False)
-        ttk.Checkbutton(frame, text="Repetir Tab a cada 1,5 s (chat desligado)",
-                        variable=self.use_battle_tab,
-                        command=lambda: self.run_command(self.toggle_tab)).pack(anchor="w")
+        aim_options = ttk.Frame(frame)
+        aim_options.pack(fill="x")
+        self.use_battle_aim = tk.BooleanVar(value=False)
+        ttk.Button(aim_options, text="Marcar clique da mira",
+                   command=lambda: self.run_command(self.configure_aim)).pack(side="left")
+        ttk.Checkbutton(aim_options, text="Mira no Battle a cada 1,5 s",
+                        variable=self.use_battle_aim,
+                        command=lambda: self.run_command(self.toggle_aim)).pack(side="left")
         ttk.Label(frame, textvariable=self.extra_status, wraplength=510).pack(fill="x", pady=4)
         loot_options = ttk.Frame(frame)
         loot_options.pack(fill="x", pady=2)
@@ -487,68 +492,34 @@ class App:
             self.busy = False
             self.root.deiconify()
 
-    def battle_gate(self):
-        if not self.use_battle.get():
+    def battle_gate(self, *, required=False):
+        if not required and not self.use_battle.get():
             return None
         if self.battle_config != (self.target, self.client_bounds()[2:]):
             raise ValueError("Calibre o Battle vazio para a janela e o tamanho atuais.")
         return self.battle_presence
 
-    def toggle_tab(self):
-        mode = "Tab"
-        stop = self.extra_stops[mode]
-        if mode in self.extra_workers:
-            stop.set()
-            self.use_battle_tab.set(False)
-            return
-        self.use_battle_tab.set(False)
-        if self.recording:
-            raise ValueError("Encerre a gravação antes de iniciar o Tab.")
+    def configure_aim(self):
+        if self.worker or self.attack_worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de marcar a mira.")
         self.select()
-        battle = self.battle_gate()
-        background = self.background_route.get()
-        if not background:
-            self.focus()
-        stop.clear()
-        worker = threading.Thread(target=self.play_tab,
-                                  args=(self.target, background, battle, stop), daemon=True)
-        self.extra_workers[mode] = worker
-        self.use_battle_tab.set(True)
-        self.extra_status.set("Tab em execução.")
-        worker.start()
-
-    def play_tab(self, target, background, battle, stop):
-        status = "Tab parado."
+        self.busy = True
         try:
-            kb = keyboard.Controller()
-
-            def tap():
-                if not win32gui.IsWindow(target):
-                    raise RuntimeError("A janela do OTP foi fechada.")
-                if battle is not None and not battle.ready():
-                    return False
-                focused = win32gui.GetForegroundWindow() == target
-                if stop.is_set() or not (focused or background):
-                    return False
-                if focused:
-                    kb.press(keyboard.Key.tab)
-                    try:
-                        stop.wait(.04)
-                    finally:
-                        kb.release(keyboard.Key.tab)
-                else:
-                    send_key(target, 9, True)
-                    try:
-                        stop.wait(.04)
-                    finally:
-                        send_key(target, 9, False)
-                return True
-
-            repeat_tab(stop, tap)
-        except Exception as error:
-            status = f"Tab parado: {error}"
+            self.focus()
+            frame = self.capture()
+            point = self.choose_point(frame, "Mira: clique na posição do alvo no Battle")
+            if point is not None:
+                self.aim_config = self.target, frame.shape[::-1], (point,)
+                self.extra_status.set("Clique da mira marcado.")
         finally:
-            self.commands.put(("extra_done", "Tab", status))
+            cv2.destroyAllWindows()
+            self.busy = False
+            self.root.deiconify()
+
+    def toggle_aim(self):
+        self.use_battle_aim.set(False)
+        if self.toggle_extra("Mira no Battle"):
+            self.use_battle_aim.set(True)
 
     def toggle_attacks(self):
         if self.attack_worker:
@@ -792,30 +763,31 @@ class App:
             self.busy = False
             self.root.deiconify()
 
-    def toggle_extra(self):
-        mode = "Poké Bar"
+    def toggle_extra(self, mode="Poké Bar"):
+        aim = mode == "Mira no Battle"
         stop = self.extra_stops[mode]
         if mode in self.extra_workers:
             stop.set()
             return
         if self.recording:
             raise ValueError("Encerre a gravação antes de iniciar.")
-        config = self.poke_config
+        config = self.aim_config if aim else self.poke_config
         self.select()
         if config is None or config[0] != self.target or config[1] != self.client_bounds()[2:]:
             raise ValueError(f"Calibre {mode} para a janela e o tamanho atuais.")
         background = self.background_route.get()
         if not background:
             self.focus()
-        battle = self.battle_gate()
+        battle = self.battle_gate(required=aim)
         stop.clear()
         worker = threading.Thread(target=self.play_extra,
-                                  args=(mode, config, stop, background, battle), daemon=True)
+                                  args=(mode, config, stop, background, battle, 1.5 if aim else 2.0), daemon=True)
         self.extra_workers[mode] = worker
         self.extra_status.set(f"{mode} em execução.")
         worker.start()
+        return True
 
-    def play_extra(self, mode, config, stop, background, battle):
+    def play_extra(self, mode, config, stop, background, battle, interval):
         target, size, points = config
         result = f"{mode} parado."
         try:
@@ -841,7 +813,7 @@ class App:
                     pointer.click(mouse.Button.left)
                     return True
 
-            cycle_pokemon(points, stop, click)
+            cycle_pokemon(points, stop, click, interval)
         except Exception as error:
             result = f"{mode} parado: {error}"
         finally:
@@ -1310,8 +1282,8 @@ class App:
             if isinstance(command, tuple):
                 if command[0] == "extra_done":
                     self.extra_workers.pop(command[1], None)
-                    if command[1] == "Tab":
-                        self.use_battle_tab.set(False)
+                    if command[1] == "Mira no Battle":
+                        self.use_battle_aim.set(False)
                     self.extra_status.set(command[2])
                     if not self.worker and not self.attack_worker and not self.extra_workers:
                         self.root.deiconify()

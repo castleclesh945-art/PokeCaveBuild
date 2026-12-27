@@ -3,17 +3,19 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from poke_tools import BattleLure, BattlePresence, BattleSlot, LureGate, SceneLure, cycle_pokemon, repeat_tab
+from poke_tools import BattleLure, BattlePresence, BattleSlot, LureGate, SceneLure, cycle_pokemon
 
 
 class PokeToolsTests(unittest.TestCase):
-    def test_tab_polls_when_blocked_and_waits_after_sending(self):
+    def test_aim_waits_for_target_then_repeats_one_click(self):
         stop = Mock()
         stop.is_set.return_value = False
         stop.wait.side_effect = (False, False, True)
-        tap = Mock(side_effect=(False, True, True))
-        repeat_tab(stop, tap)
-        self.assertEqual([call.args[0] for call in stop.wait.call_args_list], [.12, 1.5, 1.5])
+        click = Mock(side_effect=(False, True, True))
+        point = (9, 11)
+        cycle_pokemon((point,), stop, click, 1.5)
+        self.assertEqual([call.args for call in click.call_args_list], [(point,)] * 3)
+        self.assertEqual([call.args[0] for call in stop.wait.call_args_list], [.1, 1.5, 1.5])
 
     def test_battle_sensors_clear_when_only_background_changes(self):
         empty = np.full((40, 80), 42, dtype=np.uint8)

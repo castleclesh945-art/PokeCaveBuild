@@ -8,14 +8,14 @@ import cv2
 import numpy as np
 
 
-def cycle_pokemon(points, stop, click):
+def cycle_pokemon(points, stop, click, interval=2.0):
     for point in cycle(points):
         if stop.is_set():
             return
         while not click(point):
             if stop.wait(.1):
                 return
-        if stop.wait(2.0):
+        if stop.wait(interval):
             return
 
 
@@ -154,12 +154,6 @@ class BattleLure:
             self.empty_frames = min(2, self.empty_frames + 1)
             if self.empty_frames == 2:
                 self.engaged = False
-
-
-def repeat_tab(stop, tap):
-    while not stop.is_set():
-        if stop.wait(1.5 if tap() else .12):
-            return
 
 
 class LureGate:
