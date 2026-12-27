@@ -3,22 +3,17 @@ from unittest.mock import Mock
 
 import numpy as np
 
-from poke_tools import BattleLure, BattleSlot, BattleTab, LureGate, SceneLure, cycle_pokemon
+from poke_tools import BattleLure, BattleSlot, LureGate, SceneLure, cycle_pokemon, repeat_tab
 
 
 class PokeToolsTests(unittest.TestCase):
-    def test_battle_tab_repeats_only_with_multiple_enemies(self):
-        tap = Mock(return_value=True)
-        clock = Mock()
-        detector = BattleTab(tap, clock)
-        for now, count, expected in (
-            (10, 0, 0), (10, 1, 1), (11.9, 2, 1), (12, 2, 2),
-            (14, None, 2), (14.1, 1, 2), (16, 1, 2), (16.1, 3, 3),
-            (18.1, 3, 4), (18.2, 0, 4), (18.3, 1, 5),
-        ):
-            clock.return_value = now
-            detector.observe(count)
-            self.assertEqual(tap.call_count, expected)
+    def test_tab_polls_when_blocked_and_waits_after_sending(self):
+        stop = Mock()
+        stop.is_set.return_value = False
+        stop.wait.side_effect = (False, False, True)
+        tap = Mock(side_effect=(False, True, True))
+        repeat_tab(stop, tap)
+        self.assertEqual([call.args[0] for call in stop.wait.call_args_list], [.12, 1.5, 1.5])
 
     def test_battle_lure_waits_for_last_enemy_after_reaching_limit(self):
         empty = np.full((100, 100), 42, dtype=np.uint8)

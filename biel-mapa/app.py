@@ -14,7 +14,7 @@ from PIL import Image, ImageGrab, ImageTk
 from pynput import keyboard, mouse
 
 from attacks import repeat_attacks
-from poke_tools import BattleLure, BattlePresence, BattleTab, LureGate, cycle_pokemon
+from poke_tools import BattleLure, BattlePresence, LureGate, cycle_pokemon, repeat_tab
 from loot import LootDeadline, LootHistory, collect_loot, crop, decode_loot, encode_loot, find_body, loot_panel_open, slots_in_row
 from hunt import load_combat, load_hunt, save_combat, save_hunt
 from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker
@@ -44,7 +44,7 @@ class App:
         self.loot_panel = None
         self.lure_config = None
         self.extra_workers = {}
-        self.extra_stops = {"Poké Bar": threading.Event()}
+        self.extra_stops = {"Poké Bar": threading.Event(), "Tab": threading.Event()}
         self.click_lock = threading.RLock()
         self.recording = False
         self.last_event = 0
@@ -121,7 +121,7 @@ class App:
         ttk.Button(combat_options, text="Carregar perfil",
                    command=lambda: self.run_command(self.load_combat_profile)).pack(side="left")
         self.use_battle = tk.BooleanVar(value=False)
-        ttk.Checkbutton(frame, text="Poké Bar e ataques só com alvo no Battle",
+        ttk.Checkbutton(frame, text="Poké Bar, ataques e Tab só com alvo no Battle",
                         variable=self.use_battle).pack(anchor="w")
         ttk.Button(frame, text="Calibrar Battle vazio",
                    command=lambda: self.run_command(self.configure_battle)).pack(anchor="w")
@@ -136,13 +136,9 @@ class App:
         ttk.Label(lure_options, text="Inimigos").pack(side="left", padx=(6, 2))
         ttk.Spinbox(lure_options, from_=1, to=20, width=3, textvariable=self.lure_limit).pack(side="left")
         self.use_battle_tab = tk.BooleanVar(value=False)
-        tab_options = ttk.Frame(frame)
-        tab_options.pack(fill="x")
-        ttk.Checkbutton(tab_options, text="Mirar com Tab (chat desligado)",
-                        variable=self.use_battle_tab).pack(side="left")
-        ttk.Button(tab_options, text="Marcar Battle para Tab",
-                   command=lambda: self.run_command(lambda: self.configure_lure(activate_lure=False))
-                   ).pack(side="left", padx=4)
+        ttk.Checkbutton(frame, text="Repetir Tab a cada 1,5 s (chat desligado)",
+                        variable=self.use_battle_tab,
+                        command=lambda: self.run_command(self.toggle_tab)).pack(anchor="w")
         ttk.Label(frame, textvariable=self.extra_status, wraplength=510).pack(fill="x", pady=4)
         loot_options = ttk.Frame(frame)
         loot_options.pack(fill="x", pady=2)
@@ -498,6 +494,54 @@ class App:
             raise ValueError("Calibre o Battle vazio para a janela e o tamanho atuais.")
         return self.battle_presence
 
+    def toggle_tab(self):
+        mode = "Tab"
+        stop = self.extra_stops[mode]
+        if mode in self.extra_workers:
+            stop.set()
+            self.use_battle_tab.set(False)
+            return
+        self.use_battle_tab.set(False)
+        if self.recording:
+            raise ValueError("Encerre a gravação antes de iniciar o Tab.")
+        self.select()
+        battle = self.battle_gate()
+        background = self.background_route.get()
+        if not background:
+            self.focus()
+        stop.clear()
+        worker = threading.Thread(target=self.play_tab,
+                                  args=(self.target, background, battle, stop), daemon=True)
+        self.extra_workers[mode] = worker
+        self.use_battle_tab.set(True)
+        self.extra_status.set("Tab em execução.")
+        worker.start()
+
+    def play_tab(self, target, background, battle, stop):
+        status = "Tab parado."
+        try:
+            kb = keyboard.Controller()
+
+            def tap():
+                if not win32gui.IsWindow(target):
+                    raise RuntimeError("A janela do OTP foi fechada.")
+                if battle is not None and not battle.ready():
+                    return False
+                if stop.is_set() or (not background and not self.foreground()):
+                    return False
+                if background:
+                    send_key(target, 9, True)
+                    send_key(target, 9, False)
+                else:
+                    kb.tap(keyboard.Key.tab)
+                return True
+
+            repeat_tab(stop, tap)
+        except Exception as error:
+            status = f"Tab parado: {error}"
+        finally:
+            self.commands.put(("extra_done", "Tab", status))
+
     def toggle_attacks(self):
         if self.attack_worker:
             self.attack_cancel.set()
@@ -712,7 +756,7 @@ class App:
             self.busy = False
             self.root.deiconify()
 
-    def configure_lure(self, *, activate_lure=True):
+    def configure_lure(self):
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de calibrar.")
         self.select()
@@ -733,8 +777,7 @@ class App:
             if not 8 <= row_height <= h:
                 raise ValueError("Marque o final da primeira linha do Battle.")
             self.lure_config = self.target, frame.shape[::-1], (x, y, w, h), area.copy(), row_height
-            if activate_lure:
-                self.use_lure.set(True)
+            self.use_lure.set(True)
             self.extra_status.set(f"Battle calibrado para até {h // row_height} linhas visíveis.")
         finally:
             cv2.destroyAllWindows()
@@ -884,22 +927,18 @@ class App:
         if not background:
             self.focus()
         lure_config = None
-        use_lure = test_number is None and self.use_lure.get()
-        use_tab = test_number is None and self.use_battle_tab.get()
-        if use_lure or use_tab:
+        if test_number is None and self.use_lure.get():
             if self.lure_config is None or self.lure_config[:2] != (self.target, self.client_bounds()[2:]):
                 self.root.deiconify()
-                raise ValueError("Calibre o Battle com a janela e tamanho atuais.")
-            limit = None
-            if use_lure:
-                try:
-                    limit = self.lure_limit.get()
-                except tk.TclError as error:
-                    raise ValueError("Escolha uma quantidade de inimigos entre 1 e 20.") from error
-                if not 1 <= limit <= min(20, self.lure_config[2][3] // self.lure_config[4]):
-                    raise ValueError("O limite do Lure precisa caber nas linhas visíveis do Battle.")
+                raise ValueError("Calibre o Lure com a janela e tamanho atuais.")
+            try:
+                limit = self.lure_limit.get()
+            except tk.TclError as error:
+                raise ValueError("Escolha uma quantidade de inimigos entre 1 e 20.") from error
+            if not 1 <= limit <= min(20, self.lure_config[2][3] // self.lure_config[4]):
+                raise ValueError("O limite do Lure precisa caber nas linhas visíveis do Battle.")
             vk = {"←": 37, "↑": 38, "→": 39, "↓": 40}[self.lure_key.get()]
-            lure_config = (*self.lure_config, limit, vk, use_tab)
+            lure_config = (*self.lure_config, limit, vk)
         loot_config = None
         if test_number is None and self.use_loot.get():
             loot_config = self.loot_configuration()
@@ -1144,7 +1183,7 @@ class App:
                     self.target, self.roi, self.map_client_size, modern=modern_capture
                 )
             if lure_config is not None:
-                target, size, roi, empty, row_height, limit, stop_vk, use_tab = lure_config
+                target, size, roi, empty, row_height, limit, stop_vk = lure_config
                 x, y, w, h = roi
                 if background:
                     lure_source = WindowMinimap(target, roi, size, modern=modern_capture, require_contrast=False)
@@ -1166,16 +1205,8 @@ class App:
                     finally:
                         replay_key(stop_vk, False)
 
-                def tap_tab():
-                    if self.cancel.is_set() or (not background and not self.foreground()):
-                        return False
-                    replay_key(9, True)
-                    replay_key(9, False)
-                    return True
-
                 lure = LureGate(BattleLure(empty, row_height, limit), read_lure, self.cancel, stop_walk,
-                                lambda message: self.commands.put(("progress", message)),
-                                tab=BattleTab(tap_tab) if use_tab else None, pause=limit is not None)
+                                lambda message: self.commands.put(("progress", message)))
             for lap in repeat(actions) if looping else (actions,):
                 if self.cancel.is_set():
                     break
@@ -1271,6 +1302,8 @@ class App:
             if isinstance(command, tuple):
                 if command[0] == "extra_done":
                     self.extra_workers.pop(command[1], None)
+                    if command[1] == "Tab":
+                        self.use_battle_tab.set(False)
                     self.extra_status.set(command[2])
                     if not self.worker and not self.attack_worker and not self.extra_workers:
                         self.root.deiconify()

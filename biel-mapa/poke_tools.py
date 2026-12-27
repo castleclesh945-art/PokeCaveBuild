@@ -100,7 +100,7 @@ class SceneLure:
                 break
             count += 1
             scores[max(0, y-h+1):y+h, max(0, x-w+1):x+w] = -1
-        if self.limit is not None and count >= self.limit:
+        if count >= self.limit:
             self.frames = min(3, self.frames + 1)
             self.empty_frames = 0
         else:
@@ -128,7 +128,7 @@ class BattleLure:
                                borderType=cv2.BORDER_CONSTANT, borderValue=0)
         count = sum(bool(bars[y:y+self.row_height].any())
                     for y in range(0, len(bars)-self.row_height+1, self.row_height))
-        if self.limit is not None and count >= self.limit:
+        if count >= self.limit:
             self.frames = min(3, self.frames + 1)
             self.empty_frames = 0
             if self.frames == 3:
@@ -143,39 +143,23 @@ class BattleLure:
                 self.engaged = False
 
 
-        return count
 
 
-class BattleTab:
-    """Target immediately, then cycle every two seconds with multiple enemies."""
-
-    def __init__(self, tap, clock=time.monotonic):
-        self.tap = tap
-        self.clock = clock
-        self.next_tap = None
-
-    def observe(self, count):
-        if count == 0:
-            self.next_tap = None
+def repeat_tab(stop, tap):
+    while not stop.is_set():
+        if stop.wait(1.5 if tap() else .12):
             return
-        if count is None:
-            return
-        if self.next_tap is None or (count >= 2 and self.clock() >= self.next_tap):
-            if self.tap():
-                self.next_tap = self.clock() + 2.0
 
 
 class LureGate:
     """Pause route navigation while the calibrated enemy threshold is met."""
-    def __init__(self, detector, capture, cancel, stop_walk, notify, *, tab=None, pause=True):
+    def __init__(self, detector, capture, cancel, stop_walk, notify):
         self.detector = detector
         self.capture = capture
         self.cancel = cancel
         self.stop_walk = stop_walk
         self.notify = notify
         self.next_sample = 0
-        self.tab = tab
-        self.pause = pause
 
     def wait_clear(self, walking):
         if time.monotonic() < self.next_sample:
@@ -184,12 +168,7 @@ class LureGate:
         missing_since = None
         while not self.cancel.is_set():
             frame = self.capture()
-            count = self.detector.observe(frame)
-            if self.tab is not None:
-                self.tab.observe(count)
-            if not self.pause:
-                self.next_sample = time.monotonic() + .18
-                return False
+            self.detector.observe(frame)
             if self.detector.frames >= 3 and not interrupted:
                 if walking:
                     self.stop_walk()
