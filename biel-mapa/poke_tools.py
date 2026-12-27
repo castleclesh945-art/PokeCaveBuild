@@ -130,9 +130,12 @@ class BattleLure:
         self.empty = empty
         self.row_height = row_height
         self.limit = limit
+        self.reset()
+        self.bar_kernel = np.ones((1, max(12, min(24, empty.shape[1] // 4))), dtype=np.uint8)
+
+    def reset(self):
         self.frames = self.empty_frames = 0
         self.engaged = False
-        self.bar_kernel = np.ones((1, max(12, min(24, empty.shape[1] // 4))), dtype=np.uint8)
 
     def observe(self, frame):
         if frame is None or frame.shape != self.empty.shape:
@@ -158,13 +161,14 @@ class BattleLure:
 
 class LureGate:
     """Pause route navigation while the calibrated enemy threshold is met."""
-    def __init__(self, detector, capture, cancel, stop_walk, notify):
+    def __init__(self, detector, capture, cancel, stop_walk, notify, *, disabled=None):
         self.detector = detector
         self.capture = capture
         self.cancel = cancel
         self.stop_walk = stop_walk
         self.notify = notify
         self.next_sample = 0
+        self.disabled = disabled
 
     def wait_clear(self, walking):
         if time.monotonic() < self.next_sample:
@@ -172,6 +176,12 @@ class LureGate:
         interrupted = False
         missing_since = None
         while not self.cancel.is_set():
+            if self.disabled is not None and self.disabled.is_set():
+                self.detector.reset()
+                self.next_sample = 0
+                if interrupted:
+                    self.notify("Lure desligado. Retomando a Hunt.")
+                return interrupted
             frame = self.capture()
             self.detector.observe(frame)
             if self.detector.frames >= 3 and not interrupted:

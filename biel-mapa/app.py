@@ -61,6 +61,9 @@ class App:
         self.background_route = tk.BooleanVar(value=False)
         self.modern_capture = tk.BooleanVar(value=False)
         self.use_lure = tk.BooleanVar(value=False)
+        self.lure_disabled = threading.Event()
+        self.lure_disabled.set()
+        self.use_lure.trace_add("write", lambda *_: self.update_lure_toggle())
         self.lure_key = tk.StringVar(value="↑")
         self.lure_limit = tk.IntVar(value=4)
         self.loot_stop_key = tk.StringVar(value="↑")
@@ -735,6 +738,12 @@ class App:
             self.busy = False
             self.root.deiconify()
 
+    def update_lure_toggle(self):
+        if self.use_lure.get():
+            self.lure_disabled.clear()
+        else:
+            self.lure_disabled.set()
+
     def configure_lure(self):
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de calibrar.")
@@ -1174,7 +1183,8 @@ class App:
                         replay_key(stop_vk, False)
 
                 lure = LureGate(BattleLure(empty, row_height, limit), lure_source.read, self.cancel, stop_walk,
-                                lambda message: self.commands.put(("progress", message)))
+                                lambda message: self.commands.put(("progress", message)),
+                                disabled=self.lure_disabled)
             for lap in repeat(actions) if looping else (actions,):
                 if self.cancel.is_set():
                     break

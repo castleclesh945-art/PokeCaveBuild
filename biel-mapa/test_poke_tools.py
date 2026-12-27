@@ -1,3 +1,4 @@
+from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
@@ -102,6 +103,22 @@ class PokeToolsTests(unittest.TestCase):
         self.assertTrue(lure.wait_clear(walking=True))
         stop.assert_called_once_with()
         self.assertEqual(reader.call_count, 6)
+
+    def test_disabling_lure_releases_an_interrupted_route(self):
+        empty = np.full((40, 80), 42, dtype=np.uint8)
+        occupied = empty.copy()
+        occupied[10, 12:60] = 200
+        detector = BattleLure(empty, row_height=20, limit=1)
+        disabled = Event()
+        stop_walk = Mock(side_effect=disabled.set)
+        capture = Mock(return_value=occupied)
+        gate = LureGate(detector, capture, Event(), stop_walk, Mock(), disabled=disabled)
+
+        self.assertTrue(gate.wait_clear(walking=True))
+        self.assertFalse(detector.engaged)
+        self.assertFalse(gate.wait_clear(walking=True))
+        self.assertEqual(capture.call_count, 3)
+        stop_walk.assert_called_once()
 
     def test_lure_counts_only_markers_inside_selected_scene(self):
         random = np.random.default_rng(58)
