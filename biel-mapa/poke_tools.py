@@ -19,12 +19,29 @@ def cycle_pokemon(points, stop, click):
             return
 
 
+def battle_bars(frame, empty, kernel):
+    """Find narrow horizontal features that were absent from the empty panel."""
+    changed = cv2.absdiff(frame, empty) >= 24
+    pixels = frame.astype(np.int16)
+    bars = np.zeros(frame.shape, dtype=np.uint8)
+    # A health bar has contrast against the pixels above and below it.
+    center = pixels[3:-3]
+    above, below = pixels[:-6], pixels[6:]
+    bars[3:-3] = changed[3:-3] & (
+        ((center - above >= 18) & (center - below >= 18))
+        | ((above - center >= 18) & (below - center >= 18))
+    )
+    return cv2.morphologyEx(bars, cv2.MORPH_OPEN, kernel,
+                            borderType=cv2.BORDER_CONSTANT, borderValue=0)
+
+
 class BattlePresence:
     """Share an empty-panel comparison between the two combat workers."""
 
     def __init__(self, capture, empty):
         self.capture = capture
         self.empty = empty
+        self.bar_kernel = np.ones((1, max(12, min(24, empty.shape[1] // 4))), dtype=np.uint8)
         self.lock = Lock()
         self.next_read = 0
         self.streak = 0
@@ -41,9 +58,7 @@ class BattlePresence:
                 self.active = False
                 return False
 
-            changed = (cv2.absdiff(frame, self.empty) >= 26).astype(np.float32)
-            density = cv2.boxFilter(changed, -1, (8, 8))
-            occupied = density.max() >= .45
+            occupied = bool(battle_bars(frame, self.empty, self.bar_kernel).any())
             if occupied == self.active:
                 self.streak = 0
             else:
@@ -112,7 +127,7 @@ class BattleLure:
     """Count Battle entries and wait for an empty list once combat starts."""
 
     def __init__(self, empty, row_height, limit):
-        self.empty = empty.astype(np.int16)
+        self.empty = empty
         self.row_height = row_height
         self.limit = limit
         self.frames = self.empty_frames = 0
@@ -123,9 +138,7 @@ class BattleLure:
         if frame is None or frame.shape != self.empty.shape:
             self.frames = self.empty_frames = 0
             return
-        brighter = (frame.astype(np.int16) - self.empty >= 24).astype(np.uint8)
-        bars = cv2.morphologyEx(brighter, cv2.MORPH_OPEN, self.bar_kernel,
-                               borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        bars = battle_bars(frame, self.empty, self.bar_kernel)
         count = sum(bool(bars[y:y+self.row_height].any())
                     for y in range(0, len(bars)-self.row_height+1, self.row_height))
         if count >= self.limit:
@@ -141,8 +154,6 @@ class BattleLure:
             self.empty_frames = min(2, self.empty_frames + 1)
             if self.empty_frames == 2:
                 self.engaged = False
-
-
 
 
 def repeat_tab(stop, tap):

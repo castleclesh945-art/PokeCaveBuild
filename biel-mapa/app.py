@@ -472,7 +472,7 @@ class App:
         try:
             self.focus()
             frame = self.capture()
-            title = "Battle vazio: selecione da segunda linha para baixo e pressione Enter"
+            title = "Battle vazio: selecione as linhas de inimigos, sem incluir seu Pokémon"
             x, y, w, h = map(int, cv2.selectROI(title, frame, False, False))
             if min(w, h) < 8:
                 return
@@ -531,9 +531,16 @@ class App:
                     return False
                 if background:
                     send_key(target, 9, True)
-                    send_key(target, 9, False)
+                    try:
+                        stop.wait(.04)
+                    finally:
+                        send_key(target, 9, False)
                 else:
-                    kb.tap(keyboard.Key.tab)
+                    kb.press(keyboard.Key.tab)
+                    try:
+                        stop.wait(.04)
+                    finally:
+                        kb.release(keyboard.Key.tab)
                 return True
 
             repeat_tab(stop, tap)

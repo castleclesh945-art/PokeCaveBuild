@@ -1,9 +1,9 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 
-from poke_tools import BattleLure, BattleSlot, LureGate, SceneLure, cycle_pokemon, repeat_tab
+from poke_tools import BattleLure, BattlePresence, BattleSlot, LureGate, SceneLure, cycle_pokemon, repeat_tab
 
 
 class PokeToolsTests(unittest.TestCase):
@@ -14,6 +14,24 @@ class PokeToolsTests(unittest.TestCase):
         tap = Mock(side_effect=(False, True, True))
         repeat_tab(stop, tap)
         self.assertEqual([call.args[0] for call in stop.wait.call_args_list], [.12, 1.5, 1.5])
+
+    def test_battle_sensors_clear_when_only_background_changes(self):
+        empty = np.full((40, 80), 42, dtype=np.uint8)
+        background = np.full_like(empty, 120)
+        occupied = background.copy()
+        occupied[10, 12:60] = 200
+        capture = Mock(side_effect=(occupied, occupied, background, background))
+        presence = BattlePresence(capture, empty)
+        with patch("poke_tools.time.monotonic", side_effect=range(8)):
+            self.assertEqual([presence.ready() for _ in range(4)], [False, True, True, False])
+
+        lure = BattleLure(empty, row_height=20, limit=1)
+        for _ in range(3):
+            lure.observe(occupied)
+        self.assertTrue(lure.engaged)
+        for _ in range(2):
+            lure.observe(background)
+        self.assertFalse(lure.engaged)
 
     def test_battle_lure_waits_for_last_enemy_after_reaching_limit(self):
         empty = np.full((100, 100), 42, dtype=np.uint8)
