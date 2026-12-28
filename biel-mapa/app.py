@@ -58,6 +58,7 @@ class App:
         self.window = tk.StringVar()
         self.repeat_route = tk.BooleanVar(value=False)
         self.pause_at_destination = tk.BooleanVar(value=False)
+        self.resume_when_still = tk.BooleanVar(value=False)
         self.background_route = tk.BooleanVar(value=False)
         self.modern_capture = tk.BooleanVar(value=False)
         self.use_lure = tk.BooleanVar(value=False)
@@ -105,6 +106,8 @@ class App:
         ttk.Checkbutton(route_options, text="Repetir rota", variable=self.repeat_route).pack(side="left")
         ttk.Checkbutton(route_options, text="Pausar 4 s ao chegar",
                         variable=self.pause_at_destination).pack(side="left", padx=12)
+        ttk.Checkbutton(frame, text="Retomar Hunt após 5 s parado",
+                        variable=self.resume_when_still).pack(anchor="w", pady=3)
         ttk.Checkbutton(frame, text="Segundo plano (destinos do mapa)",
                         variable=self.background_route).pack(anchor="w", pady=3)
         ttk.Checkbutton(frame, text="Captura moderna (opcional)",
@@ -829,7 +832,7 @@ class App:
             self.commands.put(("extra_done", mode, result))
 
     def navigate(self, patches, point, pointer, background_capture=None, lure=None, scan_for_visible=False,
-                 *, retry_click=True, loot=None):
+                 *, retry_click=True, loot=None, resume_when_still=False):
         if background_capture is not None:
             x, y, _, _ = self.roi
 
@@ -841,7 +844,7 @@ class App:
             follow_destination(
                 background_capture.read, background_click, self.cancel, patches, point, self.marker,
                 marker_image=self.marker_image, lure=lure, scan_for_visible=scan_for_visible,
-                retry_click=retry_click, loot=loot,
+                retry_click=retry_click, loot=loot, resume_when_still=resume_when_still,
                 on_capture_wait=lambda: self.commands.put(
                     ("progress", "Minimapa indisponível. Deixe-o visível para retomar o mesmo destino.")
                 ),
@@ -862,7 +865,8 @@ class App:
 
         follow_destination(lambda: self.capture(self.roi), click, self.cancel,
                            patches, point, self.marker, marker_image=self.marker_image, lure=lure,
-                           scan_for_visible=scan_for_visible, retry_click=retry_click, loot=loot)
+                           scan_for_visible=scan_for_visible, retry_click=retry_click, loot=loot,
+                           resume_when_still=resume_when_still)
 
     def destination_indices(self):
         return [index for index, action in enumerate(self.actions) if action[0] == "map"]
@@ -936,6 +940,7 @@ class App:
             target=self.replay,
             args=(actions, looping, test_number, background, self.modern_capture.get(),
                   self.pause_at_destination.get(), lure_config, loot_config),
+            kwargs={"resume_when_still": test_number is None and self.resume_when_still.get()},
             daemon=True,
         )
         self.worker.start()
@@ -963,7 +968,7 @@ class App:
         self.worker.start()
 
     def replay(self, actions, looping=False, test_number=None, background=False, modern_capture=False,
-               pause_at_destination=False, lure_config=None, loot_config=None, *, loot_test=False):
+               pause_at_destination=False, lure_config=None, loot_config=None, *, loot_test=False, resume_when_still=False):
         keys = set()
         buttons = set()
         kb, pointer = keyboard.Controller(), mouse.Controller()
@@ -1201,7 +1206,8 @@ class App:
                         try:
                             skip_loot_leg = False
                             self.navigate(arg, value, pointer, background_capture, lure,
-                                          scan_for_visible=test_number is None, retry_click=test_number is None, loot=loot)
+                                          scan_for_visible=test_number is None, retry_click=test_number is None, loot=loot,
+                                          resume_when_still=resume_when_still)
                         except DestinationNotVisible as error:
                             unavailable_in_lap += 1
                             self.commands.put(("progress", f"{progress}: {error} Procurando o próximo."))

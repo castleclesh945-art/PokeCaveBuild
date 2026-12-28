@@ -96,7 +96,7 @@ def visible_in_frame(frame, patches, point, marker, marker_image):
     return current is not None and 3 <= current[0] < width-3 and 3 <= current[1] < height-3
 
 
-def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None, lure=None, scan_for_visible=False, *, retry_click=True, loot=None):
+def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None, lure=None, scan_for_visible=False, *, retry_click=True, loot=None, resume_when_still=False):
     started = time.monotonic()
     deadline = started + timeout
     absolute_deadline = started + 2 * timeout
@@ -174,10 +174,12 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         arrivals = arrivals + 1 if clicks and within_arrival_radius else 0
         if arrivals == 3:
             return
-        if scan_for_visible and clicks and readable and offset is not None and not within_arrival_radius:
+        track_stall = destination_visible if resume_when_still else scan_for_visible and readable
+        if clicks and track_stall and offset is not None and not within_arrival_radius:
             if stationary_since is None or offset != last_offset:
                 stationary_since = now
-            if now - stationary_since >= .9 and (clicks >= 2 or stationary_offset is None):
+            if (scan_for_visible and readable and not resume_when_still and now - stationary_since >= .9
+                    and (clicks >= 2 or stationary_offset is None)):
                 raise DestinationNotVisible("Personagem parado longe do destino.", frame)
         else:
             stationary_since = None
@@ -187,8 +189,11 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         if clicks and distance is not None and distance + 2 <= best_distance:
             best_distance = distance
             deadline = max(deadline, min(now + 10, absolute_deadline))
-        retry = (retry_click and clicks == 1 and stationary_offset is not None
-                 and not within_arrival_radius and now >= retry_at)
+        if resume_when_still:
+            retry = stationary_since is not None and now - stationary_since >= 5
+        else:
+            retry = (retry_click and clicks == 1 and stationary_offset is not None
+                     and not within_arrival_radius and now >= retry_at)
         if (clicks == 0 or retry) and distance is not None:
             x, y = current
             height, width = frame.shape[:2]

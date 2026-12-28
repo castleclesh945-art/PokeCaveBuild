@@ -355,6 +355,18 @@ class VisualTest(unittest.TestCase):
         self.assertIs(error.exception.frame, frame)
         self.assertEqual([call.args[0] for call in click.call_args_list], [point, point])
 
+    def test_optional_stall_recovery_reclicks_same_destination_every_five_seconds(self):
+        frame = self.crop(35, 40)
+        point = (76, 104)
+        click, cancel = Mock(), Mock()
+        cancel.is_set.return_value = False
+        with patch("visual.time.monotonic", side_effect=[0, 0, .1, 1.1, 5.0, 5.1, 10.1, 15]):
+            with self.assertRaises(ArrivalDistanceError):
+                follow_destination(lambda: frame, click, cancel, landmarks(frame, self.marker),
+                                   point, self.marker, timeout=15, scan_for_visible=True,
+                                   resume_when_still=True)
+        self.assertEqual([call.args for call in click.call_args_list], [(point,)] * 3)
+
     def test_unrelated_map_never_returns_target(self):
         patches = landmarks(self.crop(0, 0), self.marker)
         self.assertIsNone(locate(self.crop(180, 150), patches, (40, 45), self.marker))
