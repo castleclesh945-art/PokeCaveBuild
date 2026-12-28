@@ -802,6 +802,7 @@ class App:
 
     def play_extra(self, mode, config, stop, background, battle, interval):
         target, size, points = config
+        aim = mode == "Mira no Battle"
         result = f"{mode} parado."
         try:
             pointer = mouse.Controller()
@@ -813,8 +814,8 @@ class App:
                     if stop.is_set():
                         return False
                     if background:
-                        click_minimap(target, *point, size)
-                        if mode == "Mira no Battle":
+                        click_minimap(target, *point, size, move_pointer=not aim)
+                        if aim:
                             self.last_aim_click = time.monotonic()
                         return True
                     if not self.foreground():
@@ -822,11 +823,17 @@ class App:
                     left, top, width, height = self.client_bounds()
                     if (width, height) != size:
                         raise RuntimeError("Calibre novamente após redimensionar o jogo.")
-                    pointer.position = (left+point[0], top+point[1])
-                    if not self.foreground() or stop.is_set():
-                        return False
-                    pointer.click(mouse.Button.left)
-                    if mode == "Mira no Battle":
+                    position = (left+point[0], top+point[1])
+                    previous = pointer.position if aim else None
+                    pointer.position = position
+                    try:
+                        if not self.foreground() or stop.is_set():
+                            return False
+                        pointer.click(mouse.Button.left)
+                    finally:
+                        if previous is not None and pointer.position == position:
+                            pointer.position = previous
+                    if aim:
                         self.last_aim_click = time.monotonic()
                     return True
 
