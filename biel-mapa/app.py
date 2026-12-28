@@ -1099,7 +1099,8 @@ class App:
                         if frame is None:
                             break
                         if loot_panel_open(frame, header, header_sample):
-                            raise RuntimeError("Auto Loot: o painel ainda está aberto. Hunt interrompida.")
+                            skip_loot_leg = True
+                            break
                         excluded = [*history.update(frame), *failed_bodies.update(frame)]
                         body = find_body(frame, area, bodies, excluded)
                         if body is None:
@@ -1118,13 +1119,15 @@ class App:
                             break
                 finally:
                     next_scan = time.monotonic() + .8
-                    if stop.is_set() and not self.cancel.is_set():
-                        skip_loot_leg = True
+                    if not self.cancel.is_set():
                         if time.monotonic() < deadline:
                             frame = read_loot()
                             if time.monotonic() < deadline and loot_panel_open(frame, header, header_sample):
+                                skip_loot_leg = True
                                 loot_click(loot_options[-1], False)
-                        self.commands.put(("progress", "Auto Loot: limite de 5 s. Seguindo a Hunt."))
+                        if stop.is_set():
+                            skip_loot_leg = True
+                            self.commands.put(("progress", "Auto Loot: limite de 5 s. Seguindo a Hunt."))
                 if not self.cancel.is_set():
                     self.commands.put(("progress", "Auto Loot: retomando o mesmo destino da Hunt."))
                 return True
