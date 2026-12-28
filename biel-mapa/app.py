@@ -47,6 +47,7 @@ class App:
         self.extra_workers = {}
         self.extra_stops = {"Poké Bar": threading.Event(), "Mira no Battle": threading.Event()}
         self.click_lock = threading.RLock()
+        self.last_aim_click = float("-inf")
         self.recording = False
         self.last_event = 0
         self.keys = set()
@@ -813,6 +814,8 @@ class App:
                         return False
                     if background:
                         click_minimap(target, *point, size)
+                        if mode == "Mira no Battle":
+                            self.last_aim_click = time.monotonic()
                         return True
                     if not self.foreground():
                         return False
@@ -823,6 +826,8 @@ class App:
                     if not self.foreground() or stop.is_set():
                         return False
                     pointer.click(mouse.Button.left)
+                    if mode == "Mira no Battle":
+                        self.last_aim_click = time.monotonic()
                     return True
 
             cycle_pokemon(points, stop, click, interval)
@@ -845,6 +850,7 @@ class App:
                 background_capture.read, background_click, self.cancel, patches, point, self.marker,
                 marker_image=self.marker_image, lure=lure, scan_for_visible=scan_for_visible,
                 retry_click=retry_click, loot=loot, resume_when_still=resume_when_still,
+                aim_click_at=(lambda: self.last_aim_click) if retry_click else None,
                 on_capture_wait=lambda: self.commands.put(
                     ("progress", "Minimapa indisponível. Deixe-o visível para retomar o mesmo destino.")
                 ),
@@ -866,7 +872,8 @@ class App:
         follow_destination(lambda: self.capture(self.roi), click, self.cancel,
                            patches, point, self.marker, marker_image=self.marker_image, lure=lure,
                            scan_for_visible=scan_for_visible, retry_click=retry_click, loot=loot,
-                           resume_when_still=resume_when_still)
+                           resume_when_still=resume_when_still,
+                           aim_click_at=(lambda: self.last_aim_click) if retry_click else None)
 
     def destination_indices(self):
         return [index for index, action in enumerate(self.actions) if action[0] == "map"]

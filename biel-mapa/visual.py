@@ -96,7 +96,7 @@ def visible_in_frame(frame, patches, point, marker, marker_image):
     return current is not None and 3 <= current[0] < width-3 and 3 <= current[1] < height-3
 
 
-def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None, lure=None, scan_for_visible=False, *, retry_click=True, loot=None, resume_when_still=False):
+def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None, lure=None, scan_for_visible=False, *, retry_click=True, loot=None, resume_when_still=False, aim_click_at=None):
     started = time.monotonic()
     deadline = started + timeout
     absolute_deadline = started + 2 * timeout
@@ -116,6 +116,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
     last_offset = None
     stationary_since = None
     invisible_since = None
+    last_map_click = float("-inf")
     while not cancel.is_set():
         now = time.monotonic()
         if lure is not None or loot is not None:
@@ -174,11 +175,14 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         arrivals = arrivals + 1 if clicks and within_arrival_radius else 0
         if arrivals == 3:
             return
-        track_stall = destination_visible if resume_when_still else scan_for_visible and readable
+        recent_aim = aim_click_at() if aim_click_at is not None else float("-inf")
+        aim_after_map = last_map_click < recent_aim <= now
+        track_stall = destination_visible if resume_when_still or aim_after_map else scan_for_visible and readable
         if clicks and track_stall and offset is not None and not within_arrival_radius:
             if stationary_since is None or offset != last_offset:
                 stationary_since = now
-            if (scan_for_visible and readable and not resume_when_still and now - stationary_since >= .9
+            if (scan_for_visible and readable and not resume_when_still and not aim_after_map
+                    and now - stationary_since >= .9
                     and (clicks >= 2 or stationary_offset is None)):
                 raise DestinationNotVisible("Personagem parado longe do destino.", frame)
         else:
@@ -194,12 +198,15 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         else:
             retry = (retry_click and clicks == 1 and stationary_offset is not None
                      and not within_arrival_radius and now >= retry_at)
-        if (clicks == 0 or retry) and distance is not None:
+        retry_after_aim = (aim_after_map and stationary_since is not None
+                           and now - max(recent_aim, stationary_since) >= .35)
+        if (clicks == 0 or retry or retry_after_aim) and distance is not None:
             x, y = current
             height, width = frame.shape[:2]
             offscreen = not (3 <= x < width - 3 and 3 <= y < height - 3)
             if not offscreen and current == previous_position and not cancel.is_set():
                 click(current)
+                last_map_click = now
                 if clicks == 0:
                     best_distance = distance
                     stationary_offset = offset
