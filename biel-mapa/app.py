@@ -47,7 +47,7 @@ class App:
         self.extra_workers = {}
         self.extra_stops = {"Poké Bar": threading.Event(), "Mira no Battle": threading.Event()}
         self.click_lock = threading.RLock()
-        self.map_walking = threading.Event()
+        self.last_aim_click = float("-inf")
         self.recording = False
         self.last_event = 0
         self.keys = set()
@@ -810,10 +810,12 @@ class App:
                 if battle is not None and not battle.ready():
                     return False
                 with self.click_lock:
-                    if stop.is_set() or (mode == "Mira no Battle" and self.map_walking.is_set()):
+                    if stop.is_set():
                         return False
                     if background:
                         click_minimap(target, *point, size)
+                        if mode == "Mira no Battle":
+                            self.last_aim_click = time.monotonic()
                         return True
                     if not self.foreground():
                         return False
@@ -824,6 +826,8 @@ class App:
                     if not self.foreground() or stop.is_set():
                         return False
                     pointer.click(mouse.Button.left)
+                    if mode == "Mira no Battle":
+                        self.last_aim_click = time.monotonic()
                     return True
 
             cycle_pokemon(points, stop, click, interval)
@@ -841,12 +845,12 @@ class App:
                 with self.click_lock:
                     if not self.cancel.is_set():
                         click_minimap(self.target, x+destination[0], y+destination[1], self.map_client_size)
-                        self.map_walking.set()
 
             follow_destination(
                 background_capture.read, background_click, self.cancel, patches, point, self.marker,
                 marker_image=self.marker_image, lure=lure, scan_for_visible=scan_for_visible,
                 retry_click=retry_click, loot=loot, resume_when_still=resume_when_still,
+                aim_click_at=(lambda: self.last_aim_click) if retry_click else None,
                 on_capture_wait=lambda: self.commands.put(
                     ("progress", "Minimapa indisponível. Deixe-o visível para retomar o mesmo destino.")
                 ),
@@ -862,14 +866,14 @@ class App:
                 pointer.position = (left + self.roi[0] + x, top + self.roi[1] + y)
                 if self.foreground() and not self.cancel.is_set():
                     pointer.click(mouse.Button.left)
-                    self.map_walking.set()
                 elif not self.cancel.is_set():
                     raise RuntimeError("O OTP perdeu o foco antes do clique.")
 
         follow_destination(lambda: self.capture(self.roi), click, self.cancel,
                            patches, point, self.marker, marker_image=self.marker_image, lure=lure,
                            scan_for_visible=scan_for_visible, retry_click=retry_click, loot=loot,
-                           resume_when_still=resume_when_still)
+                           resume_when_still=resume_when_still,
+                           aim_click_at=(lambda: self.last_aim_click) if retry_click else None)
 
     def destination_indices(self):
         return [index for index, action in enumerate(self.actions) if action[0] == "map"]
@@ -1203,7 +1207,6 @@ class App:
                         self.cancel.wait(.06)
                     finally:
                         replay_key(stop_vk, False)
-                    self.map_walking.clear()
 
                 lure = LureGate(BattleLure(empty, row_height, limit), lure_source.read, self.cancel, stop_walk,
                                 lambda message: self.commands.put(("progress", message)),
@@ -1223,12 +1226,9 @@ class App:
                         self.commands.put(("progress", progress))
                         try:
                             skip_loot_leg = False
-                            try:
-                                self.navigate(arg, value, pointer, background_capture, lure,
-                                              scan_for_visible=test_number is None, retry_click=test_number is None, loot=loot,
-                                              resume_when_still=resume_when_still)
-                            finally:
-                                self.map_walking.clear()
+                            self.navigate(arg, value, pointer, background_capture, lure,
+                                          scan_for_visible=test_number is None, retry_click=test_number is None, loot=loot,
+                                          resume_when_still=resume_when_still)
                         except DestinationNotVisible as error:
                             unavailable_in_lap += 1
                             self.commands.put(("progress", f"{progress}: {error} Procurando o próximo."))

@@ -142,8 +142,13 @@ class BattleLure:
             self.frames = self.empty_frames = 0
             return
         bars = battle_bars(frame, self.empty, self.bar_kernel)
-        count = sum(bool(bars[y:y+self.row_height].any())
-                    for y in range(0, len(bars)-self.row_height+1, self.row_height))
+        # Keep a continuous bar on a row boundary from counting as two enemies.
+        lines = np.flatnonzero(bars.any(axis=1))
+        bands = np.split(lines, np.flatnonzero(np.diff(lines) > 1) + 1)
+        visible_rows = len(bars) // self.row_height
+        rows = {(int(band[0]) + int(band[-1])) // (2 * self.row_height)
+                for band in bands if band.size}
+        count = sum(row < visible_rows for row in rows)
         if count >= self.limit:
             self.frames = min(3, self.frames + 1)
             self.empty_frames = 0

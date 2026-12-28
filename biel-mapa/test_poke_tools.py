@@ -36,6 +36,15 @@ class PokeToolsTests(unittest.TestCase):
             lure.observe(background)
         self.assertFalse(lure.engaged)
 
+    def test_lure_counts_a_bar_across_two_rows_once(self):
+        empty = np.full((40, 80), 42, dtype=np.uint8)
+        occupied = empty.copy()
+        occupied[19:21, 12:60] = 200
+        lure = BattleLure(empty, row_height=20, limit=2)
+        for _ in range(3):
+            lure.observe(occupied)
+        self.assertFalse(lure.engaged)
+
     def test_battle_lure_waits_for_last_enemy_after_reaching_limit(self):
         empty = np.full((100, 100), 42, dtype=np.uint8)
         detector = BattleLure(empty, row_height=20, limit=4)
