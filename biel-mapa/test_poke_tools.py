@@ -113,6 +113,20 @@ class PokeToolsTests(unittest.TestCase):
         stop.assert_called_once_with()
         self.assertEqual(reader.call_count, 6)
 
+    def test_loot_runs_while_lure_waits_for_battle_to_clear(self):
+        empty = np.full((40, 80), 42, dtype=np.uint8)
+        occupied = empty.copy()
+        occupied[10, 12:60] = 200
+        capture = Mock(side_effect=[occupied] * 4 + [empty] * 2)
+        cancel, stop_walk, loot = Mock(), Mock(), Mock()
+        cancel.is_set.return_value = False
+        gate = LureGate(BattleLure(empty, 20, 1), capture, cancel, stop_walk, Mock())
+
+        self.assertTrue(gate.wait_clear(walking=True, while_paused=loot))
+        stop_walk.assert_called_once()
+        self.assertEqual(loot.call_count, 3)
+        self.assertEqual(capture.call_count, 6)
+
     def test_disabling_lure_releases_an_interrupted_route(self):
         empty = np.full((40, 80), 42, dtype=np.uint8)
         occupied = empty.copy()

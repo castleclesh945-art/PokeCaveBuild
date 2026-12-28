@@ -175,7 +175,7 @@ class LureGate:
         self.next_sample = 0
         self.disabled = disabled
 
-    def wait_clear(self, walking):
+    def wait_clear(self, walking, *, while_paused=None):
         if time.monotonic() < self.next_sample:
             return False
         interrupted = False
@@ -207,5 +207,8 @@ class LureGate:
             if not interrupted and self.detector.frames and self.next_sample:
                 self.next_sample = time.monotonic() + .18
                 return False
+            if interrupted and while_paused is not None and not self.cancel.is_set():
+                if self.disabled is None or not self.disabled.is_set():
+                    while_paused()
             self.cancel.wait(.18)
         return interrupted

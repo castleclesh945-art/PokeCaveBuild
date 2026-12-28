@@ -1067,10 +1067,10 @@ class App:
                     replay_key(loot_stop_vk, False)
                 return not stop.wait(.24)
 
-            def loot(_moving):
+            def loot(moving):
                 nonlocal skip_loot_leg
                 try:
-                    return loot_current_leg()
+                    return loot_current_leg(moving)
                 except Exception as error:
                     # Loot is optional. Reissue navigation even if loot stopped the character.
                     skip_loot_leg = True
@@ -1078,7 +1078,7 @@ class App:
                         self.commands.put(("progress", f"Auto Loot: {error}. Retomando a Hunt."))
                     return True
 
-            def loot_current_leg():
+            def loot_current_leg(moving):
                 nonlocal next_scan, next_status, skip_loot_leg
                 now = time.monotonic()
                 if skip_loot_leg or now < next_scan or self.cancel.is_set():
@@ -1117,7 +1117,7 @@ class App:
                     return not stop.is_set() and loot_click(point, right)
 
                 try:
-                    if not cancel_loot_walk(stop):
+                    if moving and not cancel_loot_walk(stop):
                         return True
                     while not stop.is_set():
                         frame = read_loot()
