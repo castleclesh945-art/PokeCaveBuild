@@ -41,7 +41,10 @@ class BattlePresence:
     def __init__(self, capture, empty):
         self.capture = capture
         self.empty = empty
-        self.bar_kernel = np.ones((1, max(12, min(24, empty.shape[1] // 4))), dtype=np.uint8)
+        bar_width = max(12, min(24, empty.shape[1] // 4))
+        self.bar_kernel = np.ones((1, bar_width | 1), dtype=np.uint8)
+        self.short_bar_kernel = np.ones((1, 3), dtype=np.uint8)
+        self.bar_starts = None
         self.lock = Lock()
         self.next_read = 0
         self.streak = 0
@@ -56,15 +59,33 @@ class BattlePresence:
             if frame is None or frame.shape != self.empty.shape:
                 self.streak = 0
                 self.active = False
+                self.bar_starts = None
                 return False
 
-            occupied = bool(battle_bars(frame, self.empty, self.bar_kernel).any())
+            short_bars = battle_bars(frame, self.empty, self.short_bar_kernel)
+            # Use an odd kernel so the opening preserves the bar's left edge.
+            full_bars = cv2.morphologyEx(short_bars, cv2.MORPH_OPEN, self.bar_kernel,
+                                         borderType=cv2.BORDER_CONSTANT, borderValue=0)
+            starts = full_bars.astype(bool)
+            starts[:, 1:] &= full_bars[:, :-1] == 0
+            occupied = bool(starts.any())
+            if self.active and self.bar_starts is not None:
+                # A short fragment can sustain detection only near a known bar start.
+                nearby = cv2.dilate(short_bars, np.ones((3, 5), dtype=np.uint8))
+                retained = self.bar_starts & nearby.astype(bool)
+                if retained.any():
+                    occupied = True
+                    starts |= retained
+            if occupied:
+                self.bar_starts = starts
             if occupied == self.active:
                 self.streak = 0
             else:
                 self.streak += 1
                 if self.streak >= 2:
                     self.active = occupied
+                    if not occupied:
+                        self.bar_starts = None
                     self.streak = 0
             return self.active
 

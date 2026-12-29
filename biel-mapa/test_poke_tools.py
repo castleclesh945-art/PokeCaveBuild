@@ -18,6 +18,20 @@ class PokeToolsTests(unittest.TestCase):
         self.assertEqual([call.args for call in click.call_args_list], [(point,)] * 3)
         self.assertEqual([call.args[0] for call in stop.wait.call_args_list], [.1, 1.5, 1.5])
 
+    def test_battle_presence_keeps_a_known_target_with_a_short_health_bar(self):
+        empty = np.full((40, 80), 42, dtype=np.uint8)
+        full = empty.copy()
+        full[10, 12:60] = 200
+        low = empty.copy()
+        low[10, 12:15] = 100
+        background = empty.copy()
+        background[10, 30:33] = 100
+        capture = Mock(side_effect=[low, low, full, full, low, low, background, background, low, low])
+        presence = BattlePresence(capture, empty)
+        with patch("poke_tools.time.monotonic", side_effect=range(20)):
+            self.assertEqual([presence.ready() for _ in range(10)],
+                             [False, False, False, True, True, True, True, False, False, False])
+
     def test_battle_sensors_clear_when_only_background_changes(self):
         empty = np.full((40, 80), 42, dtype=np.uint8)
         background = np.full_like(empty, 120)
