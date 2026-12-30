@@ -129,14 +129,18 @@ def transfer_new_loot(before, after, read, drag, click, cancel, config):
     if confirm_visible(after):
         return "janela de quantidade já aberta. Feche-a no jogo antes da transferência"
     sources = [slot for slot in slots if changed(before, after, slot) and not bag(slot, after)]
+    if allowed and sources:
+        def marked(slot):
+            icon = loot_item_icon(after, slot)
+            return any(cv2.matchTemplate(cv2.resize(icon, sample.shape[::-1]), sample,
+                                         cv2.TM_CCOEFF_NORMED)[0, 0] >= .90 for sample in allowed)
+
+        sources = [slot for slot in sources if marked(slot)]
+        if not sources:
+            return "item fora da lista marcada"
     if len(sources) != 1:
         return f"{len(sources)} slots de origem identificados. Era esperado um único slot"
     source = sources[0]
-    if allowed:
-        icon = loot_item_icon(after, source)
-        if not any(cv2.matchTemplate(cv2.resize(icon, sample.shape[::-1]), sample,
-                                     cv2.TM_CCOEFF_NORMED)[0, 0] >= .90 for sample in allowed):
-            return "item fora da lista marcada"
     tried = set()
     frame = after
     while not cancel.is_set() and frame is not None:
@@ -170,7 +174,7 @@ def transfer_new_loot(before, after, read, drag, click, cancel, config):
     return "transferência interrompida"
 
 
-def collect_loot(read, click, cancel, config, body, *, transfer=None):
+def collect_loot(read, click, cancel, config, body):
     _, _, header, header_sample, slots, empty_slot, close = config
     first = slots[0]
     x, y, w, h = first
@@ -210,11 +214,7 @@ def collect_loot(read, click, cancel, config, body, *, transfer=None):
                     return "coleta cancelada"
         if cancel.wait(.16):
             return "coleta cancelada"
-        updated = read()
-        if transfer is not None and empty_reads == 0 and panel_open(frame) and updated is not None:
-            transfer(frame, updated)
-            updated = read()
-        frame = updated
+        frame = read()
     if panel_open(frame) and click(close, False):
         for _ in range(6):
             if cancel.wait(.1):
