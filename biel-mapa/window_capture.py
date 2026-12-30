@@ -197,12 +197,20 @@ def drag_client(hwnd, source, destination, expected_size):
         raise RuntimeError("A janela mudou antes de mover o loot.")
     start = source[0] | (source[1] << 16)
     end = destination[0] | (destination[1] << 16)
+    middle_x = (source[0] + destination[0]) // 2
+    middle_y = (source[1] + destination[1]) // 2
+    middle = middle_x | (middle_y << 16)
     win32gui.PostMessage(hwnd, win32con.WM_MOUSEMOVE, 0, start)
     win32gui.PostMessage(hwnd, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, start)
+    release_at = start
     try:
-        win32gui.PostMessage(hwnd, win32con.WM_MOUSEMOVE, win32con.MK_LBUTTON, end)
+        time.sleep(.06)
+        for position in (middle, end):
+            win32gui.PostMessage(hwnd, win32con.WM_MOUSEMOVE, win32con.MK_LBUTTON, position)
+            release_at = position
+            time.sleep(.05)
     finally:
-        win32gui.PostMessage(hwnd, win32con.WM_LBUTTONUP, 0, end)
+        win32gui.PostMessage(hwnd, win32con.WM_LBUTTONUP, 0, release_at)
 
 
 def send_key(hwnd, vk, pressed):

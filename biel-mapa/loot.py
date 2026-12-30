@@ -134,7 +134,7 @@ def transfer_new_loot(before, after, read, drag, click, cancel, config):
     tried = set()
     frame = after
     while not cancel.is_set() and frame is not None:
-        if time.monotonic() + 1.0 >= cancel.deadline:
+        if time.monotonic() + 1.2 >= cancel.deadline:
             return "tempo insuficiente para arrastar e confirmar"
         destination = next((slot for slot in slots if slot != source and slot not in tried and bag(slot, frame)), None)
         if destination is None:

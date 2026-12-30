@@ -1252,7 +1252,14 @@ class App:
                         return False
                     pointer.press(mouse.Button.left)
                     try:
-                        pointer.position = x + destination[0], y + destination[1]
+                        if self.cancel.wait(.06) or not self.foreground():
+                            return False
+                        middle = ((source[0] + destination[0]) // 2,
+                                  (source[1] + destination[1]) // 2)
+                        for px, py in (middle, destination):
+                            pointer.position = x + px, y + py
+                            if self.cancel.wait(.05) or not self.foreground():
+                                return False
                     finally:
                         pointer.release(mouse.Button.left)
                     return True
@@ -1262,7 +1269,7 @@ class App:
             def collect_body(click, stop, body):
                 def transfer(before, after):
                     nonlocal bag_status
-                    if time.monotonic() + 1.0 < stop.deadline:
+                    if time.monotonic() + 1.2 < stop.deadline:
                         bag_status = transfer_new_loot(before, after, read_loot, loot_drag, click, stop, bags)
                     else:
                         bag_status = "tempo insuficiente para iniciar a transferência"
