@@ -1225,10 +1225,15 @@ class App:
                         pointer.release(mouse.Button.left)
                     return True
 
+            bag_status = None
+
             def collect_body(click, stop, body):
                 def transfer(before, after):
+                    nonlocal bag_status
                     if time.monotonic() + .6 < stop.deadline:
-                        transfer_new_loot(before, after, read_loot, loot_drag, click, stop, bags)
+                        bag_status = transfer_new_loot(before, after, read_loot, loot_drag, click, stop, bags)
+                    else:
+                        bag_status = "tempo insuficiente para iniciar a transferência"
 
                 return collect_loot(read_loot, click, stop, loot_options, body,
                                     transfer=transfer if bags is not None else None)
@@ -1405,6 +1410,8 @@ class App:
                             loot_click(loot_options[-1], False)
                     result = "limite de 5 s"
                 status = f"Auto Loot: {result}."
+                if bags is not None:
+                    status += f" Pokébag: {bag_status or 'nenhum item chegou à etapa de transferência'}."
                 return
             if background and total_destinations:
                 background_capture = WindowMinimap(

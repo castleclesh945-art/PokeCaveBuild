@@ -121,36 +121,39 @@ def transfer_new_loot(before, after, read, drag, click, cancel, config):
         return x + w // 2, y + h // 2
 
     if after is None or confirm_visible(after):
-        return
+        return "imagem indisponível ou janela de quantidade já aberta"
     sources = [slot for slot in slots if changed(before, after, slot) and not bag(slot, after)]
     if len(sources) != 1:
-        return
+        return f"{len(sources)} slots de origem identificados. Era esperado um único slot"
     source = sources[0]
     if allowed:
         icon = loot_item_icon(after, source)
         if not any(cv2.matchTemplate(cv2.resize(icon, sample.shape[::-1]), sample,
                                      cv2.TM_CCOEFF_NORMED)[0, 0] >= .90 for sample in allowed):
-            return
+            return "item fora da lista marcada"
     tried = set()
     frame = after
     while not cancel.is_set() and frame is not None:
         if time.monotonic() + .45 >= cancel.deadline:
-            return
+            return "tempo insuficiente para arrastar e confirmar"
         destination = next((slot for slot in slots if slot != source and slot not in tried and bag(slot, frame)), None)
         if destination is None:
-            return
+            return "as bags detectadas não receberam o item" if tried else "nenhuma bag cadastrada reconhecida na grade"
         tried.add(destination)
         if not drag(center(source), center(destination)) or cancel.wait(.18):
-            return
+            return "arraste interrompido"
         frame = read()
         if frame is None:
-            return
+            return "imagem indisponível após o arraste"
         if confirm_visible(frame):
             if not click(ok, False) or cancel.wait(.18):
-                return
+                return "confirmação de quantidade interrompida"
             frame = read()
-        if frame is None or confirm_visible(frame) or changed(after, frame, source):
-            return
+        if frame is None or confirm_visible(frame):
+            return "não foi possível confirmar o OK da quantidade"
+        if changed(after, frame, source):
+            return "transferência detectada"
+    return "transferência interrompida"
 
 
 def collect_loot(read, click, cancel, config, body, *, transfer=None):
