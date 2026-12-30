@@ -94,8 +94,15 @@ class LootDeadline:
         return remaining <= 0 or self.cancel.wait(min(seconds, remaining)) or self.is_set()
 
 
+def loot_item_icon(frame, slot):
+    image = crop(frame, slot)
+    height, width = image.shape
+    return image[1:max(2, height * 3 // 4), 1:width-1]
+
+
 def transfer_new_loot(before, after, read, drag, click, cancel, config):
-    slots, bag_sample, dialog, dialog_sample, ok = config
+    slots, bag_sample, dialog, dialog_sample, ok, *filter_config = config
+    allowed = filter_config[0] if filter_config else ()
 
     def bag(slot, frame):
         sample = cv2.resize(crop(frame, slot), bag_sample.shape[::-1])
@@ -119,6 +126,11 @@ def transfer_new_loot(before, after, read, drag, click, cancel, config):
     if len(sources) != 1:
         return
     source = sources[0]
+    if allowed:
+        icon = loot_item_icon(after, source)
+        if not any(cv2.matchTemplate(cv2.resize(icon, sample.shape[::-1]), sample,
+                                     cv2.TM_CCOEFF_NORMED)[0, 0] >= .90 for sample in allowed):
+            return
     tried = set()
     frame = after
     while not cancel.is_set() and frame is not None:

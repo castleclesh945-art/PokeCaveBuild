@@ -15,7 +15,7 @@ from pynput import keyboard, mouse
 
 from attacks import parse_attack_keys, repeat_attacks
 from poke_tools import BattleLure, BattlePresence, LureGate, cycle_pokemon
-from loot import LootDeadline, LootHistory, collect_loot, crop, decode_loot, encode_loot, find_body, loot_panel_open, slots_in_row, transfer_new_loot
+from loot import LootDeadline, LootHistory, collect_loot, crop, decode_loot, encode_loot, find_body, loot_panel_open, slots_in_row, transfer_new_loot, loot_item_icon
 from hunt import load_combat, load_hunt, save_combat, save_hunt
 from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker
 from window_capture import WindowMinimap, click_minimap, drag_client, send_key
@@ -185,6 +185,7 @@ class App:
         ttk.Checkbutton(loot_stop_options, text="Usar Pokébola (F2) nos corpos",
                         variable=self.loot_pokeball).pack(side="left", padx=4)
         self.bag_grid = self.bag_quantity = None
+        self.bag_items = []
         self.use_bag_transfer = tk.BooleanVar(value=False)
         bags = ttk.Frame(frame)
         bags.pack(fill="x", pady=2)
@@ -193,6 +194,14 @@ class App:
                    command=lambda: self.run_command(self.configure_bag_grid)).pack(side="left")
         ttk.Button(bags, text="Calibrar OK da quantidade",
                    command=lambda: self.run_command(self.configure_bag_quantity)).pack(side="left")
+        bag_filter = ttk.Frame(frame)
+        bag_filter.pack(fill="x", pady=2)
+        ttk.Button(bag_filter, text="Marcar item para guardar",
+                   command=lambda: self.run_command(self.configure_bag_item)).pack(side="left")
+        ttk.Button(bag_filter, text="Limpar itens marcados",
+                   command=self.clear_bag_items).pack(side="left")
+        self.bag_item_count = tk.StringVar(value="Todos os itens")
+        ttk.Label(bag_filter, textvariable=self.bag_item_count).pack(side="left", padx=4)
         route_panel = ttk.LabelFrame(frame, text="Destinos da Hunt", padding=6)
         route_panel.pack(fill="both", expand=True)
         rows = ttk.Frame(route_panel)
@@ -1045,6 +1054,38 @@ class App:
             self.busy = False
             self.root.deiconify()
 
+    def clear_bag_items(self):
+        self.bag_items.clear()
+        self.bag_item_count.set("Todos os itens")
+
+    def configure_bag_item(self):
+        if self.worker or self.attack_worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de marcar um item.")
+        self.select()
+        if not self.bag_grid or self.bag_grid[0] != (self.target, self.client_bounds()[2:]):
+            raise ValueError("Calibre a Pokébag para a janela atual.")
+        self.busy = True
+        try:
+            self.focus()
+            frame = self.capture()
+            point = self.choose_point(frame, "Pokebag: clique no item que quer guardar")
+            if point is None:
+                return
+            slot = next((rect for rect in self.bag_grid[1]
+                         if rect[0] <= point[0] < rect[0] + rect[2]
+                         and rect[1] <= point[1] < rect[1] + rect[3]), None)
+            if slot is None:
+                raise ValueError("Marque um item dentro da grade da Pokébag.")
+            icon = loot_item_icon(frame, slot)
+            if icon.std() < 8:
+                raise ValueError("Marque o ícone de um item visível.")
+            self.bag_items.append(icon.copy())
+            self.bag_item_count.set(f"{len(self.bag_items)} item(ns) marcado(s)")
+        finally:
+            cv2.destroyAllWindows()
+            self.busy = False
+            self.root.deiconify()
+
     def configure_bag_quantity(self):
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de calibrar a quantidade.")
@@ -1076,7 +1117,7 @@ class App:
         if self.use_bag_transfer.get():
             if not self.bag_grid or not self.bag_quantity or self.bag_grid[0] != key or self.bag_quantity[0] != key:
                 raise ValueError("Calibre a Pokébag e o OK da quantidade para a janela atual.")
-            bags = (*self.bag_grid[1:], *self.bag_quantity[1:])
+            bags = (*self.bag_grid[1:], *self.bag_quantity[1:], tuple(self.bag_items))
         return key, (*self.loot_bodies[1:], *self.loot_panel[1]), stop_vk, self.loot_pokeball.get(), bags
 
     def test_loot(self):
