@@ -17,13 +17,15 @@ class LootTransferTests(unittest.TestCase):
         after[2:10, 2:10] = 120
         prompt = after.copy()
         prompt[15:27, :12] = dialog
-        read = Mock(side_effect=[after, prompt, before])
+        read = Mock(side_effect=[after] * 10 + [prompt, prompt, before])
         drag, click, stop = Mock(return_value=True), Mock(return_value=True), Mock()
         stop.is_set.return_value = stop.wait.return_value = False
         stop.deadline = float("inf")
         config = slots, (bag, other_bag), (0, 15, 12, 12), dialog, (20, 24)
 
-        transfer_new_loot(before, after, read, drag, click, stop, config)
+        result = transfer_new_loot(before, after, read, drag, click, stop, config)
+
+        self.assertEqual(result, "transferência detectada")
 
         self.assertEqual([call.args for call in drag.call_args_list], [((6, 6), (18, 6)), ((6, 6), (30, 6))])
         click.assert_called_once_with((20, 24), False)

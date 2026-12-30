@@ -134,25 +134,33 @@ def transfer_new_loot(before, after, read, drag, click, cancel, config):
     tried = set()
     frame = after
     while not cancel.is_set() and frame is not None:
-        if time.monotonic() + .45 >= cancel.deadline:
+        if time.monotonic() + 1.0 >= cancel.deadline:
             return "tempo insuficiente para arrastar e confirmar"
         destination = next((slot for slot in slots if slot != source and slot not in tried and bag(slot, frame)), None)
         if destination is None:
             return "as bags detectadas não receberam o item" if tried else "nenhuma bag cadastrada reconhecida na grade"
         tried.add(destination)
-        if not drag(center(source), center(destination)) or cancel.wait(.18):
+        if not drag(center(source), center(destination)):
             return "arraste interrompido"
-        frame = read()
-        if frame is None:
-            return "imagem indisponível após o arraste"
-        if confirm_visible(frame):
-            if not click(ok, False) or cancel.wait(.18):
-                return "confirmação de quantidade interrompida"
+        confirmed = False
+        for _ in range(8):
+            if cancel.wait(.12):
+                return "transferência interrompida"
             frame = read()
-        if frame is None or confirm_visible(frame):
+            if frame is None:
+                return "imagem indisponível após o arraste"
+            if confirm_visible(frame):
+                if not confirmed:
+                    if not click(ok, False):
+                        return "confirmação de quantidade interrompida"
+                    confirmed = True
+                continue
+            if changed(after, frame, source):
+                return "transferência detectada"
+            if confirmed:
+                break
+        if confirm_visible(frame):
             return "não foi possível confirmar o OK da quantidade"
-        if changed(after, frame, source):
-            return "transferência detectada"
     return "transferência interrompida"
 
 

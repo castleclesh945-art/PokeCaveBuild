@@ -1230,7 +1230,7 @@ class App:
             def collect_body(click, stop, body):
                 def transfer(before, after):
                     nonlocal bag_status
-                    if time.monotonic() + .6 < stop.deadline:
+                    if time.monotonic() + 1.0 < stop.deadline:
                         bag_status = transfer_new_loot(before, after, read_loot, loot_drag, click, stop, bags)
                     else:
                         bag_status = "tempo insuficiente para iniciar a transferência"
