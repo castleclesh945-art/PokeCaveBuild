@@ -174,6 +174,34 @@ def transfer_new_loot(before, after, read, drag, click, cancel, config):
     return "transferência interrompida"
 
 
+def watch_loot_bag(read, drag, click, stop, config, click_lock, notify):
+    previous = None
+    missing = False
+    slots = config[0]
+    while not stop.is_set():
+        frame = read()
+        if frame is None and not missing:
+            missing = True
+            notify("imagem indisponível. Deixe o jogo visível.")
+        elif frame is not None and missing:
+            missing = False
+            notify("imagem recuperada. Aguardando novos itens.")
+        if frame is not None and previous is not None and any(
+            not np.array_equal(crop(frame, slot), crop(previous, slot)) for slot in slots
+        ):
+            with click_lock:
+                if stop.is_set():
+                    return
+                current = read()
+                if current is not None:
+                    deadline = LootDeadline(stop, time.monotonic() + 5)
+                    detail = transfer_new_loot(previous, current, read, drag, click, deadline, config)
+                    notify(f"{detail}.")
+                frame = read()
+        previous = frame
+        stop.wait(.15)
+
+
 def collect_loot(read, click, cancel, config, body):
     _, _, header, header_sample, slots, empty_slot, close = config
     first = slots[0]

@@ -15,7 +15,7 @@ from pynput import keyboard, mouse
 
 from attacks import parse_attack_keys, repeat_attacks
 from poke_tools import BattleLure, BattlePresence, LureGate, cycle_pokemon
-from loot import LootDeadline, LootHistory, collect_loot, crop, decode_loot, encode_loot, find_body, loot_panel_open, slots_in_row, transfer_new_loot, loot_item_icon
+from loot import LootDeadline, LootHistory, collect_loot, crop, decode_loot, encode_loot, find_body, loot_panel_open, slots_in_row, watch_loot_bag, loot_item_icon
 from hunt import load_combat, load_hunt, save_combat, save_hunt
 from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker
 from window_capture import WindowMinimap, click_minimap, drag_client, send_key
@@ -1233,29 +1233,8 @@ class App:
                         pointer.release(mouse.Button.left)
                     return True
 
-            previous = None
-            missing = False
-            slots = config[0]
-            while not stop.is_set():
-                frame = read()
-                if frame is None and not missing:
-                    missing = True
-                    self.commands.put(("bag_status", "Pokébag: imagem indisponível. Deixe o jogo visível."))
-                elif frame is not None and missing:
-                    missing = False
-                    self.commands.put(("bag_status", "Pokébag: imagem recuperada. Aguardando novos itens."))
-                if frame is not None and previous is not None and any(
-                    not np.array_equal(crop(frame, slot), crop(previous, slot)) for slot in slots
-                ):
-                    with self.click_lock:
-                        current = read()
-                        if current is not None:
-                            deadline = LootDeadline(stop, time.monotonic() + 5)
-                            detail = transfer_new_loot(previous, current, read, loot_drag, confirm, deadline, config)
-                            self.commands.put(("bag_status", f"Pokébag: {detail}."))
-                        frame = read()
-                previous = frame
-                stop.wait(.15)
+            watch_loot_bag(read, loot_drag, confirm, stop, config, self.click_lock,
+                           lambda detail: self.commands.put(("bag_status", f"Pokébag: {detail}")))
         except Exception as error:
             result = f"Pokébag parada: {error}"
         finally:
