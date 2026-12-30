@@ -817,7 +817,7 @@ class App:
         battle = self.battle_gate(required=aim)
         stop.clear()
         worker = threading.Thread(target=self.play_extra,
-                                  args=(mode, config, stop, background, battle, 1.5 if aim else 0.8, attack_keys, commands),
+                                  args=(mode, config, stop, background, battle, 1.5 if aim else 1.0, attack_keys, commands),
                                   daemon=True)
         self.extra_workers[mode] = worker
         self.extra_status.set(f"{mode} em execução.")
