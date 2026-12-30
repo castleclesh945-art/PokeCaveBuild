@@ -122,11 +122,19 @@ class App:
                    command=lambda: self.run_command(self.configure_poke)).pack(side="left")
         ttk.Button(poke_options, text="Iniciar/parar Poké Bar",
                    command=lambda: self.run_command(self.toggle_extra)).pack(side="left")
-        combo_options = ttk.Frame(frame)
-        combo_options.pack(fill="x", pady=2)
+        self.poke_attack_tabs = ttk.Notebook(frame)
+        self.poke_attack_tabs.pack(fill="x", pady=2)
+        keys_tab = ttk.Frame(self.poke_attack_tabs)
+        self.poke_commands_tab = ttk.Frame(self.poke_attack_tabs)
+        self.poke_attack_tabs.add(keys_tab, text="Teclas")
+        self.poke_attack_tabs.add(self.poke_commands_tab, text="Comandos de ataque")
         self.poke_attack_keys = tk.StringVar()
-        ttk.Label(combo_options, text="Teclas ao trocar Pokémon").pack(side="left")
-        ttk.Entry(combo_options, textvariable=self.poke_attack_keys).pack(side="left", fill="x", expand=True, padx=4)
+        self.poke_attack_commands = tk.StringVar()
+        ttk.Label(keys_tab, text="Atalhos, ex. F1, F2").pack(side="left")
+        ttk.Entry(keys_tab, textvariable=self.poke_attack_keys).pack(side="left", fill="x", expand=True, padx=4)
+        ttk.Label(self.poke_commands_tab, text="Chat Default, ex. m1, m2").pack(side="left")
+        ttk.Entry(self.poke_commands_tab, textvariable=self.poke_attack_commands).pack(
+            side="left", fill="x", expand=True, padx=4)
         combat_options = ttk.Frame(frame)
         combat_options.pack(fill="x", pady=1)
         ttk.Button(combat_options, text="Salvar perfil",
@@ -794,26 +802,35 @@ class App:
         if config is None or config[0] != self.target or config[1] != self.client_bounds()[2:]:
             raise ValueError(f"Calibre {mode} para a janela e o tamanho atuais.")
         background = self.background_route.get()
+        commands_selected = not aim and self.poke_attack_tabs.select() == str(self.poke_commands_tab)
+        commands = ()
+        attack_keys = ()
+        if commands_selected:
+            commands = tuple(command.strip() for command in self.poke_attack_commands.get().split(",")
+                             if command.strip())
+            if commands and background:
+                raise ValueError("Comandos de ataque usam o chat Default em primeiro plano. Desmarque Segundo plano.")
+        elif not aim:
+            attack_keys = parse_attack_keys(self.poke_attack_keys.get())
         if not background:
             self.focus()
         battle = self.battle_gate(required=aim)
-        attack_keys = () if aim else parse_attack_keys(self.poke_attack_keys.get())
         stop.clear()
         worker = threading.Thread(target=self.play_extra,
-                                  args=(mode, config, stop, background, battle, 1.5 if aim else 0.8, attack_keys),
+                                  args=(mode, config, stop, background, battle, 1.5 if aim else 0.8, attack_keys, commands),
                                   daemon=True)
         self.extra_workers[mode] = worker
         self.extra_status.set(f"{mode} em execução.")
         worker.start()
         return True
 
-    def play_extra(self, mode, config, stop, background, battle, interval, attack_keys):
+    def play_extra(self, mode, config, stop, background, battle, interval, attack_keys, commands):
         target, size, points = config
         aim = mode == "Mira no Battle"
         result = f"{mode} parado."
         try:
             pointer = mouse.Controller()
-            kb = keyboard.Controller() if attack_keys and not background else None
+            kb = keyboard.Controller() if (attack_keys or commands) and not background else None
 
             def click(point):
                 if battle is not None and not battle.ready():
@@ -849,6 +866,13 @@ class App:
                             send_key(target, vk, False)
                         else:
                             kb.tap(keyboard.KeyCode.from_vk(vk))
+                    for command in commands:
+                        if stop.is_set() or not self.foreground():
+                            break
+                        kb.type(command)
+                        if stop.is_set() or not self.foreground():
+                            break
+                        kb.tap(keyboard.Key.enter)
                     return True
 
             cycle_pokemon(points, stop, click, interval)
