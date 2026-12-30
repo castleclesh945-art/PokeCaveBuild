@@ -13,7 +13,7 @@ import win32gui
 from PIL import Image, ImageGrab, ImageTk
 from pynput import keyboard, mouse
 
-from attacks import repeat_attacks
+from attacks import parse_attack_keys, repeat_attacks
 from poke_tools import BattleLure, BattlePresence, LureGate, cycle_pokemon
 from loot import LootDeadline, LootHistory, collect_loot, crop, decode_loot, encode_loot, find_body, loot_panel_open, slots_in_row
 from hunt import load_combat, load_hunt, save_combat, save_hunt
@@ -122,6 +122,11 @@ class App:
                    command=lambda: self.run_command(self.configure_poke)).pack(side="left")
         ttk.Button(poke_options, text="Iniciar/parar Poké Bar",
                    command=lambda: self.run_command(self.toggle_extra)).pack(side="left")
+        combo_options = ttk.Frame(frame)
+        combo_options.pack(fill="x", pady=2)
+        self.poke_attack_keys = tk.StringVar()
+        ttk.Label(combo_options, text="Teclas ao trocar Pokémon").pack(side="left")
+        ttk.Entry(combo_options, textvariable=self.poke_attack_keys).pack(side="left", fill="x", expand=True, padx=4)
         combat_options = ttk.Frame(frame)
         combat_options.pack(fill="x", pady=1)
         ttk.Button(combat_options, text="Salvar perfil",
@@ -792,20 +797,23 @@ class App:
         if not background:
             self.focus()
         battle = self.battle_gate(required=aim)
+        attack_keys = () if aim else parse_attack_keys(self.poke_attack_keys.get())
         stop.clear()
         worker = threading.Thread(target=self.play_extra,
-                                  args=(mode, config, stop, background, battle, 1.5 if aim else 0.8), daemon=True)
+                                  args=(mode, config, stop, background, battle, 1.5 if aim else 0.8, attack_keys),
+                                  daemon=True)
         self.extra_workers[mode] = worker
         self.extra_status.set(f"{mode} em execução.")
         worker.start()
         return True
 
-    def play_extra(self, mode, config, stop, background, battle, interval):
+    def play_extra(self, mode, config, stop, background, battle, interval, attack_keys):
         target, size, points = config
         aim = mode == "Mira no Battle"
         result = f"{mode} parado."
         try:
             pointer = mouse.Controller()
+            kb = keyboard.Controller() if attack_keys and not background else None
 
             def click(point):
                 if battle is not None and not battle.ready():
@@ -815,26 +823,32 @@ class App:
                         return False
                     if background:
                         click_minimap(target, *point, size, move_pointer=not aim)
-                        if aim:
-                            self.last_aim_click = time.monotonic()
-                        return True
-                    if not self.foreground():
-                        return False
-                    left, top, width, height = self.client_bounds()
-                    if (width, height) != size:
-                        raise RuntimeError("Calibre novamente após redimensionar o jogo.")
-                    position = (left+point[0], top+point[1])
-                    previous = pointer.position if aim else None
-                    pointer.position = position
-                    try:
-                        if not self.foreground() or stop.is_set():
+                    else:
+                        if not self.foreground():
                             return False
-                        pointer.click(mouse.Button.left)
-                    finally:
-                        if previous is not None and pointer.position == position:
-                            pointer.position = previous
+                        left, top, width, height = self.client_bounds()
+                        if (width, height) != size:
+                            raise RuntimeError("Calibre novamente após redimensionar o jogo.")
+                        position = (left+point[0], top+point[1])
+                        previous = pointer.position if aim else None
+                        pointer.position = position
+                        try:
+                            if not self.foreground() or stop.is_set():
+                                return False
+                            pointer.click(mouse.Button.left)
+                        finally:
+                            if previous is not None and pointer.position == position:
+                                pointer.position = previous
                     if aim:
                         self.last_aim_click = time.monotonic()
+                    for vk in attack_keys:
+                        if stop.is_set() or (not background and not self.foreground()):
+                            break
+                        if background:
+                            send_key(target, vk, True)
+                            send_key(target, vk, False)
+                        else:
+                            kb.tap(keyboard.KeyCode.from_vk(vk))
                     return True
 
             cycle_pokemon(points, stop, click, interval)

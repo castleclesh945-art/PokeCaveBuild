@@ -1,6 +1,18 @@
 """Replay recorded attack keys independently of Hunt navigation."""
 
 
+def parse_attack_keys(text):
+    keys = []
+    for key in text.upper().replace(",", " ").split():
+        if len(key) == 1 and key in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789":
+            keys.append(ord(key))
+        elif key in ("F1", "F2", "F3", "F4", "F5", "F11", "F12"):
+            keys.append(111 + int(key[1:]))
+        else:
+            raise ValueError(f"Tecla inválida ou reservada: {key}. Use letras, números, F1–F5, F11 ou F12.")
+    return tuple(keys)
+
+
 def repeat_attacks(actions, stop, ready, send, release):
     held = set()
     try:
