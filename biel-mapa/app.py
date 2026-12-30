@@ -196,6 +196,9 @@ class App:
                    command=lambda: self.run_command(self.configure_bag_quantity)).pack(side="left")
         bag_filter = ttk.Frame(frame)
         bag_filter.pack(fill="x", pady=2)
+        ttk.Button(bag_filter, text="Adicionar bag interna",
+                   command=lambda: self.run_command(lambda: self.configure_bag_item(internal_bag=True))
+                   ).pack(side="left")
         ttk.Button(bag_filter, text="Marcar item para guardar",
                    command=lambda: self.run_command(self.configure_bag_item)).pack(side="left")
         ttk.Button(bag_filter, text="Limpar itens marcados",
@@ -1047,8 +1050,8 @@ class App:
                         and rect[1] <= point[1] < rect[1] + rect[3]), None)
             if bag is None or crop(frame, bag).std() < 8:
                 raise ValueError("Marque uma bag interna dentro da grade.")
-            self.bag_grid = (self.target, frame.shape[::-1]), slots, crop(frame, bag).copy()
-            self.extra_status.set("Pokébag calibrada. Use bags internas com esse mesmo ícone.")
+            self.bag_grid = (self.target, frame.shape[::-1]), slots, (crop(frame, bag).copy(),)
+            self.extra_status.set("Pokébag calibrada. Use Adicionar bag interna para marcar outros ícones.")
         finally:
             cv2.destroyAllWindows()
             self.busy = False
@@ -1058,7 +1061,7 @@ class App:
         self.bag_items.clear()
         self.bag_item_count.set("Todos os itens")
 
-    def configure_bag_item(self):
+    def configure_bag_item(self, *, internal_bag=False):
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de marcar um item.")
         self.select()
@@ -1068,7 +1071,9 @@ class App:
         try:
             self.focus()
             frame = self.capture()
-            point = self.choose_point(frame, "Pokebag: clique no item que quer guardar")
+            title = ("Pokebag: clique na bag interna" if internal_bag
+                     else "Pokebag: clique no item que quer guardar")
+            point = self.choose_point(frame, title)
             if point is None:
                 return
             slot = next((rect for rect in self.bag_grid[1]
@@ -1076,11 +1081,17 @@ class App:
                          and rect[1] <= point[1] < rect[1] + rect[3]), None)
             if slot is None:
                 raise ValueError("Marque um item dentro da grade da Pokébag.")
-            icon = loot_item_icon(frame, slot)
+            icon = crop(frame, slot) if internal_bag else loot_item_icon(frame, slot)
             if icon.std() < 8:
                 raise ValueError("Marque o ícone de um item visível.")
-            self.bag_items.append(icon.copy())
-            self.bag_item_count.set(f"{len(self.bag_items)} item(ns) marcado(s)")
+            if internal_bag:
+                key, slots, samples = self.bag_grid
+                samples = (*samples, icon.copy())
+                self.bag_grid = key, slots, samples
+                self.extra_status.set(f"{len(samples)} aparência(s) de bag cadastrada(s).")
+            else:
+                self.bag_items.append(icon.copy())
+                self.bag_item_count.set(f"{len(self.bag_items)} item(ns) marcado(s)")
         finally:
             cv2.destroyAllWindows()
             self.busy = False

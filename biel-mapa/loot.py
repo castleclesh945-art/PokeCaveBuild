@@ -101,12 +101,12 @@ def loot_item_icon(frame, slot):
 
 
 def transfer_new_loot(before, after, read, drag, click, cancel, config):
-    slots, bag_sample, dialog, dialog_sample, ok, *filter_config = config
+    slots, bag_samples, dialog, dialog_sample, ok, *filter_config = config
     allowed = filter_config[0] if filter_config else ()
 
     def bag(slot, frame):
-        sample = cv2.resize(crop(frame, slot), bag_sample.shape[::-1])
-        return cv2.matchTemplate(sample, bag_sample, cv2.TM_CCOEFF_NORMED)[0, 0] >= .86
+        return any(cv2.matchTemplate(cv2.resize(crop(frame, slot), sample.shape[::-1]), sample,
+                                     cv2.TM_CCOEFF_NORMED)[0, 0] >= .86 for sample in bag_samples)
 
     def changed(first, second, slot):
         return np.count_nonzero(cv2.absdiff(crop(first, slot), crop(second, slot)) >= 22) >= 4
