@@ -1037,21 +1037,22 @@ class App:
             title = "Pokebag: selecione somente a grade de slots"
             x, y, w, h = map(int, cv2.selectROI(title, frame, False, False))
             cv2.destroyWindow(title)
-            if w // columns < 8 or h // rows < 8:
+            if w == 0 or h == 0:
+                self.extra_status.set("Seleção cancelada. Arraste sobre a grade e pressione Enter.")
                 return
+            if w // columns < 8 or h // rows < 8:
+                raise ValueError("A seleção é pequena para esse número de linhas e colunas.")
             slots = tuple(slot for row in range(rows)
                           for slot in slots_in_row((x, y + h * row // rows, w,
                                                    h * (row + 1) // rows - h * row // rows), columns))
-            point = self.choose_point(frame, "Pokebag: clique em uma das bags internas")
-            if point is None:
-                return
-            bag = next((rect for rect in slots
-                        if rect[0] <= point[0] < rect[0] + rect[2]
-                        and rect[1] <= point[1] < rect[1] + rect[3]), None)
-            if bag is None or crop(frame, bag).std() < 8:
-                raise ValueError("Marque uma bag interna dentro da grade.")
-            self.bag_grid = (self.target, frame.shape[::-1]), slots, (crop(frame, bag).copy(),)
-            self.extra_status.set("Pokébag calibrada. Use Adicionar bag interna para marcar outros ícones.")
+            size = self.client_bounds()[2:]
+            if frame.shape[::-1] != size:
+                raise ValueError("O tamanho da janela mudou durante a captura. Calibre com a janela estável.")
+            previous = self.bag_grid
+            key = self.target, size
+            samples = previous[2] if previous and previous[0] == key else ()
+            self.bag_grid = key, slots, samples
+            self.extra_status.set("Grade da Pokébag calibrada. Use Adicionar bag interna para marcar as bags.")
         finally:
             cv2.destroyAllWindows()
             self.busy = False
@@ -1065,8 +1066,10 @@ class App:
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de marcar um item.")
         self.select()
-        if not self.bag_grid or self.bag_grid[0] != (self.target, self.client_bounds()[2:]):
-            raise ValueError("Calibre a Pokébag para a janela atual.")
+        if not self.bag_grid:
+            raise ValueError("Marque a grade em Calibrar Pokébag e confirme com Enter.")
+        if self.bag_grid[0] != (self.target, self.client_bounds()[2:]):
+            raise ValueError("A janela ou o tamanho mudou. Calibre novamente a grade da Pokébag.")
         self.busy = True
         try:
             self.focus()
@@ -1128,6 +1131,8 @@ class App:
         if self.use_bag_transfer.get():
             if not self.bag_grid or not self.bag_quantity or self.bag_grid[0] != key or self.bag_quantity[0] != key:
                 raise ValueError("Calibre a Pokébag e o OK da quantidade para a janela atual.")
+            if not self.bag_grid[2]:
+                raise ValueError("Marque pelo menos uma bag em Adicionar bag interna.")
             bags = (*self.bag_grid[1:], *self.bag_quantity[1:], tuple(self.bag_items))
         return key, (*self.loot_bodies[1:], *self.loot_panel[1]), stop_vk, self.loot_pokeball.get(), bags
 
