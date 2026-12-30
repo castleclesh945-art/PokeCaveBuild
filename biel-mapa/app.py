@@ -195,7 +195,7 @@ class App:
         ttk.Button(bags, text="Calibrar Pokébag",
                    command=lambda: self.run_command(self.configure_bag_grid)).pack(side="left")
         ttk.Button(bags, text="Calibrar OK por print",
-                   command=lambda: self.run_command(self.configure_bag_quantity)).pack(side="left")
+                   command=lambda: self.run_command(self.configure_bag_quantity, show_error=True)).pack(side="left")
         bag_filter = ttk.Frame(frame)
         bag_filter.pack(fill="x", pady=2)
         ttk.Button(bag_filter, text="Adicionar bag interna",
@@ -230,13 +230,17 @@ class App:
         self.poll()
         root.protocol("WM_DELETE_WINDOW", self.close)
 
-    def run_command(self, action):
+    def run_command(self, action, *, show_error=False):
         if self.busy:
+            if show_error:
+                messagebox.showwarning("Calibração", "Conclua a calibração em andamento primeiro.", parent=self.root)
             return
         try:
             action()
         except Exception as exc:
             self.status.set(str(exc))
+            if show_error:
+                messagebox.showerror("Calibração", str(exc), parent=self.root)
 
     def refresh(self):
         windows = {}
@@ -1111,13 +1115,23 @@ class App:
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de calibrar a quantidade.")
         self.select()
-        image = ImageGrab.grabclipboard()
-        if not isinstance(image, Image.Image):
-            raise ValueError("Copie um print da tela inteira com a quantidade aberta. Feche a janela no jogo antes de voltar ao Biel.")
         x, y, width, height = self.client_bounds()
         key = self.target, (width, height)
         metrics = ctypes.windll.user32.GetSystemMetrics
         desktop_size = metrics(78), metrics(79)
+        try:
+            image = ImageGrab.grabclipboard()
+        except OSError:
+            image = None
+        if not isinstance(image, Image.Image) or image.size not in (desktop_size, (width, height)):
+            filename = filedialog.askopenfilename(
+                parent=self.root, title="Selecione o print salvo da tela inteira com o OK visível",
+                filetypes=[("Imagens", "*.png *.bmp *.jpg *.jpeg")],
+            )
+            if not filename:
+                return
+            with Image.open(filename) as saved:
+                image = saved.convert("RGB")
         if image.size == desktop_size:
             left, top = x - metrics(76), y - metrics(77)
             right, bottom = left + width, top + height
@@ -1132,8 +1146,10 @@ class App:
             title = "Quantidade: selecione o titulo fixo da janela aberta"
             rect = tuple(map(int, cv2.selectROI(title, frame, False, False)))
             cv2.destroyWindow(title)
-            if min(rect[2:]) < 8 or crop(frame, rect).std() < 8:
+            if not rect[2] or not rect[3]:
                 return
+            if min(rect[2:]) < 8 or crop(frame, rect).std() < 8:
+                raise ValueError("Selecione o título inteiro da janela de quantidade no print.")
             ok = self.choose_point(frame, "Quantidade: clique no botao OK")
             if ok is not None:
                 x, y = ok
