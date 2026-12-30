@@ -184,7 +184,7 @@ class App:
                      values=("↑", "↓", "←", "→", "Esc")).pack(side="left", padx=4)
         ttk.Checkbutton(loot_stop_options, text="Usar Pokébola (F2) nos corpos",
                         variable=self.loot_pokeball).pack(side="left", padx=4)
-        self.bag_grid = self.bag_quantity = None
+        self.bag_grid = self.bag_quantity = self.bag_quantity_snapshot = None
         self.bag_items = []
         self.use_bag_transfer = tk.BooleanVar(value=False)
         bags = ttk.Frame(frame)
@@ -192,7 +192,9 @@ class App:
         ttk.Checkbutton(bags, text="Guardar loot nas bags", variable=self.use_bag_transfer).pack(side="left")
         ttk.Button(bags, text="Calibrar Pokébag",
                    command=lambda: self.run_command(self.configure_bag_grid)).pack(side="left")
-        ttk.Button(bags, text="Calibrar OK da quantidade",
+        ttk.Button(bags, text="Capturar quantidade",
+                   command=lambda: self.run_command(self.start_bag_quantity_capture)).pack(side="left")
+        ttk.Button(bags, text="Marcar OK da captura",
                    command=lambda: self.run_command(self.configure_bag_quantity)).pack(side="left")
         bag_filter = ttk.Frame(frame)
         bag_filter.pack(fill="x", pady=2)
@@ -1108,14 +1110,44 @@ class App:
             self.busy = False
             self.root.deiconify()
 
+    def start_bag_quantity_capture(self):
+        if self.worker or self.attack_worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de capturar a quantidade.")
+        self.select()
+        if not messagebox.askokcancel(
+            "Capturar quantidade",
+            "Depois de confirmar, você tem 7 segundos para arrastar uma pilha no jogo e abrir a quantidade. "
+            "Feche a janela no jogo só depois desse tempo. Em seguida volte ao Biel e use Marcar OK da captura.",
+            parent=self.root,
+        ):
+            return
+        self.focus()
+        self.bag_quantity_snapshot = None
+        self.busy = True
+        self.root.after(7000, self.capture_bag_quantity)
+
+    def capture_bag_quantity(self):
+        try:
+            if not self.foreground():
+                raise RuntimeError("A captura da quantidade exige que o jogo permaneça em foco.")
+            frame = self.capture()
+            self.bag_quantity_snapshot = (self.target, frame.shape[::-1]), frame
+            self.extra_status.set("Captura pronta. Feche a quantidade no jogo e clique em Marcar OK da captura.")
+        except Exception as error:
+            self.status.set(str(error))
+        finally:
+            self.busy = False
+
     def configure_bag_quantity(self):
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de calibrar a quantidade.")
         self.select()
+        snapshot = self.bag_quantity_snapshot
+        if snapshot is None or snapshot[0] != (self.target, self.client_bounds()[2:]):
+            raise ValueError("Use Capturar quantidade com a janela atual antes de marcar o OK.")
+        key, frame = snapshot
         self.busy = True
         try:
-            self.focus()
-            frame = self.capture()
             title = "Quantidade: selecione o titulo fixo da janela aberta"
             rect = tuple(map(int, cv2.selectROI(title, frame, False, False)))
             cv2.destroyWindow(title)
@@ -1123,8 +1155,8 @@ class App:
                 return
             ok = self.choose_point(frame, "Quantidade: clique no botao OK")
             if ok is not None:
-                self.bag_quantity = (self.target, frame.shape[::-1]), rect, crop(frame, rect).copy(), ok
-                self.extra_status.set("OK calibrado. Feche a janela de quantidade antes de iniciar.")
+                self.bag_quantity = key, rect, crop(frame, rect).copy(), ok
+                self.extra_status.set("OK calibrado pela captura.")
         finally:
             cv2.destroyAllWindows()
             self.busy = False
