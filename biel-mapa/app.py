@@ -1037,16 +1037,12 @@ class App:
         try:
             self.focus()
             frame = self.capture()
-            first = self.choose_point(frame, "Pokebag (1/2): clique no canto superior esquerdo da grade")
-            if first is None:
-                self.extra_status.set("Calibração da Pokébag cancelada no primeiro canto.")
+            title = "Pokebag: arraste sobre a grade inteira e pressione Enter"
+            x, y, w, h = map(int, cv2.selectROI(title, frame, False, False))
+            cv2.destroyWindow(title)
+            if not w or not h:
+                self.extra_status.set("Seleção cancelada. Arraste sobre a grade e pressione Enter.")
                 return
-            second = self.choose_point(frame, "Pokebag (2/2): clique no canto inferior direito da grade")
-            if second is None:
-                self.extra_status.set("Calibração da Pokébag cancelada no segundo canto.")
-                return
-            x, y = first
-            w, h = second[0] - x, second[1] - y
             if w // columns < 8 or h // rows < 8:
                 raise ValueError("A seleção é pequena para esse número de linhas e colunas.")
             slots = tuple(slot for row in range(rows)
@@ -1078,7 +1074,7 @@ class App:
             raise ValueError("Pare os modos ativos antes de marcar um item.")
         self.select()
         if not self.bag_grid:
-            raise ValueError("Em Calibrar Pokébag, clique nos dois cantos da grade.")
+            raise ValueError("Em Calibrar Pokébag, arraste sobre a grade e pressione Enter.")
         if self.bag_grid[0] != (self.target, self.client_bounds()[2:]):
             raise ValueError("A janela ou o tamanho mudou. Calibre novamente a grade da Pokébag.")
         self.busy = True
@@ -1140,7 +1136,12 @@ class App:
                 return
             ok = self.choose_point(frame, "Quantidade: clique no botao OK")
             if ok is not None:
-                self.bag_quantity = key, rect, crop(frame, rect).copy(), ok
+                x, y = ok
+                button = (max(0, x - 9), max(0, y - 6), 19, 13)
+                button_sample = crop(frame, button).copy()
+                if min(button_sample.shape) < 8 or button_sample.std() < 5:
+                    raise ValueError("Marque o centro do botão OK com o texto visível.")
+                self.bag_quantity = key, rect, crop(frame, rect).copy(), ok, (button, button_sample)
                 self.extra_status.set("OK calibrado pela captura.")
         finally:
             cv2.destroyAllWindows()
@@ -1167,7 +1168,7 @@ class App:
             raise ValueError("Calibre a Pokébag e o OK da quantidade para a janela atual.")
         if not self.bag_grid[2]:
             raise ValueError("Marque pelo menos uma bag em Adicionar bag interna.")
-        config = (*self.bag_grid[1:], *self.bag_quantity[1:], tuple(self.bag_items))
+        config = (*self.bag_grid[1:], *self.bag_quantity[1:4], tuple(self.bag_items), self.bag_quantity[4])
         background = self.background_route.get()
         if not background:
             self.focus()
@@ -1233,9 +1234,16 @@ class App:
                     return True
 
             previous = None
+            missing = False
             slots = config[0]
             while not stop.is_set():
                 frame = read()
+                if frame is None and not missing:
+                    missing = True
+                    self.commands.put(("bag_status", "Pokébag: imagem indisponível. Deixe o jogo visível."))
+                elif frame is not None and missing:
+                    missing = False
+                    self.commands.put(("bag_status", "Pokébag: imagem recuperada. Aguardando novos itens."))
                 if frame is not None and previous is not None and any(
                     not np.array_equal(crop(frame, slot), crop(previous, slot)) for slot in slots
                 ):

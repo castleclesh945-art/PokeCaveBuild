@@ -103,6 +103,7 @@ def loot_item_icon(frame, slot):
 def transfer_new_loot(before, after, read, drag, click, cancel, config):
     slots, bag_samples, dialog, dialog_sample, ok, *filter_config = config
     allowed = filter_config[0] if filter_config else ()
+    button = filter_config[1] if len(filter_config) > 1 else None
 
     def bag(slot, frame):
         return any(cv2.matchTemplate(cv2.resize(crop(frame, slot), sample.shape[::-1]), sample,
@@ -112,16 +113,21 @@ def transfer_new_loot(before, after, read, drag, click, cancel, config):
         return np.count_nonzero(cv2.absdiff(crop(first, slot), crop(second, slot)) >= 22) >= 4
 
     def confirm_visible(frame):
-        sample = crop(frame, dialog)
-        return (sample.shape == dialog_sample.shape
-                and cv2.matchTemplate(sample, dialog_sample, cv2.TM_CCOEFF_NORMED)[0, 0] >= .90)
+        def matches(rect, template):
+            sample = crop(frame, rect)
+            return (sample.shape == template.shape
+                    and cv2.matchTemplate(sample, template, cv2.TM_CCOEFF_NORMED)[0, 0] >= .90)
+
+        return matches(dialog, dialog_sample) and (button is None or matches(*button))
 
     def center(slot):
         x, y, w, h = slot
         return x + w // 2, y + h // 2
 
-    if after is None or confirm_visible(after):
-        return "imagem indisponível ou janela de quantidade já aberta"
+    if after is None:
+        return "imagem indisponível antes do arraste"
+    if confirm_visible(after):
+        return "janela de quantidade já aberta. Feche-a no jogo antes da transferência"
     sources = [slot for slot in slots if changed(before, after, slot) and not bag(slot, after)]
     if len(sources) != 1:
         return f"{len(sources)} slots de origem identificados. Era esperado um único slot"
