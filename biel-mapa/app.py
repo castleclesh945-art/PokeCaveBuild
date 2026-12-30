@@ -184,7 +184,7 @@ class App:
                      values=("↑", "↓", "←", "→", "Esc")).pack(side="left", padx=4)
         ttk.Checkbutton(loot_stop_options, text="Usar Pokébola (F2) nos corpos",
                         variable=self.loot_pokeball).pack(side="left", padx=4)
-        self.bag_grid = self.bag_quantity = self.bag_quantity_snapshot = None
+        self.bag_grid = self.bag_quantity = None
         self.bag_items = []
         self.use_bag_transfer = tk.BooleanVar(value=False)
         bags = ttk.Frame(frame)
@@ -194,9 +194,7 @@ class App:
         self.bag_status = tk.StringVar(value="Transferência da Pokébag desligada.")
         ttk.Button(bags, text="Calibrar Pokébag",
                    command=lambda: self.run_command(self.configure_bag_grid)).pack(side="left")
-        ttk.Button(bags, text="Capturar quantidade",
-                   command=lambda: self.run_command(self.start_bag_quantity_capture)).pack(side="left")
-        ttk.Button(bags, text="Marcar OK da captura",
+        ttk.Button(bags, text="Calibrar OK por print",
                    command=lambda: self.run_command(self.configure_bag_quantity)).pack(side="left")
         bag_filter = ttk.Frame(frame)
         bag_filter.pack(fill="x", pady=2)
@@ -1113,42 +1111,26 @@ class App:
             self.busy = False
             self.root.deiconify()
 
-    def start_bag_quantity_capture(self):
-        if self.worker or self.attack_worker or self.recording or self.extra_workers:
-            raise ValueError("Pare os modos ativos antes de capturar a quantidade.")
-        self.select()
-        if not messagebox.askokcancel(
-            "Capturar quantidade",
-            "Depois de confirmar, você tem 7 segundos para arrastar uma pilha no jogo e abrir a quantidade. "
-            "Feche a janela no jogo só depois desse tempo. Em seguida volte ao Biel e use Marcar OK da captura.",
-            parent=self.root,
-        ):
-            return
-        self.focus()
-        self.bag_quantity_snapshot = None
-        self.busy = True
-        self.root.after(7000, self.capture_bag_quantity)
-
-    def capture_bag_quantity(self):
-        try:
-            if not self.foreground():
-                raise RuntimeError("A captura da quantidade exige que o jogo permaneça em foco.")
-            frame = self.capture()
-            self.bag_quantity_snapshot = (self.target, frame.shape[::-1]), frame
-            self.extra_status.set("Captura pronta. Feche a quantidade no jogo e clique em Marcar OK da captura.")
-        except Exception as error:
-            self.status.set(str(error))
-        finally:
-            self.busy = False
-
     def configure_bag_quantity(self):
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de calibrar a quantidade.")
         self.select()
-        snapshot = self.bag_quantity_snapshot
-        if snapshot is None or snapshot[0] != (self.target, self.client_bounds()[2:]):
-            raise ValueError("Use Capturar quantidade com a janela atual antes de marcar o OK.")
-        key, frame = snapshot
+        image = ImageGrab.grabclipboard()
+        if not isinstance(image, Image.Image):
+            raise ValueError("Copie um print da tela inteira com a quantidade aberta. Feche a janela no jogo antes de voltar ao Biel.")
+        x, y, width, height = self.client_bounds()
+        key = self.target, (width, height)
+        metrics = ctypes.windll.user32.GetSystemMetrics
+        desktop_size = metrics(78), metrics(79)
+        if image.size == desktop_size:
+            left, top = x - metrics(76), y - metrics(77)
+            right, bottom = left + width, top + height
+            if not (0 <= left < right <= image.width and 0 <= top < bottom <= image.height):
+                raise ValueError("Deixe a janela inteira do jogo visível no print.")
+            image = image.crop((left, top, right, bottom))
+        elif image.size != (width, height):
+            raise ValueError("Use um print da tela inteira ou somente da área interna do jogo, sem bordas.")
+        frame = cv2.cvtColor(np.asarray(image.convert("RGB")), cv2.COLOR_RGB2GRAY)
         self.busy = True
         try:
             title = "Quantidade: selecione o titulo fixo da janela aberta"
