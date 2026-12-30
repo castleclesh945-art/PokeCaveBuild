@@ -94,7 +94,54 @@ class LootDeadline:
         return remaining <= 0 or self.cancel.wait(min(seconds, remaining)) or self.is_set()
 
 
-def collect_loot(read, click, cancel, config, body):
+def transfer_new_loot(before, after, read, drag, click, cancel, config):
+    slots, bag_sample, dialog, dialog_sample, ok = config
+
+    def bag(slot, frame):
+        sample = cv2.resize(crop(frame, slot), bag_sample.shape[::-1])
+        return cv2.matchTemplate(sample, bag_sample, cv2.TM_CCOEFF_NORMED)[0, 0] >= .86
+
+    def changed(first, second, slot):
+        return np.count_nonzero(cv2.absdiff(crop(first, slot), crop(second, slot)) >= 22) >= 4
+
+    def confirm_visible(frame):
+        sample = crop(frame, dialog)
+        return (sample.shape == dialog_sample.shape
+                and cv2.matchTemplate(sample, dialog_sample, cv2.TM_CCOEFF_NORMED)[0, 0] >= .90)
+
+    def center(slot):
+        x, y, w, h = slot
+        return x + w // 2, y + h // 2
+
+    if after is None or confirm_visible(after):
+        return
+    sources = [slot for slot in slots if changed(before, after, slot) and not bag(slot, after)]
+    if len(sources) != 1:
+        return
+    source = sources[0]
+    tried = set()
+    frame = after
+    while not cancel.is_set() and frame is not None:
+        if time.monotonic() + .45 >= cancel.deadline:
+            return
+        destination = next((slot for slot in slots if slot != source and slot not in tried and bag(slot, frame)), None)
+        if destination is None:
+            return
+        tried.add(destination)
+        if not drag(center(source), center(destination)) or cancel.wait(.18):
+            return
+        frame = read()
+        if frame is None:
+            return
+        if confirm_visible(frame):
+            if not click(ok, False) or cancel.wait(.18):
+                return
+            frame = read()
+        if frame is None or confirm_visible(frame) or changed(after, frame, source):
+            return
+
+
+def collect_loot(read, click, cancel, config, body, *, transfer=None):
     _, _, header, header_sample, slots, empty_slot, close = config
     first = slots[0]
     x, y, w, h = first
@@ -134,7 +181,11 @@ def collect_loot(read, click, cancel, config, body):
                     return "coleta cancelada"
         if cancel.wait(.16):
             return "coleta cancelada"
-        frame = read()
+        updated = read()
+        if transfer is not None and empty_reads == 0 and panel_open(frame) and updated is not None:
+            transfer(frame, updated)
+            updated = read()
+        frame = updated
     if panel_open(frame) and click(close, False):
         for _ in range(6):
             if cancel.wait(.1):

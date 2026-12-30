@@ -189,6 +189,22 @@ def click_minimap(hwnd, x, y, expected_size, *, right=False, move_pointer=True):
     win32gui.PostMessage(hwnd, up, 0, coords)
 
 
+def drag_client(hwnd, source, destination, expected_size):
+    width, height = client_size(hwnd)
+    if (width, height) != expected_size or any(
+        not (0 <= x < width and 0 <= y < height) for x, y in (source, destination)
+    ):
+        raise RuntimeError("A janela mudou antes de mover o loot.")
+    start = source[0] | (source[1] << 16)
+    end = destination[0] | (destination[1] << 16)
+    win32gui.PostMessage(hwnd, win32con.WM_MOUSEMOVE, 0, start)
+    win32gui.PostMessage(hwnd, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, start)
+    try:
+        win32gui.PostMessage(hwnd, win32con.WM_MOUSEMOVE, win32con.MK_LBUTTON, end)
+    finally:
+        win32gui.PostMessage(hwnd, win32con.WM_LBUTTONUP, 0, end)
+
+
 def send_key(hwnd, vk, pressed):
     if not win32gui.IsWindow(hwnd):
         raise RuntimeError("A janela do OTP foi fechada.")

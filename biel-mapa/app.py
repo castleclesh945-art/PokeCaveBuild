@@ -15,10 +15,10 @@ from pynput import keyboard, mouse
 
 from attacks import parse_attack_keys, repeat_attacks
 from poke_tools import BattleLure, BattlePresence, LureGate, cycle_pokemon
-from loot import LootDeadline, LootHistory, collect_loot, crop, decode_loot, encode_loot, find_body, loot_panel_open, slots_in_row
+from loot import LootDeadline, LootHistory, collect_loot, crop, decode_loot, encode_loot, find_body, loot_panel_open, slots_in_row, transfer_new_loot
 from hunt import load_combat, load_hunt, save_combat, save_hunt
 from visual import ArrivalDistanceError, DestinationNotVisible, follow_destination, landmarks, locate, locate_marker
-from window_capture import WindowMinimap, click_minimap, send_key
+from window_capture import WindowMinimap, click_minimap, drag_client, send_key
 
 
 HOTKEYS = {keyboard.Key.f6: "toggle_attacks", keyboard.Key.f7: "mark", keyboard.Key.f8: "record", keyboard.Key.f9: "play", keyboard.Key.f10: "stop"}
@@ -184,6 +184,15 @@ class App:
                      values=("↑", "↓", "←", "→", "Esc")).pack(side="left", padx=4)
         ttk.Checkbutton(loot_stop_options, text="Usar Pokébola (F2) nos corpos",
                         variable=self.loot_pokeball).pack(side="left", padx=4)
+        self.bag_grid = self.bag_quantity = None
+        self.use_bag_transfer = tk.BooleanVar(value=False)
+        bags = ttk.Frame(frame)
+        bags.pack(fill="x", pady=2)
+        ttk.Checkbutton(bags, text="Guardar loot nas bags", variable=self.use_bag_transfer).pack(side="left")
+        ttk.Button(bags, text="Calibrar Pokébag",
+                   command=lambda: self.run_command(self.configure_bag_grid)).pack(side="left")
+        ttk.Button(bags, text="Calibrar OK da quantidade",
+                   command=lambda: self.run_command(self.configure_bag_quantity)).pack(side="left")
         route_panel = ttk.LabelFrame(frame, text="Destinos da Hunt", padding=6)
         route_panel.pack(fill="both", expand=True)
         rows = ttk.Frame(route_panel)
@@ -997,12 +1006,78 @@ class App:
         )
         self.worker.start()
 
+    def configure_bag_grid(self):
+        if self.worker or self.attack_worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de calibrar a Pokébag.")
+        rows = simpledialog.askinteger("Pokébag", "Quantas linhas de slots estão visíveis?",
+                                       parent=self.root, minvalue=1, maxvalue=30)
+        if rows is None:
+            return
+        columns = simpledialog.askinteger("Pokébag", "Quantas colunas de slots estão visíveis?",
+                                          parent=self.root, minvalue=1, maxvalue=30)
+        if columns is None:
+            return
+        self.select()
+        self.busy = True
+        try:
+            self.focus()
+            frame = self.capture()
+            title = "Pokebag: selecione somente a grade de slots"
+            x, y, w, h = map(int, cv2.selectROI(title, frame, False, False))
+            cv2.destroyWindow(title)
+            if w // columns < 8 or h // rows < 8:
+                return
+            slots = tuple(slot for row in range(rows)
+                          for slot in slots_in_row((x, y + h * row // rows, w,
+                                                   h * (row + 1) // rows - h * row // rows), columns))
+            point = self.choose_point(frame, "Pokebag: clique em uma das bags internas")
+            if point is None:
+                return
+            bag = next((rect for rect in slots
+                        if rect[0] <= point[0] < rect[0] + rect[2]
+                        and rect[1] <= point[1] < rect[1] + rect[3]), None)
+            if bag is None or crop(frame, bag).std() < 8:
+                raise ValueError("Marque uma bag interna dentro da grade.")
+            self.bag_grid = (self.target, frame.shape[::-1]), slots, crop(frame, bag).copy()
+            self.extra_status.set("Pokébag calibrada. Use bags internas com esse mesmo ícone.")
+        finally:
+            cv2.destroyAllWindows()
+            self.busy = False
+            self.root.deiconify()
+
+    def configure_bag_quantity(self):
+        if self.worker or self.attack_worker or self.recording or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de calibrar a quantidade.")
+        self.select()
+        self.busy = True
+        try:
+            self.focus()
+            frame = self.capture()
+            title = "Quantidade: selecione o titulo fixo da janela aberta"
+            rect = tuple(map(int, cv2.selectROI(title, frame, False, False)))
+            cv2.destroyWindow(title)
+            if min(rect[2:]) < 8 or crop(frame, rect).std() < 8:
+                return
+            ok = self.choose_point(frame, "Quantidade: clique no botao OK")
+            if ok is not None:
+                self.bag_quantity = (self.target, frame.shape[::-1]), rect, crop(frame, rect).copy(), ok
+                self.extra_status.set("OK calibrado. Feche a janela de quantidade antes de iniciar.")
+        finally:
+            cv2.destroyAllWindows()
+            self.busy = False
+            self.root.deiconify()
+
     def loot_configuration(self):
         key = self.target, self.client_bounds()[2:]
         if not self.loot_bodies or not self.loot_bodies[2] or not self.loot_panel or self.loot_bodies[0] != key or self.loot_panel[0] != key:
             raise ValueError("Calibre um corpo e a janela de loot para o tamanho atual.")
         stop_vk = {"←": 37, "↑": 38, "→": 39, "↓": 40, "Esc": 27}[self.loot_stop_key.get()]
-        return key, (*self.loot_bodies[1:], *self.loot_panel[1]), stop_vk, self.loot_pokeball.get()
+        bags = None
+        if self.use_bag_transfer.get():
+            if not self.bag_grid or not self.bag_quantity or self.bag_grid[0] != key or self.bag_quantity[0] != key:
+                raise ValueError("Calibre a Pokébag e o OK da quantidade para a janela atual.")
+            bags = (*self.bag_grid[1:], *self.bag_quantity[1:])
+        return key, (*self.loot_bodies[1:], *self.loot_panel[1]), stop_vk, self.loot_pokeball.get(), bags
 
     def test_loot(self):
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
@@ -1037,7 +1112,7 @@ class App:
         background_capture = lure_source = lure = None
         loot = None
         if loot_config is not None:
-            (loot_target, loot_size), loot_options, loot_stop_vk, use_pokeball = loot_config
+            (loot_target, loot_size), loot_options, loot_stop_vk, use_pokeball, bags = loot_config
             loot_source = WindowMinimap(loot_target, (0, 0, *loot_size), loot_size, require_contrast=False)
 
             def loot_click(point, right):
@@ -1064,6 +1139,34 @@ class App:
                         return None
                     return frame if frame.shape[::-1] == loot_size else None
                 return loot_source.read() if background else None
+
+            def loot_drag(source, destination):
+                with self.click_lock:
+                    if self.cancel.is_set():
+                        return False
+                    if background:
+                        drag_client(loot_target, source, destination, loot_size)
+                        return True
+                    if not self.foreground() or self.client_bounds()[2:] != loot_size:
+                        return False
+                    x, y, _, _ = self.client_bounds()
+                    pointer.position = x + source[0], y + source[1]
+                    if not self.foreground():
+                        return False
+                    pointer.press(mouse.Button.left)
+                    try:
+                        pointer.position = x + destination[0], y + destination[1]
+                    finally:
+                        pointer.release(mouse.Button.left)
+                    return True
+
+            def collect_body(click, stop, body):
+                def transfer(before, after):
+                    if time.monotonic() + .6 < stop.deadline:
+                        transfer_new_loot(before, after, read_loot, loot_drag, click, stop, bags)
+
+                return collect_loot(read_loot, click, stop, loot_options, body,
+                                    transfer=transfer if bags is not None else None)
 
             area, bodies, header, header_sample, *_ = loot_options
             history = self.loot_history
@@ -1168,7 +1271,7 @@ class App:
                         body = find_body(frame, area, bodies, excluded)
                         if body is None:
                             break
-                        result = collect_loot(read_loot, timed_click, stop, loot_options, body)
+                        result = collect_body(timed_click, stop, body)
                         if result == "loot recolhido":
                             history.remember(body)
                             throw_pokeball(body, stop)
@@ -1212,7 +1315,7 @@ class App:
                     return not stop.is_set() and loot_click(point, right)
 
                 self.commands.put(("progress", "Auto Loot: corpo encontrado. Tentando abrir."))
-                result = collect_loot(read_loot, timed_test_click, stop, loot_options, body)
+                result = collect_body(timed_test_click, stop, body)
                 if result == "o painel do corpo não abriu" and not stop.is_set():
                     frame = read_loot()
                     if loot_panel_open(frame, header, header_sample):
@@ -1225,7 +1328,7 @@ class App:
                             frame = read_loot()
                             body = find_body(frame, area, bodies, history.update(frame)) if frame is not None else None
                             if body is not None and not loot_panel_open(frame, header, header_sample):
-                                result = collect_loot(read_loot, timed_test_click, stop, loot_options, body)
+                                result = collect_body(timed_test_click, stop, body)
                 if result == "loot recolhido":
                     history.remember(body)
                 if result in ("loot recolhido", "o painel do corpo não abriu"):
