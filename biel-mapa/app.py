@@ -1034,12 +1034,16 @@ class App:
         try:
             self.focus()
             frame = self.capture()
-            title = "Pokebag: selecione somente a grade de slots"
-            x, y, w, h = map(int, cv2.selectROI(title, frame, False, False))
-            cv2.destroyWindow(title)
-            if w == 0 or h == 0:
-                self.extra_status.set("Seleção cancelada. Arraste sobre a grade e pressione Enter.")
+            first = self.choose_point(frame, "Pokebag (1/2): clique no canto superior esquerdo da grade")
+            if first is None:
+                self.extra_status.set("Calibração da Pokébag cancelada no primeiro canto.")
                 return
+            second = self.choose_point(frame, "Pokebag (2/2): clique no canto inferior direito da grade")
+            if second is None:
+                self.extra_status.set("Calibração da Pokébag cancelada no segundo canto.")
+                return
+            x, y = first
+            w, h = second[0] - x, second[1] - y
             if w // columns < 8 or h // rows < 8:
                 raise ValueError("A seleção é pequena para esse número de linhas e colunas.")
             slots = tuple(slot for row in range(rows)
@@ -1052,7 +1056,11 @@ class App:
             key = self.target, size
             samples = previous[2] if previous and previous[0] == key else ()
             self.bag_grid = key, slots, samples
-            self.extra_status.set("Grade da Pokébag calibrada. Use Adicionar bag interna para marcar as bags.")
+            self.extra_status.set(f"Grade da Pokébag calibrada: {rows} linhas × {columns} colunas.")
+            self.root.deiconify()
+            messagebox.showinfo("Pokébag calibrada",
+                                "Grade salva. Agora você pode marcar as bags internas e os itens.",
+                                parent=self.root)
         finally:
             cv2.destroyAllWindows()
             self.busy = False
@@ -1067,7 +1075,7 @@ class App:
             raise ValueError("Pare os modos ativos antes de marcar um item.")
         self.select()
         if not self.bag_grid:
-            raise ValueError("Marque a grade em Calibrar Pokébag e confirme com Enter.")
+            raise ValueError("Em Calibrar Pokébag, clique nos dois cantos da grade.")
         if self.bag_grid[0] != (self.target, self.client_bounds()[2:]):
             raise ValueError("A janela ou o tamanho mudou. Calibre novamente a grade da Pokébag.")
         self.busy = True
