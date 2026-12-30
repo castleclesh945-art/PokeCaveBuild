@@ -1022,11 +1022,11 @@ class App:
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de calibrar a Pokébag.")
         rows = simpledialog.askinteger("Pokébag", "Quantas linhas de slots estão visíveis?",
-                                       parent=self.root, minvalue=1, maxvalue=30)
+                                       parent=self.root, minvalue=1, maxvalue=35)
         if rows is None:
             return
         columns = simpledialog.askinteger("Pokébag", "Quantas colunas de slots estão visíveis?",
-                                          parent=self.root, minvalue=1, maxvalue=30)
+                                          parent=self.root, minvalue=1, maxvalue=35)
         if columns is None:
             return
         self.select()
