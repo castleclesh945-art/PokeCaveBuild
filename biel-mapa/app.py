@@ -194,7 +194,7 @@ class App:
         self.bag_status = tk.StringVar(value="Transferência da Pokébag desligada.")
         ttk.Button(bags, text="Calibrar Pokébag",
                    command=lambda: self.run_command(self.configure_bag_grid)).pack(side="left")
-        ttk.Button(bags, text="Calibrar OK por print",
+        ttk.Button(bags, text="Calibrar OK da quantidade",
                    command=lambda: self.run_command(self.configure_bag_quantity, show_error=True)).pack(side="left")
         bag_filter = ttk.Frame(frame)
         bag_filter.pack(fill="x", pady=2)
@@ -1115,32 +1115,15 @@ class App:
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de calibrar a quantidade.")
         self.select()
-        x, y, width, height = self.client_bounds()
+        width, height = self.client_bounds()[2:]
         key = self.target, (width, height)
-        metrics = ctypes.windll.user32.GetSystemMetrics
-        desktop_size = metrics(78), metrics(79)
+        source = WindowMinimap(self.target, (0, 0, width, height), key[1], require_contrast=False)
         try:
-            image = ImageGrab.grabclipboard()
-        except OSError:
-            image = None
-        if not isinstance(image, Image.Image) or image.size not in (desktop_size, (width, height)):
-            filename = filedialog.askopenfilename(
-                parent=self.root, title="Selecione o print salvo da tela inteira com o OK visível",
-                filetypes=[("Imagens", "*.png *.bmp *.jpg *.jpeg")],
-            )
-            if not filename:
-                return
-            with Image.open(filename) as saved:
-                image = saved.convert("RGB")
-        if image.size == desktop_size:
-            left, top = x - metrics(76), y - metrics(77)
-            right, bottom = left + width, top + height
-            if not (0 <= left < right <= image.width and 0 <= top < bottom <= image.height):
-                raise ValueError("Deixe a janela inteira do jogo visível no print.")
-            image = image.crop((left, top, right, bottom))
-        elif image.size != (width, height):
-            raise ValueError("Use um print da tela inteira ou somente da área interna do jogo, sem bordas.")
-        frame = cv2.cvtColor(np.asarray(image.convert("RGB")), cv2.COLOR_RGB2GRAY)
+            frame = source.read()
+        finally:
+            source.close()
+        if frame is None:
+            raise ValueError("Abra a janela de quantidade no jogo e deixe o jogo visível e sem minimizar.")
         self.busy = True
         try:
             title = "Quantidade: selecione o titulo fixo da janela aberta"
@@ -1149,7 +1132,7 @@ class App:
             if not rect[2] or not rect[3]:
                 return
             if min(rect[2:]) < 8 or crop(frame, rect).std() < 8:
-                raise ValueError("Selecione o título inteiro da janela de quantidade no print.")
+                raise ValueError("Selecione o título inteiro da janela de quantidade na captura.")
             ok = self.choose_point(frame, "Quantidade: clique no botao OK")
             if ok is not None:
                 x, y = ok
