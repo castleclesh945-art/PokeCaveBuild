@@ -45,7 +45,7 @@ class App:
         self.loot_panel = None
         self.lure_config = None
         self.extra_workers = {}
-        self.extra_stops = {"Poké Bar": threading.Event(), "Mira no Battle": threading.Event()}
+        self.extra_stops = {"Poké Bar": threading.Event(), "Mira no Battle": threading.Event(), "Pokébag": threading.Event()}
         self.click_lock = threading.RLock()
         self.last_aim_click = float("-inf")
         self.recording = False
@@ -189,7 +189,9 @@ class App:
         self.use_bag_transfer = tk.BooleanVar(value=False)
         bags = ttk.Frame(frame)
         bags.pack(fill="x", pady=2)
-        ttk.Checkbutton(bags, text="Guardar loot nas bags", variable=self.use_bag_transfer).pack(side="left")
+        ttk.Checkbutton(bags, text="Guardar loot nas bags", variable=self.use_bag_transfer,
+                        command=lambda: self.run_command(self.toggle_bag_transfer)).pack(side="left")
+        self.bag_status = tk.StringVar(value="Transferência da Pokébag desligada.")
         ttk.Button(bags, text="Calibrar Pokébag",
                    command=lambda: self.run_command(self.configure_bag_grid)).pack(side="left")
         ttk.Button(bags, text="Capturar quantidade",
@@ -207,6 +209,7 @@ class App:
                    command=self.clear_bag_items).pack(side="left")
         self.bag_item_count = tk.StringVar(value="Todos os itens")
         ttk.Label(bag_filter, textvariable=self.bag_item_count).pack(side="left", padx=4)
+        ttk.Label(frame, textvariable=self.bag_status, wraplength=510).pack(fill="x")
         route_panel = ttk.LabelFrame(frame, text="Destinos da Hunt", padding=6)
         route_panel.pack(fill="both", expand=True)
         rows = ttk.Frame(route_panel)
@@ -1167,18 +1170,110 @@ class App:
         if not self.loot_bodies or not self.loot_bodies[2] or not self.loot_panel or self.loot_bodies[0] != key or self.loot_panel[0] != key:
             raise ValueError("Calibre um corpo e a janela de loot para o tamanho atual.")
         stop_vk = {"←": 37, "↑": 38, "→": 39, "↓": 40, "Esc": 27}[self.loot_stop_key.get()]
-        bags = None
-        if self.use_bag_transfer.get():
-            if not self.bag_grid or not self.bag_quantity or self.bag_grid[0] != key or self.bag_quantity[0] != key:
-                raise ValueError("Calibre a Pokébag e o OK da quantidade para a janela atual.")
-            if not self.bag_grid[2]:
-                raise ValueError("Marque pelo menos uma bag em Adicionar bag interna.")
-            bags = (*self.bag_grid[1:], *self.bag_quantity[1:], tuple(self.bag_items))
-        return key, (*self.loot_bodies[1:], *self.loot_panel[1]), stop_vk, self.loot_pokeball.get(), bags
+        return key, (*self.loot_bodies[1:], *self.loot_panel[1]), stop_vk, self.loot_pokeball.get()
+
+    def toggle_bag_transfer(self):
+        mode = "Pokébag"
+        stop = self.extra_stops[mode]
+        self.use_bag_transfer.set(False)
+        if mode in self.extra_workers:
+            stop.set()
+            return
+        self.select()
+        key = self.target, self.client_bounds()[2:]
+        if not self.bag_grid or not self.bag_quantity or self.bag_grid[0] != key or self.bag_quantity[0] != key:
+            raise ValueError("Calibre a Pokébag e o OK da quantidade para a janela atual.")
+        if not self.bag_grid[2]:
+            raise ValueError("Marque pelo menos uma bag em Adicionar bag interna.")
+        config = (*self.bag_grid[1:], *self.bag_quantity[1:], tuple(self.bag_items))
+        background = self.background_route.get()
+        if not background:
+            self.focus()
+        stop.clear()
+        worker = threading.Thread(target=self.watch_bag, args=(key, config, background, stop), daemon=True)
+        self.extra_workers[mode] = worker
+        self.use_bag_transfer.set(True)
+        self.bag_status.set("Pokébag: aguardando novos itens.")
+        worker.start()
+
+    def watch_bag(self, key, config, background, stop):
+        loot_target, loot_size = key
+        result = "Transferência da Pokébag desligada."
+        try:
+            pointer = mouse.Controller()
+            source = WindowMinimap(loot_target, (0, 0, *loot_size), loot_size, require_contrast=False)
+
+            def read():
+                if not background and not self.foreground():
+                    return None
+                return source.read()
+
+            def confirm(point, right):
+                if stop.is_set():
+                    return False
+                if background:
+                    click_minimap(loot_target, *point, loot_size, right=right)
+                    return True
+                if not self.foreground() or self.client_bounds()[2:] != loot_size:
+                    return False
+                x, y, _, _ = self.client_bounds()
+                pointer.position = x + point[0], y + point[1]
+                if not self.foreground():
+                    return False
+                pointer.click(mouse.Button.left)
+                return True
+
+            def loot_drag(source, destination):
+                with self.click_lock:
+                    if stop.is_set():
+                        return False
+                    if background:
+                        drag_client(loot_target, source, destination, loot_size)
+                        return True
+                    if not self.foreground() or self.client_bounds()[2:] != loot_size:
+                        return False
+                    x, y, _, _ = self.client_bounds()
+                    pointer.position = x + source[0], y + source[1]
+                    if not self.foreground():
+                        return False
+                    pointer.press(mouse.Button.left)
+                    try:
+                        if stop.wait(.06) or not self.foreground():
+                            return False
+                        middle = ((source[0] + destination[0]) // 2,
+                                  (source[1] + destination[1]) // 2)
+                        for px, py in (middle, destination):
+                            pointer.position = x + px, y + py
+                            if stop.wait(.05) or not self.foreground():
+                                return False
+                    finally:
+                        pointer.release(mouse.Button.left)
+                    return True
+
+            previous = None
+            slots = config[0]
+            while not stop.is_set():
+                frame = read()
+                if frame is not None and previous is not None and any(
+                    not np.array_equal(crop(frame, slot), crop(previous, slot)) for slot in slots
+                ):
+                    with self.click_lock:
+                        current = read()
+                        if current is not None:
+                            deadline = LootDeadline(stop, time.monotonic() + 5)
+                            detail = transfer_new_loot(previous, current, read, loot_drag, confirm, deadline, config)
+                            self.commands.put(("bag_status", f"Pokébag: {detail}."))
+                        frame = read()
+                previous = frame
+                stop.wait(.15)
+        except Exception as error:
+            result = f"Pokébag parada: {error}"
+        finally:
+            self.commands.put(("extra_done", "Pokébag", result))
 
     def test_loot(self):
-        if self.worker or self.attack_worker or self.recording or self.extra_workers:
-            raise ValueError("Pare os modos ativos antes de testar o Auto Loot.")
+        if self.worker or self.attack_worker or self.recording or self.extra_workers.keys() - {"Pokébag"}:
+            raise ValueError("Pare os outros modos antes de testar o Auto Loot.")
         self.select()
         config = self.loot_configuration()
         background = self.background_route.get()
@@ -1209,7 +1304,7 @@ class App:
         background_capture = lure_source = lure = None
         loot = None
         if loot_config is not None:
-            (loot_target, loot_size), loot_options, loot_stop_vk, use_pokeball, bags = loot_config
+            (loot_target, loot_size), loot_options, loot_stop_vk, use_pokeball = loot_config
             loot_source = WindowMinimap(loot_target, (0, 0, *loot_size), loot_size, require_contrast=False)
 
             def loot_click(point, right):
@@ -1236,46 +1331,6 @@ class App:
                         return None
                     return frame if frame.shape[::-1] == loot_size else None
                 return loot_source.read() if background else None
-
-            def loot_drag(source, destination):
-                with self.click_lock:
-                    if self.cancel.is_set():
-                        return False
-                    if background:
-                        drag_client(loot_target, source, destination, loot_size)
-                        return True
-                    if not self.foreground() or self.client_bounds()[2:] != loot_size:
-                        return False
-                    x, y, _, _ = self.client_bounds()
-                    pointer.position = x + source[0], y + source[1]
-                    if not self.foreground():
-                        return False
-                    pointer.press(mouse.Button.left)
-                    try:
-                        if self.cancel.wait(.06) or not self.foreground():
-                            return False
-                        middle = ((source[0] + destination[0]) // 2,
-                                  (source[1] + destination[1]) // 2)
-                        for px, py in (middle, destination):
-                            pointer.position = x + px, y + py
-                            if self.cancel.wait(.05) or not self.foreground():
-                                return False
-                    finally:
-                        pointer.release(mouse.Button.left)
-                    return True
-
-            bag_status = None
-
-            def collect_body(click, stop, body):
-                def transfer(before, after):
-                    nonlocal bag_status
-                    if time.monotonic() + 1.2 < stop.deadline:
-                        bag_status = transfer_new_loot(before, after, read_loot, loot_drag, click, stop, bags)
-                    else:
-                        bag_status = "tempo insuficiente para iniciar a transferência"
-
-                return collect_loot(read_loot, click, stop, loot_options, body,
-                                    transfer=transfer if bags is not None else None)
 
             area, bodies, header, header_sample, *_ = loot_options
             history = self.loot_history
@@ -1380,7 +1435,7 @@ class App:
                         body = find_body(frame, area, bodies, excluded)
                         if body is None:
                             break
-                        result = collect_body(timed_click, stop, body)
+                        result = collect_loot(read_loot, timed_click, stop, loot_options, body)
                         if result == "loot recolhido":
                             history.remember(body)
                             throw_pokeball(body, stop)
@@ -1424,7 +1479,7 @@ class App:
                     return not stop.is_set() and loot_click(point, right)
 
                 self.commands.put(("progress", "Auto Loot: corpo encontrado. Tentando abrir."))
-                result = collect_body(timed_test_click, stop, body)
+                result = collect_loot(read_loot, timed_test_click, stop, loot_options, body)
                 if result == "o painel do corpo não abriu" and not stop.is_set():
                     frame = read_loot()
                     if loot_panel_open(frame, header, header_sample):
@@ -1437,7 +1492,7 @@ class App:
                             frame = read_loot()
                             body = find_body(frame, area, bodies, history.update(frame)) if frame is not None else None
                             if body is not None and not loot_panel_open(frame, header, header_sample):
-                                result = collect_body(timed_test_click, stop, body)
+                                result = collect_loot(read_loot, timed_test_click, stop, loot_options, body)
                 if result == "loot recolhido":
                     history.remember(body)
                 if result in ("loot recolhido", "o painel do corpo não abriu"):
@@ -1449,8 +1504,6 @@ class App:
                             loot_click(loot_options[-1], False)
                     result = "limite de 5 s"
                 status = f"Auto Loot: {result}."
-                if bags is not None:
-                    status += f" Pokébag: {bag_status or 'nenhum item chegou à etapa de transferência'}."
                 return
             if background and total_destinations:
                 background_capture = WindowMinimap(
@@ -1568,9 +1621,15 @@ class App:
                     self.extra_workers.pop(command[1], None)
                     if command[1] == "Mira no Battle":
                         self.use_battle_aim.set(False)
-                    self.extra_status.set(command[2])
+                    if command[1] == "Pokébag":
+                        self.use_bag_transfer.set(False)
+                        self.bag_status.set(command[2])
+                    else:
+                        self.extra_status.set(command[2])
                     if not self.worker and not self.attack_worker and not self.extra_workers:
                         self.root.deiconify()
+                elif command[0] == "bag_status":
+                    self.bag_status.set(command[1])
                 elif command[0] == "attack_done":
                     self.attack_worker = None
                     self.attack_status.set(command[1])
