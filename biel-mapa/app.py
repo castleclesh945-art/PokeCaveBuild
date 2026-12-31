@@ -49,6 +49,7 @@ class App:
         self.click_lock = threading.RLock()
         self.last_aim_click = float("-inf")
         self.recording = False
+        self.transition_recording = None
         self.last_event = 0
         self.keys = set()
         self.commands = queue.SimpleQueue()
@@ -217,6 +218,8 @@ class App:
         self.destinations.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
         self.destinations.pack(side="left", fill="both", expand=True)
+        ttk.Button(route_panel, text="Gravar ação no destino selecionado",
+                   command=lambda: self.run_command(self.record_transition)).pack(fill="x")
         ttk.Button(route_panel, text="Apagar destino selecionado",
                    command=lambda: self.run_command(self.remove_destination)).pack(anchor="w", pady=(6, 0))
         def scroll_page(event):
@@ -226,6 +229,8 @@ class App:
         root.bind("<MouseWheel>", scroll_page, add="+")
         self.keyboard = keyboard.Listener(on_press=self.key_down, on_release=self.key_up)
         self.keyboard.start()
+        self.transition_mouse = mouse.Listener(on_click=self.record_transition_click)
+        self.transition_mouse.start()
         self.refresh()
         self.poll()
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -368,7 +373,7 @@ class App:
             self.root.deiconify()
 
     def mark(self):
-        if self.worker:
+        if self.worker or self.transition_recording is not None:
             return
         self.select()
         if self.roi is None:
@@ -472,7 +477,7 @@ class App:
                 return
             self.roi, self.marker, self.map_client_size = roi, marker, client_size
             self.marker_image = marker_image
-            self.actions = [action for action in actions if action[0] == "map"]
+            self.actions = [action for action in actions if action[0] in ("map", "transition")]
             self.attack_actions = [action for action in actions if action[0] == "input"]
             self.attack_status.set("Ataques carregados. F6 para iniciar." if self.attack_actions else "Ataques parados.")
             self.refresh_destinations()
@@ -484,8 +489,51 @@ class App:
         finally:
             self.busy = False
 
+    def record_transition(self):
+        if self.recording or self.worker or self.attack_worker or self.extra_workers:
+            raise ValueError("Pare os modos ativos antes de gravar a ação do destino.")
+        selection = self.destinations.curselection()
+        if not selection:
+            raise ValueError("Selecione um destino antes de gravar a ação.")
+        self.select()
+        self.focus()
+        with self.lock:
+            self.transition_recording = (self.destination_indices()[selection[0]], [], set())
+            self.last_event = time.monotonic()
+            self.recording = True
+        self.status.set("Gravando a ação do destino. Faça a ação no jogo e aperte F8 para salvar.")
+
+    def record_transition_click(self, x, y, button, pressed):
+        if self.transition_recording is None or button not in (mouse.Button.left, mouse.Button.right):
+            return
+        if self.foreground():
+            left, top, width, height = self.client_bounds()
+            if 0 <= x-left < width and 0 <= y-top < height:
+                self.store_input(("click", (x-left, y-top), button.name, pressed))
+
+    def finish_transition(self):
+        with self.lock:
+            index, events, held = self.transition_recording
+            self.transition_recording = None
+            self.recording = False
+        if events and not held:
+            action = ("transition", 0, tuple(events))
+            next_index = index + 1
+            if next_index < len(self.actions) and self.actions[next_index][0] == "transition":
+                self.actions[next_index] = action
+            else:
+                self.actions.insert(next_index, action)
+            self.refresh_destinations()
+            self.status.set("Ação gravada. Salve a Hunt para guardar a alteração.")
+        else:
+            self.status.set("Ação não gravada. Solte todas as teclas e botões antes de apertar F8.")
+        self.root.deiconify()
+
     def record(self):
         if self.worker or self.attack_worker:
+            return
+        if self.transition_recording is not None:
+            self.finish_transition()
             return
         if self.recording:
             with self.lock:
@@ -506,6 +554,18 @@ class App:
     def store_input(self, data):
         with self.lock:
             if self.recording and not self.busy and self.foreground():
+                if self.transition_recording is not None:
+                    _, events, held = self.transition_recording
+                    identity = (data[0], data[1] if data[0] == "key" else data[2])
+                    if data[-1] == (identity in held):
+                        return
+                    (held.add if data[-1] else held.discard)(identity)
+                    now = time.monotonic()
+                    events.append((now - self.last_event if events else 0, data))
+                    self.last_event = now
+                    return
+                if data[0] != "key":
+                    return
                 _, vk, pressed = data
                 if pressed:
                     self.keys.add(vk)
@@ -955,7 +1015,9 @@ class App:
         count = len(self.destination_indices())
         self.destinations.delete(0, tk.END)
         if count:
-            self.destinations.insert(tk.END, *(f"Destino {number}" for number in range(1, count + 1)))
+            for number, index in enumerate(self.destination_indices(), 1):
+                attached = index + 1 < len(self.actions) and self.actions[index + 1][0] == "transition"
+                self.destinations.insert(tk.END, f"Destino {number}" + (" · ação gravada" if attached else ""))
             if select_last:
                 self.destinations.selection_set(count - 1)
                 self.destinations.see(count - 1)
@@ -968,7 +1030,10 @@ class App:
         if not selection:
             raise ValueError("Selecione um destino na lista para apagar.")
         number = selection[0]
-        del self.actions[self.destination_indices()[number]]
+        index = self.destination_indices()[number]
+        del self.actions[index]
+        if index < len(self.actions) and self.actions[index][0] == "transition":
+            del self.actions[index]
         count = self.refresh_destinations()
         if count:
             self.destinations.selection_set(min(number, count - 1))
@@ -1496,10 +1561,14 @@ class App:
                     break
                 destination_number = 0
                 unavailable_in_lap = 0
-                for kind, arg, value in lap:
+                arrived = False
+                transition_executed = False
+                for action_index, (kind, arg, value) in enumerate(lap):
                     if self.cancel.is_set():
                         break
                     if kind == "map":
+                        arrived = False
+                        attached = action_index + 1 < len(lap) and lap[action_index + 1][0] == "transition"
                         destination_number += 1
                         progress = (f"Teste do destino {test_number}" if test_number is not None else
                                     f"Destino {destination_number} de {total_destinations}")
@@ -1507,24 +1576,56 @@ class App:
                         try:
                             skip_loot_leg = False
                             self.navigate(arg, value, pointer, background_capture, lure,
-                                          scan_for_visible=test_number is None, retry_click=test_number is None, loot=loot,
+                                          scan_for_visible=test_number is None and not transition_executed,
+                                          retry_click=test_number is None, loot=loot,
                                           resume_when_still=resume_when_still)
                         except DestinationNotVisible as error:
+                            if attached or transition_executed:
+                                raise RuntimeError(f"{progress}: ponto da transição não localizado. {error}") from error
                             unavailable_in_lap += 1
                             self.commands.put(("progress", f"{progress}: {error} Procurando o próximo."))
                         except ArrivalDistanceError as error:
-                            if test_number is not None:
+                            if test_number is not None or attached or transition_executed:
                                 raise RuntimeError(f"{progress}: {error}") from error
                             skipped_destinations += 1
                             self.commands.put(("progress", f"{progress} pulado. {error}"))
                         except RuntimeError as error:
                             raise RuntimeError(f"{progress}: {error}") from error
                         else:
+                            arrived = not self.cancel.is_set()
+                            transition_executed = False
                             has_next = destination_number < total_destinations or looping
                             if pause_at_destination and test_number is None and has_next and not self.cancel.is_set():
                                 self.commands.put(("progress", f"{progress} alcançado. Pausa de 4 s."))
                                 if self.cancel.wait(4):
                                     break
+                        continue
+                    if kind == "transition":
+                        if arrived:
+                            self.commands.put(("progress", f"Executando ação do destino {destination_number}."))
+                            for delay, event in value:
+                                if self.cancel.wait(delay):
+                                    break
+                                if not background and not self.foreground():
+                                    raise RuntimeError("Ação do destino interrompida: o jogo perdeu o foco.")
+                                if event[0] == "key":
+                                    _, vk, pressed = event
+                                    replay_key(vk, pressed)
+                                    (keys.add if pressed else keys.discard)(vk)
+                                elif not event[3]:
+                                    with self.click_lock:
+                                        if self.cancel.is_set():
+                                            break
+                                        if background:
+                                            click_minimap(self.target, *event[1], self.map_client_size,
+                                                          right=event[2] == "right")
+                                        else:
+                                            x, y, width, height = self.client_bounds()
+                                            if (width, height) != self.map_client_size or not self.foreground():
+                                                raise RuntimeError("Janela alterada durante a ação do destino.")
+                                            pointer.position = x + event[1][0], y + event[1][1]
+                                            pointer.click(getattr(mouse.Button, event[2]))
+                            transition_executed = True
                         continue
                     if self.cancel.wait(arg):
                         break
@@ -1627,6 +1728,7 @@ class App:
             self.root.after(80, self.close)
             return
         self.keyboard.stop()
+        self.transition_mouse.stop()
         self.root.destroy()
 
 

@@ -379,6 +379,21 @@ class VisualTest(unittest.TestCase):
                                    resume_when_still=True)
         self.assertEqual([call.args for call in click.call_args_list], [(point,)] * 3)
 
+    def test_hunt_round_trip_preserves_destination_action_and_rope_click(self):
+        patches = landmarks(self.crop(35, 40), self.marker)
+        first = ("map", patches, (76, 104))
+        second = ("map", patches, (65, 103))
+        events = ((0, ("key", 113, True)), (.04, ("key", 113, False)),
+                  (.1, ("click", (120, 90), "left", True)),
+                  (.05, ("click", (120, 90), "left", False)))
+        transition = ("transition", 0, events)
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "rope.hunt"
+            save_hunt(path, (0, 0, 105, 190), self.marker, (640, 480), [first, transition, second])
+            _, _, _, loaded = load_hunt(path)
+        self.assertEqual([entry[0] for entry in loaded], ["map", "transition", "map"])
+        self.assertEqual(loaded[1], transition)
+
     def test_unrelated_map_never_returns_target(self):
         patches = landmarks(self.crop(0, 0), self.marker)
         self.assertIsNone(locate(self.crop(180, 150), patches, (40, 45), self.marker))

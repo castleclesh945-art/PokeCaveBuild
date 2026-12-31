@@ -21,12 +21,17 @@ def save_hunt(path, roi, marker, client_size, actions, marker_image=None):
     data = {"version": 1, "roi": roi, "marker": marker,
             "client_size": client_size, "destinations": destinations}
     key_events = []
+    transitions = {}
     destination_number = 0
     for kind, value, action in actions:
         if kind == "map":
             destination_number += 1
+        elif kind == "transition":
+            transitions[str(destination_number)] = action
         elif action[0] == "key" and type(action[1]) is int:
             key_events.append([destination_number, value, action[1], action[2]])
+    if transitions:
+        data["transitions"] = transitions
     if key_events:
         data["keys"] = key_events
     if marker_image is not None:
@@ -104,6 +109,30 @@ def load_hunt(path, *, include_marker=False):
                 type(vk) is not int or not 1 <= vk <= 254 or type(pressed) is not bool):
             raise ValueError("Tecla gravada inválida na Hunt.")
         by_destination.setdefault(index, []).append(("input", delay, ("key", vk, pressed)))
+    transitions = data.get("transitions", {})
+    if not isinstance(transitions, dict):
+        raise ValueError("Ações de destino inválidas na Hunt.")
+    for index, events in transitions.items():
+        if index not in {str(number) for number in range(1, len(actions) + 1)} or not isinstance(events, list) or not events:
+            raise ValueError("Ação sem destino válido na Hunt.")
+        validated = []
+        for entry in events:
+            if not isinstance(entry, list) or len(entry) != 2:
+                raise ValueError("Evento inválido na ação do destino.")
+            delay, event = entry
+            if (type(delay) not in (int, float) or not math.isfinite(delay) or delay < 0
+                    or not isinstance(event, list) or not event or type(event[-1]) is not bool):
+                raise ValueError("Evento inválido na ação do destino.")
+            if event[0] == "key" and len(event) == 3 and type(event[1]) is int and 1 <= event[1] <= 254:
+                validated.append((delay, tuple(event)))
+            elif event[0] == "click" and len(event) == 4 and event[2] in ("left", "right"):
+                px, py = integers(event[1], 2)
+                if not (0 <= px < client_size[0] and 0 <= py < client_size[1]):
+                    raise ValueError("Clique fora da janela na ação do destino.")
+                validated.append((delay, ("click", (px, py), event[2], event[3])))
+            else:
+                raise ValueError("Evento inválido na ação do destino.")
+        by_destination.setdefault(int(index), []).insert(0, ("transition", 0, tuple(validated)))
     if by_destination:
         mixed = list(by_destination.get(0, []))
         for index, action in enumerate(actions, 1):
