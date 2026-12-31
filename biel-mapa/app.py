@@ -501,7 +501,7 @@ class App:
             self.transition_recording = (self.destination_indices()[selection[0]], [], set())
             self.last_event = time.monotonic()
             self.recording = True
-        self.status.set("Gravando a ação do destino. Faça a ação no jogo e aperte F8 para salvar.")
+        self.status.set("Gravando a ação do destino. Faça a ação no jogo e aperte F11 para salvar.")
 
     def record_transition_click(self, x, y, button, pressed):
         if self.transition_recording is None or button not in (mouse.Button.left, mouse.Button.right):
@@ -512,6 +512,8 @@ class App:
                 self.store_input(("click", (x-left, y-top), button.name, pressed))
 
     def finish_transition(self):
+        if self.transition_recording is None:
+            return
         with self.lock:
             index, events, held = self.transition_recording
             self.transition_recording = None
@@ -526,14 +528,13 @@ class App:
             self.refresh_destinations()
             self.status.set("Ação gravada. Salve a Hunt para guardar a alteração.")
         else:
-            self.status.set("Ação não gravada. Solte todas as teclas e botões antes de apertar F8.")
+            self.status.set("Ação não gravada. Solte todas as teclas e botões antes de apertar F11.")
         self.root.deiconify()
 
     def record(self):
         if self.worker or self.attack_worker:
             return
         if self.transition_recording is not None:
-            self.finish_transition()
             return
         if self.recording:
             with self.lock:
@@ -673,12 +674,17 @@ class App:
             self.commands.put(("attack_done", status))
 
     def key_down(self, key):
+        if key == keyboard.Key.f11 and self.transition_recording is not None:
+            return
         if key not in HOTKEYS:
             vk = getattr(getattr(key, "value", key), "vk", None)
             if vk:
                 self.store_input(("key", vk, True))
 
     def key_up(self, key):
+        if key == keyboard.Key.f11 and self.transition_recording is not None:
+            self.commands.put("finish_transition")
+            return
         if key in HOTKEYS:
             self.commands.put(HOTKEYS[key])
         else:
