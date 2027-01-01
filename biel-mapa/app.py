@@ -56,6 +56,8 @@ class App:
         self.lock = threading.Lock()
         self.cancel = threading.Event()
         self.worker = None
+        self.testing_destination = False
+        self.mark_after_test = False
         self.busy = False
         self.window = tk.StringVar()
         self.repeat_route = tk.BooleanVar(value=False)
@@ -386,7 +388,15 @@ class App:
     def mark(self):
         self.mark_generation += 1
         self.hunt_start_window = None
-        if self.worker or self.transition_recording is not None:
+        if self.worker:
+            if self.testing_destination:
+                self.mark_after_test = True
+                self.cancel.set()
+                self.status.set("Encerrando o teste para marcar o próximo destino.")
+            else:
+                self.status.set("Use Parar (F10) para encerrar a execução antes de marcar.")
+            return
+        if self.transition_recording is not None:
             return
         self.select()
         if self.roi is None:
@@ -1145,6 +1155,8 @@ class App:
         if test_number is None and self.use_loot.get():
             loot_config = self.loot_configuration()
         self.cancel.clear()
+        self.testing_destination = test_number is not None
+        self.mark_after_test = False
         self.worker = threading.Thread(
             target=self.replay,
             args=(actions, looping, test_number, background, self.modern_capture.get(),
@@ -1819,6 +1831,12 @@ class App:
                 else:
                     if command[0] == "done":
                         self.worker = None
+                        self.testing_destination = False
+                        mark_next = self.mark_after_test
+                        self.mark_after_test = False
+                        if mark_next:
+                            self.run_command(self.mark)
+                            continue
                         if not self.attack_worker and not self.extra_workers:
                             self.root.deiconify()
                     self.status.set(command[1])
@@ -1827,11 +1845,13 @@ class App:
         self.root.after(40, self.poll)
 
     def stop(self):
+        self.mark_after_test = False
         if self.recording:
             self.record()
         self.cancel.set()
 
     def close(self):
+        self.mark_after_test = False
         self.cancel.set()
         self.attack_cancel.set()
         for stop in self.extra_stops.values():
