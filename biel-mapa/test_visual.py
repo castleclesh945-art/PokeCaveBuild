@@ -258,6 +258,20 @@ class VisualTest(unittest.TestCase):
 
         self.assertEqual(clicked_at, [((69, 104), 5)])
 
+    def test_can_click_fixed_destination_before_player_marker_is_recognized(self):
+        recorded = self.crop(35, 40)
+        start = self.crop(40, 45)
+        arrived = self.crop(53, 50)
+        cancel = Mock()
+        cancel.is_set.return_value = False
+        click = Mock()
+        capture = Mock(side_effect=[start] * 2 + [arrived] * 3)
+        with patch("visual.locate_marker", side_effect=[None, self.marker]):
+            follow_destination(capture, click, cancel, landmarks(recorded, self.marker),
+                               (69, 104), self.marker, marker_image=np.ones((9, 9), dtype=np.uint8))
+        click.assert_called_once_with((64, 99))
+        self.assertEqual(capture.call_count, 5)
+
     def test_blank_frame_pauses_without_resending_the_click(self):
         start = self.crop(35, 40)
         arrival = self.crop(53, 50)

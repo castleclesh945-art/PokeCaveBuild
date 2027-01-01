@@ -170,7 +170,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         height, width = frame.shape[:2]
         destination_visible = current is not None and (3 <= current[0] < width-3 and 3 <= current[1] < height-3)
         if after_transition and not clicks:
-            if destination_visible and player is not None:
+            if destination_visible:
                 stable_destination = stable_destination + 1 if current == previous_position else 1
             else:
                 stable_destination = 0
@@ -208,7 +208,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         last_offset = offset
         if clicks and offset != stationary_offset:
             stationary_offset = None
-        if clicks and distance is not None and distance + 2 <= best_distance:
+        if clicks and distance is not None and (best_distance is None or distance + 2 <= best_distance):
             best_distance = distance
             deadline = max(deadline, min(now + 10, absolute_deadline))
         if resume_when_still:
@@ -218,7 +218,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
                      and not within_arrival_radius and now >= retry_at)
         retry_after_aim = (aim_after_map and stationary_since is not None
                            and now - max(recent_aim, stationary_since) >= .35)
-        if (clicks == 0 or retry or retry_after_aim) and distance is not None:
+        if (clicks == 0 or retry or retry_after_aim) and current is not None:
             x, y = current
             height, width = frame.shape[:2]
             offscreen = not (3 <= x < width - 3 and 3 <= y < height - 3)
@@ -235,7 +235,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         previous_position = current
         # Confirm arrivals and lock the next click quickly. Use a slower
         # cadence during transit or while the terrain is unrecognized.
-        confirming = arrivals or (clicks == 0 and distance is not None and not offscreen)
+        confirming = arrivals or (clicks == 0 and destination_visible)
         cancel.wait(.045 if confirming else .10)
     if cancel.is_set():
         return
