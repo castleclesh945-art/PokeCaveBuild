@@ -100,6 +100,21 @@ def loot_item_icon(frame, slot):
     return image[1:max(2, height * 3 // 4), 1:width-1]
 
 
+def matches_marked_item(icon, sample):
+    icon = cv2.resize(icon, sample.shape[::-1])
+    if cv2.matchTemplate(icon, sample, cv2.TM_CCOEFF_NORMED)[0, 0] >= .90:
+        return True
+    # Ignore slot edges and the lower strip where the stack count can overlap.
+    if min(sample.shape) < 10:
+        return False
+    tolerance = 2
+    template = sample[tolerance:-tolerance, tolerance:-tolerance]
+    if template.std() < 8:
+        return False
+    scores = cv2.matchTemplate(icon, template, cv2.TM_CCOEFF_NORMED)
+    return bool(scores.max() >= .92)
+
+
 def transfer_new_loot(before, after, read, drag, click, cancel, config):
     slots, bag_samples, dialog, dialog_sample, ok, *filter_config = config
     allowed = filter_config[0] if filter_config else ()
@@ -132,8 +147,7 @@ def transfer_new_loot(before, after, read, drag, click, cancel, config):
     if allowed and sources:
         def marked(slot):
             icon = loot_item_icon(after, slot)
-            return any(cv2.matchTemplate(cv2.resize(icon, sample.shape[::-1]), sample,
-                                         cv2.TM_CCOEFF_NORMED)[0, 0] >= .90 for sample in allowed)
+            return any(matches_marked_item(icon, sample) for sample in allowed)
 
         sources = [slot for slot in sources if marked(slot)]
         if not sources:
