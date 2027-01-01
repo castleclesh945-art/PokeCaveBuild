@@ -220,6 +220,13 @@ class App:
         self.destinations.pack(side="left", fill="both", expand=True)
         ttk.Button(route_panel, text="Gravar ação no destino selecionado",
                    command=lambda: self.run_command(self.record_transition)).pack(fill="x")
+        presets = ttk.Frame(route_panel)
+        presets.pack(fill="x")
+        self.destination_preset = tk.StringVar(value="↑ Cima")
+        ttk.Combobox(presets, textvariable=self.destination_preset, state="readonly", width=19,
+                     values=("↑ Cima", "↓ Baixo", "← Esquerda", "→ Direita", "Rope (F3)")).pack(side="left")
+        ttk.Button(presets, text="Vincular ao destino",
+                   command=lambda: self.run_command(self.set_destination_preset)).pack(side="left")
         ttk.Button(route_panel, text="Apagar destino selecionado",
                    command=lambda: self.run_command(self.remove_destination)).pack(anchor="w", pady=(6, 0))
         def scroll_page(event):
@@ -511,6 +518,29 @@ class App:
             if 0 <= x-left < width and 0 <= y-top < height:
                 self.store_input(("click", (x-left, y-top), button.name, pressed))
 
+    def set_destination_preset(self):
+        if self.recording or self.worker:
+            raise ValueError("Pare a Hunt ou a gravação antes de vincular uma ação.")
+        selection = self.destinations.curselection()
+        if not selection:
+            raise ValueError("Selecione um destino na lista.")
+        number = selection[0]
+        name = self.destination_preset.get()
+        key = {"↑ Cima": 38, "↓ Baixo": 40, "← Esquerda": 37, "→ Direita": 39, "Rope (F3)": 114}[name]
+        events = ((0, ("key", key, True)), (.10, ("key", key, False)))
+        self.set_destination_transition(self.destination_indices()[number], events)
+        self.destinations.selection_set(number)
+        self.status.set(f"{name} vinculado ao destino {number + 1}. Salve a Hunt para guardar.")
+
+    def set_destination_transition(self, index, events):
+        action = ("transition", 0, tuple(events))
+        next_index = index + 1
+        if next_index < len(self.actions) and self.actions[next_index][0] == "transition":
+            self.actions[next_index] = action
+        else:
+            self.actions.insert(next_index, action)
+        self.refresh_destinations()
+
     def finish_transition(self):
         if self.transition_recording is None:
             return
@@ -519,13 +549,7 @@ class App:
             self.transition_recording = None
             self.recording = False
         if events and not held:
-            action = ("transition", 0, tuple(events))
-            next_index = index + 1
-            if next_index < len(self.actions) and self.actions[next_index][0] == "transition":
-                self.actions[next_index] = action
-            else:
-                self.actions.insert(next_index, action)
-            self.refresh_destinations()
+            self.set_destination_transition(index, events)
             self.status.set("Ação gravada. Salve a Hunt para guardar a alteração.")
         else:
             self.status.set("Ação não gravada. Solte todas as teclas e botões antes de apertar F11.")
