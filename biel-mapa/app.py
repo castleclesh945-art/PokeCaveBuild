@@ -213,6 +213,7 @@ class App:
         route_panel.pack(fill="both", expand=True)
         rows = ttk.Frame(route_panel)
         rows.pack(fill="both", expand=True)
+        self.destination_rows = []
         self.destinations = tk.Listbox(rows, height=4, exportselection=False)
         scrollbar = ttk.Scrollbar(rows, orient="vertical", command=self.destinations.yview)
         self.destinations.configure(yscrollcommand=scrollbar.set)
@@ -227,7 +228,7 @@ class App:
                      values=("↑ Cima", "↓ Baixo", "← Esquerda", "→ Direita", "Rope (F3)")).pack(side="left")
         ttk.Button(presets, text="Vincular ao destino",
                    command=lambda: self.run_command(self.set_destination_preset)).pack(side="left")
-        ttk.Button(route_panel, text="Apagar destino selecionado",
+        ttk.Button(route_panel, text="Apagar linha selecionada",
                    command=lambda: self.run_command(self.remove_destination)).pack(anchor="w", pady=(6, 0))
         def scroll_page(event):
             if event.widget is not self.destinations and event.delta:
@@ -505,7 +506,7 @@ class App:
         self.select()
         self.focus()
         with self.lock:
-            self.transition_recording = (self.destination_indices()[selection[0]], [], set())
+            self.transition_recording = (self.destination_indices()[self.destination_rows[selection[0]][0]], [], set())
             self.last_event = time.monotonic()
             self.recording = True
         self.status.set("Gravando a ação do destino. Faça a ação no jogo e aperte F11 para salvar.")
@@ -524,12 +525,12 @@ class App:
         selection = self.destinations.curselection()
         if not selection:
             raise ValueError("Selecione um destino na lista.")
-        number = selection[0]
+        number = self.destination_rows[selection[0]][0]
         name = self.destination_preset.get()
         key = {"↑ Cima": 38, "↓ Baixo": 40, "← Esquerda": 37, "→ Direita": 39, "Rope (F3)": 114}[name]
         events = ((0, ("key", key, True)), (.10, ("key", key, False)))
         self.set_destination_transition(self.destination_indices()[number], events)
-        self.destinations.selection_set(number)
+        self.select_destination_row(number)
         self.status.set(f"{name} vinculado ao destino {number + 1}. Salve a Hunt para guardar.")
 
     def set_destination_transition(self, index, events):
@@ -1041,33 +1042,45 @@ class App:
     def destination_indices(self):
         return [index for index, action in enumerate(self.actions) if action[0] == "map"]
 
+    def select_destination_row(self, number):
+        row = self.destination_rows.index((number, False))
+        self.destinations.selection_set(row)
+        self.destinations.see(row)
+
     def refresh_destinations(self, select_last=False):
-        count = len(self.destination_indices())
+        indices = self.destination_indices()
+        self.destination_rows.clear()
         self.destinations.delete(0, tk.END)
-        if count:
-            for number, index in enumerate(self.destination_indices(), 1):
-                attached = index + 1 < len(self.actions) and self.actions[index + 1][0] == "transition"
-                self.destinations.insert(tk.END, f"Destino {number}" + (" · ação gravada" if attached else ""))
-            if select_last:
-                self.destinations.selection_set(count - 1)
-                self.destinations.see(count - 1)
-        return count
+        for number, index in enumerate(indices):
+            self.destinations.insert(tk.END, f"Destino {number + 1}")
+            self.destination_rows.append((number, False))
+            if index + 1 < len(self.actions) and self.actions[index + 1][0] == "transition":
+                self.destinations.insert(tk.END, "    Ação gravada")
+                self.destination_rows.append((number, True))
+        if indices and select_last:
+            self.select_destination_row(len(indices) - 1)
+        return len(indices)
 
     def remove_destination(self):
         if self.recording or self.worker:
             return
         selection = self.destinations.curselection()
         if not selection:
-            raise ValueError("Selecione um destino na lista para apagar.")
-        number = selection[0]
+            raise ValueError("Selecione uma linha para apagar.")
+        number, action_only = self.destination_rows[selection[0]]
         index = self.destination_indices()[number]
-        del self.actions[index]
-        if index < len(self.actions) and self.actions[index][0] == "transition":
+        if action_only:
+            del self.actions[index + 1]
+            message = f"Ação do destino {number + 1} apagada."
+        else:
             del self.actions[index]
+            if index < len(self.actions) and self.actions[index][0] == "transition":
+                del self.actions[index]
+            message = f"Destino {number + 1} apagado."
         count = self.refresh_destinations()
         if count:
-            self.destinations.selection_set(min(number, count - 1))
-        self.status.set(f"Destino {number + 1} apagado da lista. Salve a Hunt para guardar a alteração.")
+            self.select_destination_row(min(number, count - 1))
+        self.status.set(f"{message} Salve a Hunt para guardar a alteração.")
 
     def test_destination(self):
         if self.recording or self.worker:
@@ -1076,7 +1089,7 @@ class App:
         if not indices:
             raise ValueError("Marque um destino antes de testar.")
         selection = self.destinations.curselection()
-        number = selection[0] if selection else len(indices) - 1
+        number = self.destination_rows[selection[0]][0] if selection else len(indices) - 1
         destination = self.actions[indices[number]]
         self.start_replay((destination,), looping=False, test_number=number + 1)
 
@@ -1363,11 +1376,14 @@ class App:
         direction_keys = {37: keyboard.Key.left, 38: keyboard.Key.up,
                           39: keyboard.Key.right, 40: keyboard.Key.down}
 
+        transition_native = False
+
         def replay_transition_key(vk, pressed):
-            if background or vk not in direction_keys:
-                replay_key(vk, pressed)
+            if transition_native:
+                key = direction_keys.get(vk) or keyboard.KeyCode.from_vk(vk)
+                (kb.press if pressed else kb.release)(key)
             else:
-                (kb.press if pressed else kb.release)(direction_keys[vk])
+                send_key(self.target, vk, pressed)
 
         transition_keys = {}
         last_action_sent = None
@@ -1646,10 +1662,11 @@ class App:
                             self.commands.put(("progress", f"Executando ação do destino {destination_number}."))
                             if self.cancel.wait(.15):
                                 break
+                            transition_native = self.foreground()
                             for delay, event in value:
                                 if self.cancel.wait(delay):
                                     break
-                                if not background and not self.foreground():
+                                if (transition_native or not background) and not self.foreground():
                                     raise RuntimeError("Ação do destino interrompida: o jogo perdeu o foco.")
                                 if event[0] == "key":
                                     _, vk, pressed = event
@@ -1666,7 +1683,7 @@ class App:
                                     with self.click_lock:
                                         if self.cancel.is_set():
                                             break
-                                        if background:
+                                        if not transition_native:
                                             click_minimap(self.target, *event[1], self.map_client_size,
                                                           right=event[2] == "right")
                                         else:
