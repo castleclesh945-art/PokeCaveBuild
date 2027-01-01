@@ -214,6 +214,21 @@ class VisualTest(unittest.TestCase):
             follow_destination(Mock(side_effect=frames), click, cancel, saved_patches, point, marker)
         self.assertEqual([call.args[0] for call in click.call_args_list], [first, second])
 
+    def test_transition_arrival_waits_for_exact_minimap_alignment(self):
+        start = self.crop(35, 40)
+        near = self.crop(51, 50)
+        exact = self.crop(53, 50)
+        point = (69, 104)
+        click, cancel = Mock(), Mock()
+        cancel.is_set.return_value = False
+        capture = Mock(side_effect=[start] * 2 + [near] * 3 + [exact] * 3)
+
+        follow_destination(capture, click, cancel, landmarks(start, self.marker), point,
+                           self.marker, arrival_radius=0)
+
+        click.assert_called_once_with(point)
+        self.assertEqual(capture.call_count, 8)
+
     def test_blank_frame_pauses_without_resending_the_click(self):
         start = self.crop(35, 40)
         arrival = self.crop(53, 50)

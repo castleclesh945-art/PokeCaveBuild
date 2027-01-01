@@ -96,7 +96,7 @@ def visible_in_frame(frame, patches, point, marker, marker_image):
     return current is not None and 3 <= current[0] < width-3 and 3 <= current[1] < height-3
 
 
-def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None, lure=None, scan_for_visible=False, *, retry_click=True, loot=None, resume_when_still=False, aim_click_at=None):
+def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None, lure=None, scan_for_visible=False, *, retry_click=True, loot=None, resume_when_still=False, aim_click_at=None, arrival_radius=2):
     started = time.monotonic()
     deadline = started + timeout
     absolute_deadline = started + 2 * timeout
@@ -173,7 +173,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
             invisible_since = None
         offset = tuple(x-y for x, y in zip(current, player)) if current is not None and player is not None else None
         distance = max(map(abs, offset)) if offset is not None else None
-        within_arrival_radius = distance is not None and distance <= 2
+        within_arrival_radius = distance is not None and distance <= arrival_radius
         arrivals = arrivals + 1 if clicks and within_arrival_radius else 0
         if arrivals == 3:
             return
