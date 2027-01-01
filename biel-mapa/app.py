@@ -1336,6 +1336,17 @@ class App:
             else:
                 (kb.press if pressed else kb.release)(keyboard.KeyCode.from_vk(vk))
 
+        direction_keys = {37: keyboard.Key.left, 38: keyboard.Key.up,
+                          39: keyboard.Key.right, 40: keyboard.Key.down}
+
+        def replay_transition_key(vk, pressed):
+            if background or vk not in direction_keys:
+                replay_key(vk, pressed)
+            else:
+                (kb.press if pressed else kb.release)(direction_keys[vk])
+
+        transition_keys = {}
+        last_action_sent = None
         total_destinations = sum(kind == "map" for kind, _, _ in actions)
         destination_number = 0
         skipped_destinations = 0
@@ -1609,6 +1620,8 @@ class App:
                     if kind == "transition":
                         if arrived:
                             self.commands.put(("progress", f"Executando ação do destino {destination_number}."))
+                            if self.cancel.wait(.15):
+                                break
                             for delay, event in value:
                                 if self.cancel.wait(delay):
                                     break
@@ -1616,8 +1629,15 @@ class App:
                                     raise RuntimeError("Ação do destino interrompida: o jogo perdeu o foco.")
                                 if event[0] == "key":
                                     _, vk, pressed = event
-                                    replay_key(vk, pressed)
-                                    (keys.add if pressed else keys.discard)(vk)
+                                    if not pressed and vk in transition_keys:
+                                        remaining = .10 - (time.monotonic() - transition_keys[vk])
+                                        if remaining > 0 and self.cancel.wait(remaining):
+                                            break
+                                    replay_transition_key(vk, pressed)
+                                    if pressed:
+                                        transition_keys[vk] = time.monotonic()
+                                    else:
+                                        transition_keys.pop(vk, None)
                                 elif not event[3]:
                                     with self.click_lock:
                                         if self.cancel.is_set():
@@ -1631,7 +1651,10 @@ class App:
                                                 raise RuntimeError("Janela alterada durante a ação do destino.")
                                             pointer.position = x + event[1][0], y + event[1][1]
                                             pointer.click(getattr(mouse.Button, event[2]))
-                            transition_executed = True
+                            if not self.cancel.is_set():
+                                transition_executed = True
+                                last_action_sent = destination_number
+                                self.commands.put(("progress", f"Ação do destino {destination_number} enviada."))
                         continue
                     if self.cancel.wait(arg):
                         break
@@ -1669,6 +1692,8 @@ class App:
                         status = message
             if skipped_destinations:
                 status = f"Rota concluída. Destinos pulados por diferença de pixels: {skipped_destinations}."
+            if last_action_sent is not None:
+                status += f" Última ação enviada: destino {last_action_sent}."
         except Exception as exc:
             status = str(exc)
         finally:
@@ -1679,6 +1704,8 @@ class App:
                     except RuntimeError as error:
                         if status == "Rota concluída.":
                             status = f"Falha ao encerrar a captura: {error}"
+            for key in transition_keys:
+                replay_transition_key(key, False)
             for key in keys:
                 replay_key(key, False)
             for button in buttons:
