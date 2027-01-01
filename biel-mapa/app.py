@@ -1134,6 +1134,17 @@ class App:
         )
         self.worker.start()
 
+    def capture_bag_frame(self):
+        width, height = self.client_bounds()[2:]
+        source = WindowMinimap(self.target, (0, 0, width, height), (width, height), require_contrast=False)
+        try:
+            frame = source.read()
+        finally:
+            source.close()
+        if frame is None:
+            raise ValueError("Imagem da Pokébag indisponível. Deixe a janela do jogo visível.")
+        return frame
+
     def configure_bag_grid(self):
         if self.worker or self.attack_worker or self.recording or self.extra_workers:
             raise ValueError("Pare os modos ativos antes de calibrar a Pokébag.")
@@ -1149,7 +1160,7 @@ class App:
         self.busy = True
         try:
             self.focus()
-            frame = self.capture()
+            frame = self.capture_bag_frame()
             title = "Pokebag: arraste sobre a grade inteira e pressione Enter"
             x, y, w, h = map(int, cv2.selectROI(title, frame, False, False))
             cv2.destroyWindow(title)
@@ -1193,7 +1204,7 @@ class App:
         self.busy = True
         try:
             self.focus()
-            frame = self.capture()
+            frame = self.capture_bag_frame()
             title = ("Pokebag: clique na bag interna" if internal_bag
                      else "Pokebag: clique no item que quer guardar")
             point = self.choose_point(frame, title)
@@ -1226,13 +1237,7 @@ class App:
         self.select()
         width, height = self.client_bounds()[2:]
         key = self.target, (width, height)
-        source = WindowMinimap(self.target, (0, 0, width, height), key[1], require_contrast=False)
-        try:
-            frame = source.read()
-        finally:
-            source.close()
-        if frame is None:
-            raise ValueError("Abra a janela de quantidade no jogo e deixe o jogo visível e sem minimizar.")
+        frame = self.capture_bag_frame()
         self.busy = True
         try:
             title = "Quantidade: selecione o titulo fixo da janela aberta"

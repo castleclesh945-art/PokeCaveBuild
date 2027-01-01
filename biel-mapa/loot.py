@@ -100,19 +100,20 @@ def loot_item_icon(frame, slot):
     return image[1:max(2, height * 3 // 4), 1:width-1]
 
 
-def matches_marked_item(icon, sample):
+def marked_item_score(icon, sample):
     icon = cv2.resize(icon, sample.shape[::-1])
-    if cv2.matchTemplate(icon, sample, cv2.TM_CCOEFF_NORMED)[0, 0] >= .90:
-        return True
+    full_score = float(cv2.matchTemplate(icon, sample, cv2.TM_CCOEFF_NORMED)[0, 0])
+    if full_score >= .90:
+        return full_score
     # Ignore slot edges and the lower strip where the stack count can overlap.
     if min(sample.shape) < 10:
-        return False
+        return full_score
     tolerance = 2
     template = sample[tolerance:-tolerance, tolerance:-tolerance]
     if template.std() < 8:
-        return False
+        return full_score
     scores = cv2.matchTemplate(icon, template, cv2.TM_CCOEFF_NORMED)
-    return bool(scores.max() >= .92)
+    return max(full_score, float(scores.max()) - .02)
 
 
 def transfer_new_loot(before, after, read, drag, click, cancel, config):
@@ -145,13 +146,15 @@ def transfer_new_loot(before, after, read, drag, click, cancel, config):
         return "janela de quantidade já aberta. Feche-a no jogo antes da transferência"
     sources = [slot for slot in slots if changed(before, after, slot) and not bag(slot, after)]
     if allowed and sources:
-        def marked(slot):
+        scores = []
+        for slot in sources:
             icon = loot_item_icon(after, slot)
-            return any(matches_marked_item(icon, sample) for sample in allowed)
-
-        sources = [slot for slot in sources if marked(slot)]
+            scores.append((slot, max(marked_item_score(icon, sample) for sample in allowed)))
+        sources = [slot for slot, score in scores if score >= .90]
         if not sources:
-            return "item fora da lista marcada"
+            slot, score = max(scores, key=lambda entry: entry[1])
+            return (f"item fora da lista marcada. Slot {slots.index(slot) + 1}, "
+                    f"semelhança {max(0, score):.0%}, mínimo 90%")
     if len(sources) != 1:
         return f"{len(sources)} slots de origem identificados. Era esperado um único slot"
     source = sources[0]

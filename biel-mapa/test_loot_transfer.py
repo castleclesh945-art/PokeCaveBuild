@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import numpy as np
 
-from loot import loot_item_icon, matches_marked_item, transfer_new_loot, watch_loot_bag
+from loot import loot_item_icon, marked_item_score, transfer_new_loot, watch_loot_bag
 
 
 class LootTransferTests(unittest.TestCase):
@@ -13,8 +13,8 @@ class LootTransferTests(unittest.TestCase):
         sample = rng.integers(0, 255, (22, 28), dtype=np.uint8)
         shifted = np.roll(sample, 1, axis=1)
         shifted[-2:, -8:] = 255
-        self.assertTrue(matches_marked_item(shifted, sample))
-        self.assertFalse(matches_marked_item(rng.integers(0, 255, sample.shape, dtype=np.uint8), sample))
+        self.assertGreaterEqual(marked_item_score(shifted, sample), .90)
+        self.assertLess(marked_item_score(rng.integers(0, 255, sample.shape, dtype=np.uint8), sample), .90)
 
     def test_relocates_bags_tries_next_and_confirms_quantity(self):
         slots = ((0, 0, 12, 12), (12, 0, 12, 12), (24, 0, 12, 12))
