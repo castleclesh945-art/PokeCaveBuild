@@ -1001,7 +1001,7 @@ class App:
             self.commands.put(("extra_done", mode, result))
 
     def navigate(self, patches, point, pointer, background_capture=None, lure=None, scan_for_visible=False,
-                 *, retry_click=True, loot=None, resume_when_still=False, arrival_radius=2, after_transition=False):
+                 *, retry_click=True, loot=None, resume_when_still=False, settle_for_action=False, after_transition=False):
         if background_capture is not None:
             x, y, _, _ = self.roi
 
@@ -1014,7 +1014,7 @@ class App:
                 background_capture.read, background_click, self.cancel, patches, point, self.marker,
                 marker_image=self.marker_image, lure=lure, scan_for_visible=scan_for_visible,
                 retry_click=retry_click, loot=loot, resume_when_still=resume_when_still,
-                aim_click_at=(lambda: self.last_aim_click) if retry_click else None, arrival_radius=arrival_radius, after_transition=after_transition,
+                aim_click_at=(lambda: self.last_aim_click) if retry_click else None, settle_for_action=settle_for_action, after_transition=after_transition,
                 on_capture_wait=lambda: self.commands.put(
                     ("progress", "Minimapa indisponível. Deixe-o visível para retomar o mesmo destino.")
                 ),
@@ -1038,7 +1038,7 @@ class App:
                            scan_for_visible=scan_for_visible, retry_click=retry_click, loot=loot,
                            resume_when_still=resume_when_still,
                            aim_click_at=(lambda: self.last_aim_click) if retry_click else None,
-                           arrival_radius=arrival_radius, after_transition=after_transition)
+                           settle_for_action=settle_for_action, after_transition=after_transition)
 
     def destination_indices(self):
         return [index for index, action in enumerate(self.actions) if action[0] == "map"]
@@ -1640,11 +1640,11 @@ class App:
                                           scan_for_visible=test_number is None and not transition_executed,
                                           retry_click=test_number is None, loot=loot,
                                           resume_when_still=resume_when_still,
-                                          arrival_radius=0 if attached else 2,
+                                          settle_for_action=attached,
                                           after_transition=transition_executed)
                         except DestinationNotVisible as error:
                             if attached:
-                                raise RuntimeError(f"{progress}: ação aguardava chegada exata. {error}") from error
+                                raise RuntimeError(f"{progress}: ação aguardava confirmação de chegada. {error}") from error
                             if transition_executed:
                                 raise RuntimeError(f"{progress}: ponto após a transição não localizado. {error}") from error
                             unavailable_in_lap += 1

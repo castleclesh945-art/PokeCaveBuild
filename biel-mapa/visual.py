@@ -96,7 +96,7 @@ def visible_in_frame(frame, patches, point, marker, marker_image):
     return current is not None and 3 <= current[0] < width-3 and 3 <= current[1] < height-3
 
 
-def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None, lure=None, scan_for_visible=False, *, retry_click=True, loot=None, resume_when_still=False, aim_click_at=None, arrival_radius=2, after_transition=False):
+def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None, lure=None, scan_for_visible=False, *, retry_click=True, loot=None, resume_when_still=False, aim_click_at=None, arrival_radius=2, after_transition=False, settle_for_action=False):
     started = time.monotonic()
     deadline = started + timeout
     absolute_deadline = started + 2 * timeout
@@ -105,6 +105,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
     stationary_offset = None
     retry_at = 0
     arrivals = 0
+    arrival_since = None
     stable_destination = 0
     previous_frame = None
     current = None
@@ -130,6 +131,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
                 return
             if interrupted:
                 clicks = arrivals = 0
+                arrival_since = None
                 stationary_since = last_offset = invisible_since = None
                 best_distance = stationary_offset = previous_frame = previous_position = None
             pause = time.monotonic() - now
@@ -150,6 +152,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
                 raise RuntimeError("O minimapa ficou indisponível por 15 s. Deixe o OTP visível e tente novamente.")
             previous_frame = previous_position = stationary_offset = None
             arrivals = 0
+            arrival_since = None
             stable_destination = 0
             stationary_since = last_offset = None
             before_wait = time.monotonic()
@@ -182,7 +185,13 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         distance = max(map(abs, offset)) if offset is not None else None
         within_arrival_radius = distance is not None and distance <= arrival_radius
         arrivals = arrivals + 1 if clicks and within_arrival_radius else 0
-        if arrivals == 3:
+        if settle_for_action:
+            if not arrivals:
+                arrival_since = None
+            elif arrival_since is None or offset != last_offset:
+                arrival_since = now
+        if arrivals >= 3 and (not settle_for_action or
+                              (arrival_since is not None and now - arrival_since >= .25)):
             return
         recent_aim = aim_click_at() if aim_click_at is not None else float("-inf")
         aim_after_map = last_map_click < recent_aim <= now
