@@ -235,7 +235,10 @@ class App:
                 canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
 
         root.bind("<MouseWheel>", scroll_page, add="+")
-        self.keyboard = keyboard.Listener(on_press=self.key_down, on_release=self.key_up)
+        self.hunt_start_window = None
+        self.mark_generation = 0
+        self.keyboard = keyboard.Listener(on_press=self.key_down, on_release=self.key_up,
+                                          win32_event_filter=self.filter_keyboard_event)
         self.keyboard.start()
         self.transition_mouse = mouse.Listener(on_click=self.record_transition_click)
         self.transition_mouse.start()
@@ -381,6 +384,8 @@ class App:
             self.root.deiconify()
 
     def mark(self):
+        self.mark_generation += 1
+        self.hunt_start_window = None
         if self.worker or self.transition_recording is not None:
             return
         self.select()
@@ -698,7 +703,16 @@ class App:
         finally:
             self.commands.put(("attack_done", status))
 
+    @staticmethod
+    def filter_keyboard_event(_message, data):
+        # Do not start a Hunt when the bot or another app injects F9.
+        return not (data.vkCode == 0x78 and data.flags & 0x10)
+
     def key_down(self, key):
+        if key == keyboard.Key.f9:
+            if not self.busy and not self.recording and self.hunt_start_window is None:
+                self.hunt_start_window = win32gui.GetForegroundWindow()
+            return
         if key == keyboard.Key.f11 and self.transition_recording is not None:
             return
         if key not in HOTKEYS:
@@ -707,6 +721,12 @@ class App:
                 self.store_input(("key", vk, True))
 
     def key_up(self, key):
+        if key == keyboard.Key.f9:
+            window = self.hunt_start_window
+            self.hunt_start_window = None
+            if window and not self.busy and not self.recording and win32gui.GetForegroundWindow() == window:
+                self.commands.put(("hunt_hotkey", window, self.mark_generation))
+            return
         if key == keyboard.Key.f11 and self.transition_recording is not None:
             self.commands.put("finish_transition")
             return
@@ -1773,7 +1793,12 @@ class App:
         while not self.commands.empty():
             command = self.commands.get()
             if isinstance(command, tuple):
-                if command[0] == "extra_done":
+                if command[0] == "hunt_hotkey":
+                    _, window, generation = command
+                    if (generation == self.mark_generation and self.handles.get(self.window.get()) == window
+                            and win32gui.GetForegroundWindow() == window):
+                        self.run_command(self.play)
+                elif command[0] == "extra_done":
                     self.extra_workers.pop(command[1], None)
                     if command[1] == "Mira no Battle":
                         self.use_battle_aim.set(False)
