@@ -229,6 +229,23 @@ class VisualTest(unittest.TestCase):
         click.assert_called_once_with(point)
         self.assertEqual(capture.call_count, 8)
 
+    def test_after_transition_waits_for_stable_next_destination_before_clicking(self):
+        start = self.crop(35, 40)
+        wrong_floor = self.crop(180, 150)
+        exact = self.crop(53, 50)
+        capture = Mock(side_effect=[wrong_floor] * 2 + [start] * 3 + [exact] * 3)
+        cancel = Mock()
+        cancel.is_set.return_value = False
+        clicked_at = []
+
+        def click(point):
+            clicked_at.append((point, capture.call_count))
+
+        follow_destination(capture, click, cancel, landmarks(start, self.marker), (69, 104),
+                           self.marker, after_transition=True)
+
+        self.assertEqual(clicked_at, [((69, 104), 5)])
+
     def test_blank_frame_pauses_without_resending_the_click(self):
         start = self.crop(35, 40)
         arrival = self.crop(53, 50)

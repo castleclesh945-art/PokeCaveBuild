@@ -96,7 +96,7 @@ def visible_in_frame(frame, patches, point, marker, marker_image):
     return current is not None and 3 <= current[0] < width-3 and 3 <= current[1] < height-3
 
 
-def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None, lure=None, scan_for_visible=False, *, retry_click=True, loot=None, resume_when_still=False, aim_click_at=None, arrival_radius=2):
+def follow_destination(capture, click, cancel, patches, point, marker, timeout=45, marker_image=None, on_capture_wait=None, lure=None, scan_for_visible=False, *, retry_click=True, loot=None, resume_when_still=False, aim_click_at=None, arrival_radius=2, after_transition=False):
     started = time.monotonic()
     deadline = started + timeout
     absolute_deadline = started + 2 * timeout
@@ -105,6 +105,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
     stationary_offset = None
     retry_at = 0
     arrivals = 0
+    stable_destination = 0
     previous_frame = None
     current = None
     previous_position = None
@@ -119,7 +120,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
     last_map_click = float("-inf")
     while not cancel.is_set():
         now = time.monotonic()
-        if lure is not None or loot is not None:
+        if (lure is not None or loot is not None) and (not after_transition or clicks):
             interrupted = lure is not None and lure.wait_clear(
                 clicks > 0, while_paused=(lambda: loot(False)) if loot is not None else None
             )
@@ -149,6 +150,7 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
                 raise RuntimeError("O minimapa ficou indisponível por 15 s. Deixe o OTP visível e tente novamente.")
             previous_frame = previous_position = stationary_offset = None
             arrivals = 0
+            stable_destination = 0
             stationary_since = last_offset = None
             before_wait = time.monotonic()
             cancel.wait(.2)
@@ -164,6 +166,11 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
             readable = scan_for_visible and player is not None and frame.std() >= 5
         height, width = frame.shape[:2]
         destination_visible = current is not None and (3 <= current[0] < width-3 and 3 <= current[1] < height-3)
+        if after_transition and not clicks:
+            if destination_visible and player is not None:
+                stable_destination = stable_destination + 1 if current == previous_position else 1
+            else:
+                stable_destination = 0
         if scan_for_visible and clicks == 0 and readable and not destination_visible:
             if invisible_since is None:
                 invisible_since = now
@@ -206,7 +213,8 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
             x, y = current
             height, width = frame.shape[:2]
             offscreen = not (3 <= x < width - 3 and 3 <= y < height - 3)
-            if not offscreen and current == previous_position and not cancel.is_set():
+            ready_to_click = not after_transition or clicks or stable_destination >= 3
+            if ready_to_click and not offscreen and current == previous_position and not cancel.is_set():
                 click(current)
                 last_map_click = now
                 if clicks == 0:
@@ -226,6 +234,8 @@ def follow_destination(capture, click, cancel, patches, point, marker, timeout=4
         if distance is not None:
             raise ArrivalDistanceError(f"Clique enviado. Chegada não confirmada: diferença de {distance} px no minimapa.")
         raise RuntimeError("Clique enviado. A cruz do personagem ou o destino não foi reconhecido após o clique.")
+    if after_transition:
+        raise DestinationNotVisible("Destino seguinte ainda não reconhecido após a ação.", previous_frame)
     if offscreen:
         raise RuntimeError("O destino está fora da área visível do minimapa.")
     raise RuntimeError("Não consegui localizar o destino. Confira o minimapa e o zoom.")
